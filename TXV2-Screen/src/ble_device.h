@@ -31,6 +31,28 @@ static volatile bool bleGone = false;                           // (1.11.15) the
 struct BleHttpReq { int id; std::string path; };
 static std::vector<BleHttpReq> bleHttpQueue;
 static volatile bool bleWifiKick = false; static volatile bool bleWifiKickSleep = false;   // (1.11.20) ... and may stay awake for an update                      // (1.11.11) the stack has just gone down: the WiFi joins afresh (loop())
+// (1.11.199, 22 Nov 2026) WHILE THE BLUETOOTH PIPE IS UP THE WIFI IS OFF - as it is while the model may fly, by the same road (applyRadios).
+// Malcolm, 21 and 22 Nov: the pipe lost in the middle of the Rotorflight pages, "Connecting Bluetooth - still trying" for good, and afterwards
+// the screen "joined to House" and answering nothing until it was switched off and on. Green's own figures with the pipe up: the chip's own
+// memory 18 kB free in pieces of 4 kB, 3.9 kB at its lowest; the WiFi dropped 20 times in four minutes ("no access point found" - it cannot
+// hear while Bluetooth has the one radio) and was joined again each time, every join asking for memory that is not there. Since 1.11.11 the
+// WiFi was only told to join afresh when the stack went down. Now it is not running at all beside Bluetooth: its memory is free for the
+// pipe, the one radio is Bluetooth's alone, and it comes back BLE_WIFI_REST_MS after the stack has gone down (not at once: the pilot who
+// leaves the Rotorflight menu and comes back, or moves the safety to and fro, does not make the two radios take turns by the second).
+static const uint32_t BLE_WIFI_REST_MS = 3000;
+static volatile bool bleWanted = false;                        // from an "on" that was taken until the stack is down again
+static volatile uint32_t bleDownAtMs = 0, bleWantedAtMs = 0;   // when the stack last went down behind being wanted or up (0: never yet); when the last "on" came
+static volatile uint32_t bleLastOnMs = 0;                      // (the review's S2) when the main board last said "on"
+static volatile bool bleByDoor = false;                        // (the review's S3) the stack was brought up through the workshop door (/ble/on, from the Mac, over the WiFi): that keeps its WiFi
+// (the review's B1) WHO NEEDS THE WIFI HAS IT: an update, a photo coming from a phone (the picture chooser), the WiFi page itself. For them the
+// pipe is let go (blePoll), an "on" is refused meanwhile ("ldrcpipe=3": the main board asks again in fifteen seconds), and there is no rest.
+static bool bleWifiNeeded() { return updWifi || picWifi || wifiPage.showing(); }
+static bool blePipeUpOrWanted() { return bleWanted || bleState != BLE_OFF; }
+static bool bleHoldsRadio() {
+    if (bleByDoor) return false;
+    if (bleWanted || bleState != BLE_OFF) return true;
+    return bleDownAtMs != 0 && !bleWifiNeeded() && millis() - bleDownAtMs < BLE_WIFI_REST_MS;
+}
 // 1.11.13 (Malcolm: "Sometimes connecting to Bluetooth takes a very long time, and sometimes it's quicker"): the last
 // 24 happenings with their time, from either side, in /ble/status and /status ("log"): each join's timeline.
 static std::string bleLog[24]; static int bleLogN = 0;
@@ -274,12 +296,17 @@ static void bleTask(void *) {
     for (;;) {
         if (bleOrder && millis() > 15000 && millis() - pageLoadedMs < 2000) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }   // (1.11.192) the stack goes up or down only 2 s after a page change: its radio's work was the front-page crash with the pipe closing
         if (bleOrder == 2) {                                   // off: down with the stack (a failed join keeps its reason until then)
-            bleOrder = 0; bleState = BLE_STOPPING; bleNote("stopping"); bleLeave(); bleStep("deinit"); NimBLEDevice::deinit(true); bleStep("deinit done"); bleClient = nullptr; bleState = BLE_OFF; bleWifiKick = true; bleWifiKickSleep = true; bleNote("off");   // (deinit deletes every client)
+            const bool wasUp = NimBLEDevice::isInitialized();   // (1.11.199: an "off" with nothing up begins no rest of the WiFi's)
+            if (!wasUp && bleState == BLE_OFF) { bleOrder = 0; bleWanted = false; bleByDoor = false; vTaskDelay(pdMS_TO_TICKS(20)); continue; }   // (the review's N2: nothing is up - no "stopping" for the loop to see, the WiFi is left alone)
+            bleOrder = 0; bleState = BLE_STOPPING; bleNote("stopping"); bleLeave(); bleStep("deinit"); if (!NimBLEDevice::deinit(true)) bleNote("the stack did NOT go down cleanly"); bleStep("deinit done"); bleClient = nullptr; bleState = BLE_OFF; if (bleWanted || wasUp) bleDownAtMs = millis() | 1; if (bleOrder != 1) bleWanted = false; /* (N1: an "on" taken meanwhile keeps its word) */ bleByDoor = false; bleWifiKick = true; bleWifiKickSleep = true; bleNote("off");   // (deinit deletes every client)
         } else if (bleOrder == 1) {
+            // (1.11.199) NOT BEFORE THE WIFI IS OFF (the loop takes it down: blePoll, applyRadios - held back for 2 s behind a page change, as
+            // this task is). Five seconds at the most: then it goes up beside the WiFi, as it always did.
+            if (bleState == BLE_OFF && !bleByDoor && (radiosLive || radiosBusy) && millis() - bleWantedAtMs < 5000) { vTaskDelay(pdMS_TO_TICKS(20)); continue; }   // (the review's S1: "off" means the driver's stop has RETURNED)
             bleOrder = 0;
             if (bleState == BLE_OFF || bleState == BLE_FAILED) {
                 bleState = BLE_STARTING; bleNote("starting");
-                if (!NimBLEDevice::isInitialized()) { bleStep("init"); NimBLEDevice::init("ldrc-screen"); NimBLEDevice::setMTU(247); bleStep("init done"); }
+                if (!NimBLEDevice::isInitialized()) { bleStep("init"); if (!NimBLEDevice::init("ldrc-screen")) bleNote("the stack did NOT come up"); NimBLEDevice::setMTU(247); bleStep("init done"); }
                 if (!bleJoin()) { bleLeave(); bleState = BLE_FAILED; }
             }
         } else if (bleReqPending && !bleReqDone && bleState == BLE_READY) bleServe();
@@ -311,6 +338,7 @@ static uint32_t pipeNoticeSince = 0; static bool pipeNoticeLate = false;   // 1.
 // join stays in sight: Command line (the screen's own page), the arming line, Backup / Restore, OK and Help. In the
 // dress of the pages' message boxes (text style 5): a dark ring, a frame inside it. If page 8's grid moves, this follows.
 static const int PN_X = 44, PN_Y = 187, PN_W = 712, PN_H = 102;
+static bool pipeNoticeCovers(const Comp &c) { return pipeNoticeUp && page.id == pipeNoticePage && c.y < PN_Y + PN_H && c.y + c.h > PN_Y && c.x < PN_X + PN_W && c.x + c.w > PN_X; }   // (1.11.199) a component under the notice that is showing now
 static void pipeNoticeDraw() {
     gfx->fillRect(PN_X, PN_Y, PN_W, PN_H, OUR_PANEL);
     for (int i = 0; i < 3; ++i) gfx->drawRect(PN_X + i, PN_Y + i, PN_W - 2 * i, PN_H - 2 * i, 0x08A6);
@@ -332,8 +360,15 @@ static void pipeNoticeClear() {
     // 1.11.26's own loop drew only what touched the rectangle.
     repaintHole(PN_X, PN_Y, PN_W, PN_H);
 }
+// (1.11.199) JOINING, as the pilot sees it: from the "on" that was taken (the WiFi goes off first, and nothing is up yet) until the pipe is
+// ready or has failed. The notice below and the menu's greyed buttons (main.cpp needUnmet, "pipe") both ask this.
+static bool blePipeJoining() { return bleState == BLE_STARTING || bleState == BLE_SCANNING || bleState == BLE_CONNECTING || (bleWanted && bleState == BLE_OFF); }
 static void pipeNoticePoll() {
-    const bool joining = bleState == BLE_STARTING || bleState == BLE_SCANNING || bleState == BLE_CONNECTING;
+    const bool joining = blePipeJoining();
+    // (1.11.199) the buttons that need the pipe: greyed and deaf while it is joined, live again after - drawn again when that changes. Not the six
+    // under the notice: it covers them while it is up, and the hole it leaves is repainted with them (they are deaf all the same).
+    { static bool greyWas = false;
+      if (joining != greyWas && !loadingPage) { greyWas = joining; if (page.id == 8) for (auto &c : page.comps) if (c.need == "pipe" && c.vis && !pipeNoticeCovers(c)) redraw(c); } }   // (R2: under a layer too - redraw draws on the page beneath it; only what an UP notice covers is left to the notice's own repaint)
     const bool want = joining && page.id == 8 && !topOn && !loadingPage;
     if (pipeNoticeUp && page.id != pipeNoticePage) pipeNoticeUp = false;   // the page went: it was drawn afresh without us
     if (!joining) pipeNoticeSince = 0;
@@ -350,7 +385,23 @@ static void blePoll() {
     // joins afresh after every Bluetooth session: a few seconds, on the ground.
     if (bleWifiKick) { bleWifiKick = false; if (radiosLive) { blog("ble", "stack down: the WiFi joins again"); bleNote("the WiFi joins again"); WiFi.disconnect(); wifiAutoStep = 0; } }
     if (bleWifiKickSleep) { bleWifiKickSleep = false; wifiApplySleep(); }
-    if (tx.armed && !wasArmed && bleState != BLE_OFF) bleOrder = 2;   // the model could be flying: Bluetooth down, as the WiFi goes
+    // (1.11.199) the WiFi off while Bluetooth has the radio, and back when it has not (applyRadios asks bleHoldsRadio): said when that changes,
+    // without the banner - it is no news to the pilot. An "on" that was taken and never led to a stack going up or down (the order lost) does
+    // not keep the WiFi off for good: forgotten after 20 s.
+    if (bleWanted && bleState == BLE_OFF && !bleOrder && millis() - bleWantedAtMs > 20000) { bleWanted = false; bleNote("wanted, and nothing came of it: let go"); bleMailPost("ldrcpipe=3"); }   // (R8: the main board asks again)
+    // (the review's B1) a photo from a phone, the WiFi page: the pipe is let go for them, as for an update (which says so itself)
+    if (!bleByDoor && bleOrder != 2 && bleState != BLE_STOPPING && (picWifi || wifiPage.showing()) && (bleState != BLE_OFF || bleWanted || bleOrder == 1)) bleOffForTheUpdate();
+    // (the review's S2) AN "OFF" THAT NEVER CAME must not cost the WiFi: the pipe failed and not asked for again in 40 s (the main board asks every
+    // 16 s while a page that needs it shows), or anything but "off" with the front page showing for 5 s (the main board lets go there) - down.
+    static uint32_t failedSince = 0;                       // (the second look's R1: FAILED for 40 s - not torn down in the moment the link is lost)
+    if (bleState != BLE_FAILED) failedSince = 0; else if (!failedSince) failedSince = millis() | 1;
+    if (!bleByDoor && !bleOrder && ((bleState == BLE_FAILED && millis() - failedSince > 40000 && millis() - bleLastOnMs > 40000) || (bleState != BLE_OFF && bleState != BLE_STOPPING && page.name == "FrontView" && !loadingPage && millis() - pageLoadedMs > 5000 && millis() - bleLastOnMs > 5000))) { bleNote("nobody said 'off': down by itself"); bleOrder = 2; }
+    // (the review's S6) an order nobody takes, a stack that neither comes up nor goes down: said once a minute (it is the WiFi that is missed)
+    { static uint32_t stuckSince = 0, saidAt = 0; const bool stuck = bleOrder != 0 || bleState == BLE_STARTING || bleState == BLE_STOPPING;
+      if (!stuck) stuckSince = 0; else if (!stuckSince) stuckSince = millis() | 1;
+      else if (millis() - stuckSince > 60000 && millis() - saidAt > 60000) { saidAt = millis(); blog("ble", "STUCK for a minute: order " + std::to_string((int) bleOrder) + ", " + bleStateName(bleState)); bleNote("STUCK for a minute"); } }
+    { static bool held = false; const bool h = bleHoldsRadio(); if (h != held) { held = h; applyRadios(h ? "Bluetooth has the radio: WiFi off" : "Bluetooth is down: WiFi back", true); } }
+    if (tx.armed && !wasArmed && (bleState != BLE_OFF || bleOrder == 1 || bleWanted)) bleOrder = 2;   // the model could be flying: Bluetooth down, as the WiFi goes
     wasArmed = tx.armed;
     static int logged = -1;
     if ((int) bleState != logged) { logged = bleState; blog("ble", std::string(bleStateName(bleState)) + (bleState == BLE_FAILED ? ": " + bleWhy : bleState == BLE_READY ? ": " + bleJoined + ", MTU " + std::to_string(bleMtu) : "")); }
@@ -367,11 +418,15 @@ static void blePipeCommand(const std::string &a) {
     blog("ble", "from the main board: pipe " + a); bleNote("main board: pipe " + a);
     if (a.rfind("on", 0) == 0) {
         if (bleState == BLE_STARTING || bleState == BLE_SCANNING || bleState == BLE_CONNECTING) { bleNote("joining already: left to it"); return; }   // 1.11.15: a second "on" mid-join (the menu opened while Model setup's join runs) changes nothing
-        if (updWifi) { bleNote("the update has the radio: not now"); bleMailPost("ldrcpipe=3"); return; }   // 1.11.20 (the main board tries again in fifteen seconds)
+        if (bleWifiNeeded()) { bleNote("the WiFi is needed (an update, a photo, its own page): not now"); bleMailPost("ldrcpipe=3"); return; }   // 1.11.20 (the main board tries again in fifteen seconds); 1.11.199: a photo and the WiFi page too
         bleWantMac = bleUpper(a.size() > 3 ? a.substr(3) : ""); bleTarget.clear(); bleTelLast.clear();
         if (tx.armed) return;
-        if (bleState == BLE_READY) { blePipeTold = -1; return; }   // 1.11.9: already joined (the menu was re-entered from one of its pages): say so again, or the main board waits on "joining"
-        bleStartTask(); bleOrder = 1;
+        bleLastOnMs = millis(); bleByDoor = false;
+        if (bleState == BLE_READY) { if (bleOrder == 2) { bleOrder = 0; bleNote("an 'off' not yet obeyed: called back"); } blePipeTold = -1; return; }   // (1.11.199, the review's N6: "off" and "on" in one breath left the pipe going down under an open menu)   // 1.11.9: already joined (the menu was re-entered from one of its pages): say so again, or the main board waits on "joining"
+        bleWanted = true; bleWantedAtMs = millis();        // (1.11.199) the WiFi goes off first: blePoll, and the task waits for that
+        bleStartTask();
+        if (!bleTaskHandle) { bleWanted = false; bleOrder = 0; bleNote("no task for Bluetooth: not joined"); bleMailPost("ldrcpipe=3"); return; }   // (the review's S4: nobody would ever take the order)
+        bleOrder = 1;
     }
     else if (a == "off") { bleOrder = 2; blePollUntil = 0; if (bleMutex && xSemaphoreTake(bleMutex, pdMS_TO_TICKS(5)) == pdTRUE) { bleTxQueue.clear(); bleHttpQueue.clear(); xSemaphoreGive(bleMutex); } }
 }
@@ -381,8 +436,8 @@ static void bleTxCommand(const std::string &words) {
 }
 static bool bleIsOff() { return bleState == BLE_OFF; }
 static void bleOffForTheUpdate() {                             // (1.11.20) an update begins: the pipe goes, the main board is told (ldrcpipe=0 follows by itself)
-    if (bleState == BLE_OFF) return;
-    bleNote("an update begins: the pipe is let go");
+    if (bleState == BLE_OFF && !bleOrder && !bleWanted) return;   // (the review's S5: an "on" still waiting is called off too)
+    bleNote("the WiFi is needed: the pipe is let go");
     bleOrder = 2; blePollUntil = 0;
     if (bleMutex && xSemaphoreTake(bleMutex, pdMS_TO_TICKS(5)) == pdTRUE) { bleTxQueue.clear(); bleHttpQueue.clear(); xSemaphoreGive(bleMutex); }
 }
@@ -400,7 +455,7 @@ static void bleHttpCommand(const std::string &a) {             // (1.11.18) "ldr
     if (bleMutex && xSemaphoreTake(bleMutex, pdMS_TO_TICKS(5)) == pdTRUE) { if (bleHttpQueue.size() < 8) bleHttpQueue.push_back(q); xSemaphoreGive(bleMutex); }
 }
 static std::string bleStatusJson() {
-    std::string out = std::string("{\"state\":\"") + bleStateName(bleState) + "\",\"why\":\"" + bleWhy + "\",\"wanted\":\"" + bleWantMac + "\",\"joined\":\"" + bleJoined + "\",\"mtu\":" + std::to_string(bleMtu) + ",\"told\":" + std::to_string(blePipeTold) + ",\"seen\":[";
+    std::string out = std::string("{\"state\":\"") + bleStateName(bleState) + "\",\"why\":\"" + bleWhy + "\",\"wanted\":\"" + bleWantMac + "\",\"joined\":\"" + bleJoined + "\",\"mtu\":" + std::to_string(bleMtu) + ",\"told\":" + std::to_string(blePipeTold) + ",\"wifi_rule\":199,\"holds\":" + (bleHoldsRadio() ? "true" : "false") + ",\"seen\":[";
     if (bleMutex && xSemaphoreTake(bleMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
         for (size_t i = 0; i < bleSeen.size(); ++i) out += (i ? "," : "") + std::string("{\"name\":\"") + bleSeen[i].name + "\",\"addr\":\"" + bleSeen[i].addr + "\",\"rssi\":" + std::to_string(bleSeen[i].rssi) + "}";
         xSemaphoreGive(bleMutex);
@@ -415,7 +470,7 @@ static std::string bleStatusJson() {
     return out;
 }
 static void bleWeb() {
-    doorOn("/ble/on", HTTP_POST, []() { if (tx.armed) { web.send(409, "text/plain", "the model could be flying"); return; } bleTarget = web.arg("name").c_str(); bleStartTask(); bleOrder = 1; web.send(200, "text/plain", "joining"); });
+    doorOn("/ble/on", HTTP_POST, []() { if (tx.armed) { web.send(409, "text/plain", "the model could be flying"); return; } bleTarget = web.arg("name").c_str(); bleByDoor = true; /* (1.11.199, S3: a bench session keeps the WiFi it came by) */ bleStartTask(); bleOrder = 1; web.send(200, "text/plain", "joining"); });
     doorOn("/ble/off", HTTP_POST, []() { bleOrder = 2; web.send(200, "text/plain", "leaving"); });
     doorOn("/ble/status", HTTP_GET, []() { web.send(200, "application/json", bleStatusJson().c_str()); });
     doorOn("/ble/req", HTTP_POST, []() {               // /ble/req?method=GET&path=/api/state.json [body in the POST] : starts it; /ble/reply fetches the answer

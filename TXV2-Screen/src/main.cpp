@@ -48,7 +48,7 @@
 // The screen's own version. "Check for update" compares it with the release on messiter.com: a release
 // with different firmware for the screen MUST carry a different number here (TXV1B dev/release_v1b.py checks).
 #ifndef SCREEN_VERSION                                   // (the test builds of platformio.ini name themselves)
-#define SCREEN_VERSION "1.11.198"
+#define SCREEN_VERSION "1.11.199"
 #endif
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);                  // (1.11.16) the main task had 2.5 kB of its 8 to spare at the worst moment seen: room. (23 Oct 2026: outside the #ifndef, so the bench builds - which name themselves - get it too; the published ones always had it)
 constexpr int W = 800, H = 480, LCD_BL = 2, TP_SDA = 19, TP_SCL = 20;
@@ -939,7 +939,8 @@ static void themeComp(Comp &c) {
     if ((r = ldrc::themeRole(c.roles, ldrc::TF_BORDER))) c.borderc = ldrc::themeColour(theme, ldrc::TF_BORDER, r);
 }
 static bool radiosOn = true;                           // the user's switch: hold the top-left corner 1.5 s
-static bool radiosLive = true;                         // what the hardware is doing now
+static volatile bool radiosLive = true;                // what the hardware is doing now (volatile, 1.11.199: the Bluetooth task reads it)
+static volatile bool radiosBusy = false;               // (1.11.199, the review's S1) ... and the WiFi's driver is being started or stopped THIS MOMENT (the loop is inside it)
 // What the transmitter is doing, and what follows from it for the radios and for everything that must not be begun
 // while the pilot is flying: lib/LdrcUpdate/TxState.h (the rule is the pilot's, and the main board decides it).
 static ldrc::TxState tx;
@@ -978,7 +979,8 @@ static void blPoll() {
     blSet(blFrom + (int) ((blTo - blFrom) * f * f));   // (eased in: the eye notices the first steps most)
 }
 static void setRadios(bool on);
-static void applyRadios(const char *why);
+static void applyRadios(const char *why, bool quiet = false);
+static bool radiosHeldQuiet = false;                       // (1.11.199) ... and whether the switch held back is one without a banner
 static uint32_t radiosNotBefore = 0; static bool radiosHeld = false;   // (1.11.191) after a scan the radios wait 3 s: the page change and the WiFi start apart in time (the scan crash)
 static uint32_t pageLoadedMs = 0; static std::string radiosHeldWhy;   // (1.11.192) when the page last changed: no radio switches (WiFi, Bluetooth) within 2 s of it - 1.11.191's 3 s after a scan ended the scan crash, and the curve-page crashes were the Bluetooth pipe going down as the front page loaded
 static void doorToggle();                              // the workshop door (see "over the air")
@@ -1025,6 +1027,8 @@ static void picTouch(bool pressed, int x, int y, uint32_t now);
 static void picPoll();
 static void picWeb();
 static void bleWeb(); static void blePoll(); static void blePipeCommand(const std::string &a); static void bleTxCommand(const std::string &words); static void bleHttpCommand(const std::string &a); static std::string bleStatusJson(); static unsigned bleStackSpare();
+static bool blePipeUpOrWanted();                           // (1.11.199) ... the pipe itself (not its rest behind it)
+static bool bleHoldsRadio();                               // (1.11.199) the Bluetooth pipe is up, or went down a moment ago: no WiFi beside it
 static bool bleIsOff();                                    // (1.11.20) the Bluetooth stack is down: the WiFi may stay awake
 static void bleOffForTheUpdate();                          // (1.11.20) an update begins: the pipe is let go
 // THE CRASH of 7 Oct, "clicking receiver update makes the screen reboot": task wifi, abort() in pm_set_sleep_type: the WiFi
@@ -1717,7 +1721,19 @@ static void drawList(Comp &c) {
 // A button with a rule ("need") is greyed out and deaf while the rule is unmet (Malcolm, 30-9-2026: the transmitter's
 // update only with no model connected, the receiver's only with one). A main board that has never said what it is
 // doing (older firmware, the bench) leaves every such button usable.
+// (1.11.199, Malcolm 22 Nov 2026: "while Bluetooth is joining, the buttons which would use it should be disabled and greyed out. They should
+// become operational again when connection has been established") A THIRD RULE, "pipe": unmet while the screen is joining the model's receiver
+// (ble_device.h blePipeJoining). The Rotorflight menu's buttons whose pages the main board refuses meanwhile have it (pipeButton, below: given
+// at the page's load - the page file is as it was). Until now they looked live and answered with the warning sound.
+static bool blePipeJoining();
+static bool pipeButton(const std::string &page, const std::string &n) {
+    if (page != "RFView") return false;
+    static const char *const k[] = {"Easy", "Pid", "b1", "b2", "Rescue", "Servos", "Travel", "Filters", "Adjust", "CopyBank", "Battery", "Blackbox"};
+    for (const char *b : k) if (n == b) return true;
+    return false;
+}
 static bool needUnmet(const Comp &c) {
+    if (c.need == "pipe") return blePipeJoining() && !(txStatus >= 0 && !(txStatus & TX_MODEL));   // (the join is the screen's own; R4: with NO model connected the main board opens these pages from the backup - live)
     if (c.need.empty() || txStatus < 0) return false;
     const bool model = (txStatus & TX_MODEL) != 0;
     if (c.need == "model") return !model;
@@ -2170,7 +2186,8 @@ static int slideDrag(Comp &c, int want) {                  // 1: drawn at `want`
     const uint32_t us = micros() - t0; slideN++; slideUs += us; if (us > slideUsMax) slideUsMax = us;
     return 1;
 }
-static void needRedraw() { for (auto &c : page.comps) if (!c.need.empty() && c.vis) redraw(c); }
+static bool pipeNoticeCovers(const Comp &c);              // (1.11.199, ble_device.h: under the "Connecting Bluetooth" notice while it shows - not painted over it)
+static void needRedraw() { for (auto &c : page.comps) if (!c.need.empty() && c.vis && !pipeNoticeCovers(c)) redraw(c); }
 static void drawPicsLater() { if (benchSkip & 1) { picsLater.clear(); return; } std::vector<std::string> names; names.swap(picsLater); for (auto &nm : names) if (Comp *c = find(nm)) redraw(*c); }   // (1.11.120: after the rotation)
 static void repaintHole(int x, int y, int w, int h) { if (loadingPage || noDraw) return; restoreRect(x, y, w, h); drawAbove(-1, x, y, w, h); memoTouched(x, y, w, h); dirty(x, y, w, h); }
 // A TextSelect's option list (its "path"): one option per line.
@@ -2502,6 +2519,7 @@ static bool loadPage(const std::string &name) {
         if (!c.options.empty() && c.options.back().empty()) c.options.pop_back();      // the editor keeps the final line break as an empty option
         JsonObject e = j["ev"]; c.evPress = e["p"] | ""; c.evRelease = e["r"] | ""; c.evMove = e["m"] | ""; c.evTimer = e["t"] | "";
         c.need = j["need"] | "";
+        if (c.need.empty() && pipeButton(name, c.name)) c.need = "pipe";   // (1.11.199: the Rotorflight menu's buttons that need the Bluetooth pipe)
         // Globals keep their values across page loads; so do writes made while the page was away.
         // A box marked "fresh" in its page file starts from the page's own text at every load, as a Nextion's local
         // boxes do: the Teensy fills it while the page shows and never puts the page's text back (screen 1.5.6: the
@@ -4112,16 +4130,22 @@ static void banner(const char *msg, uint32_t ms) {   // (1.11.141: for how long 
     memoTouched(0, 0, W, BANNER_H); dirty(0, 0, W, BANNER_H); damage(0, 0, W, BANNER_H);
     bannerUntil = millis() + ms;
 }
-static void applyRadios(const char *why) {
-    const bool want = (radiosOn || updWifi || picWifi) && tx.radiosAllowed();
-    if (want == radiosLive) { radiosHeld = false; return; }
-    if ((want && (int32_t) (millis() - radiosNotBefore) < 0) || (millis() > 15000 && millis() - pageLoadedMs < 2000)) { radiosHeld = true; radiosHeldWhy = why; return; }   // (1.11.191/192) not yet: netPoll applies it when the hold is over (the page settled, the scan's 3 s)
+static void applyRadios(const char *why, bool quiet) {   // (1.11.199: quiet - no banner; and not beside the Bluetooth pipe: ble_device.h bleHoldsRadio)
+    const bool want = (radiosOn || updWifi || picWifi) && tx.radiosAllowed() && !bleHoldsRadio();
+    if (want == radiosLive) {
+        radiosHeld = false;
+        if (!quiet && !want && !tx.radiosAllowed() && blePipeUpOrWanted()) banner(why);   // (the review's N3: the WiFi is off already, for the pipe - the safety's own words are still said)
+        return;
+    }
+    if ((want && (int32_t) (millis() - radiosNotBefore) < 0) || (millis() > 15000 && millis() - pageLoadedMs < 2000)) { radiosHeld = true; radiosHeldWhy = why; radiosHeldQuiet = quiet; return; }   // (1.11.191/192) not yet: netPoll applies it when the hold is over (the page settled, the scan's 3 s)
     radiosHeld = false;
+    radiosBusy = true;                                     // (S1: the Bluetooth task does not bring its stack up while the WiFi's is going down - or coming up)
     radiosLive = want;
     lmRadioNote(want);                                     // (1.11.191) the "before" record says when the radios last switched
     { char b[100]; snprintf(b, sizeof b, "%lu %s (tx=%d, page %s)\n", (unsigned long) millis(), why, txStatus, page.name.c_str()); radioLog += b; while (radioLog.size() > 1600) radioLog.erase(0, radioLog.find('\n') + 1); }
-    if (want) { wifiStart(); banner(why); }
-    else { web.stop(); wifiStop(); otaReady = false; banner(why); }
+    if (want) { wifiStart(); if (!quiet) banner(why); }
+    else { web.stop(); wifiStop(); otaReady = false; if (!quiet) banner(why); }
+    radiosBusy = false;
 }
 static void setRadios(bool on) {                       // the manual switch (remembered: written when the wire is quiet, see prefsPoll)
     radiosOn = on; pendingRadios = on ? 1 : 0; pendingSince = millis();
@@ -4172,7 +4196,7 @@ static void netPoll() {
     static uint32_t downSince = 0;
     { Part p("quiet"); quietPoll(); }
     { Part p("tick"); const char *why = tx.tick(millis() - bootMs); if (why) applyRadios(why); }
-    if (radiosHeld && (int32_t) (millis() - radiosNotBefore) >= 0 && (millis() <= 15000 || millis() - pageLoadedMs >= 2000)) { const std::string w = radiosHeldWhy.empty() ? std::string("WiFi back on after the scan") : radiosHeldWhy; applyRadios(w.c_str()); }   // (1.11.191/192) the hold is over
+    if (radiosHeld && (int32_t) (millis() - radiosNotBefore) >= 0 && (millis() <= 15000 || millis() - pageLoadedMs >= 2000)) { const std::string w = radiosHeldWhy.empty() ? std::string("WiFi back on after the scan") : radiosHeldWhy; applyRadios(w.c_str(), radiosHeldQuiet); }   // (1.11.191/192) the hold is over
     if (bannerUntil && (int32_t) (millis() - bannerUntil) >= 0) { bannerUntil = 0; restoreRect(0, 0, W, BANNER_H); for (auto &c : page.comps) if (c.y < BANNER_H) drawComp(c); memoTouched(0, 0, W, BANNER_H); dirty(0, 0, W, BANNER_H); netDot(true); }
     if (!radiosLive) { Part p("dot"); netDot(); return; }
     if (quietActive && quietWifiOff) return;
