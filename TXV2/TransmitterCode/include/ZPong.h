@@ -70,7 +70,7 @@ FLASHMEM void PlayPong()
     Ponged = millis();
     y += incy;
     x += incx;
-    if (SticksMode == 2) swap(&lstk, &rstk);
+    if (SticksUpDownSwapped()) swap(&lstk, &rstk); // (modes 2 and 4)
     LeftPaddlY  = map(PreMixBuffer[lstk], MINMICROS, MAXMICROS, PONGY2 + EXTRAPONG, PONGY1 - EXTRAPONG);
     RightPaddlY = map(PreMixBuffer[rstk], MINMICROS, MAXMICROS, PONGY2 + EXTRAPONG, PONGY1 - EXTRAPONG);
     if ((x <= LEFTPADDLEX + PONGCLEAR) && (x >= LEFTPADDLEX - PONGCLEAR)) { // hit left paddle?

@@ -21,5 +21,5 @@ with tempfile.TemporaryDirectory() as d:
     job = os.path.join(d, 'job.json')
     json.dump({'engine': engine, 'voice': os.path.join(HERE, 'voices', who + '.wav'), 'emotion': emotion, 'cache': cache, 'lines': todo}, open(job, 'w'))
     print('%d lines (%d different), %s, emotion %.2f' % (len(lines), len(todo), voice, emotion), flush=True)
-    env = dict(os.environ); env.setdefault('HF_HOME', '/Volumes/2TB SSD/ClaudeScratch/hf')
+    env = dict(os.environ); env.setdefault('HF_HOME', '/Volumes/CORSAIR/ClaudeScratch/hf')
     sys.exit(subprocess.run([sys.executable, os.path.join(HERE, 'voice_clone.py'), job], env=env).returncode)

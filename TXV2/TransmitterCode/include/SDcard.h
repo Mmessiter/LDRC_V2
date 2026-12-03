@@ -144,6 +144,7 @@ FLASHMEM bool ReadOneModel(uint32_t Mnum)
     MixNumber = 0;
     MaxRangeNarrow = 0; // B113: until this model's own extension is read (a slot never written stays 500 to 2500)
     ModelContentCrc = ModelBackupCrc = ModelBackupEpoch = 0; // B170: until its mark is read
+    ModelEditedEpoch = 0;                                    // B212: ... and its edited time
     for (uint8_t c = 0; c <= CHANNELSUSED; ++c)
         CurvePointCount[c] = 5; // B118: five points until the model's own extension says otherwise
     if ((Mnum > 90) || (Mnum <= 0))
@@ -631,6 +632,21 @@ static uint32_t BackupEpochNow()
 #endif
 }
 #define MODEL_MARK_LEN 15 // 0x5A 0xC9, the content CRC, the backup CRC, the backup's time (4 bytes each), a checksum byte
+// B212 (Malcolm, 24 Nov 2026: "when looking at the date and time a .MOD file was last edited, this is of course updated when writing the
+// file to another transmitter which can be misleading ... explicitly write or update the date and time into the file data each time it's
+// modified. Then this data would not change but would be carried with the file to another transmitter. Otherwise when using several
+// different transmitters it is hard to know which has the latest"): WHEN THE MODEL'S CONTENT LAST CHANGED IS KEPT IN THE MODEL'S OWN DATA.
+// A second small block straight after the mark - so a firmware that knows nothing of it reads exactly what it read: 0x5A 0xCA, the content
+// CRC the time belongs to, the time, a checksum byte.
+//  - The time moves ONLY when a save's content CRC is not the one the content had when it was read or last saved (SaveModelExtension). The
+//    transmitter saves the model at every switch-off, at a backup, a restore, a send: none of those is an edit, and the time stays.
+//  - It is this transmitter's clock at that save; a clock that was never set gives 0 = not known (the old time is no longer true).
+//  - It travels: a slot and a .MOD carry the same block (a .MOD gets its extension for it), and a restore or a model received saves the same
+//    content, so the time read from the file stays.
+//  - A firmware without it rewrites the mark and leaves these bytes: when it CHANGED the content, the block's CRC is no longer the mark's -
+//    the time is not this content's, and is not known (ModelEditedTake). Never a wrong time: no time.
+#define TX_EXT_MAGIC10 0xCA
+#define MODEL_EDITED_LEN 11 // 0x5A 0xCA, the content CRC it belongs to, when that content was made (4 bytes each), a checksum byte
 void SDUpdateFLOAT(int p_address, float p_value)
 {
     union
@@ -787,6 +803,47 @@ static uint8_t Ext2Sum(const uint8_t *p, int n)
     return s;
 }
 static bool CurveCountOk(uint8_t n) { return n == 3 || n == 5 || n == 7 || n == 9; }
+// B212: the edited-time block (at MODEL_EDITED_LEN) - its bytes for a content CRC and a time ...
+static void ModelEditedBuild(uint8_t *ed, uint32_t crc, uint32_t when)
+{
+    ed[0] = TX_EXT_MAGIC;
+    ed[1] = TX_EXT_MAGIC10;
+    for (int i = 0; i < 4; ++i)
+    {
+        ed[2 + i] = (uint8_t)(crc >> (8 * i));
+        ed[6 + i] = (uint8_t)(when >> (8 * i));
+    }
+    ed[MODEL_EDITED_LEN - 1] = Ext2Sum(ed + 2, MODEL_EDITED_LEN - 3);
+}
+// ... and the time a block holds FOR THIS CONTENT (crc: the mark's content CRC): 0 = not known - no block, a block that is not sound, a time
+// before 2024 (a clock never set), or a block that belongs to other content (a firmware without it changed the model since)
+static uint32_t ModelEditedTake(const uint8_t *ed, uint32_t crc)
+{
+    if (ed[0] != TX_EXT_MAGIC || ed[1] != TX_EXT_MAGIC10 || Ext2Sum(ed + 2, MODEL_EDITED_LEN - 3) != ed[MODEL_EDITED_LEN - 1])
+        return 0;
+    uint32_t c = 0, when = 0;
+    for (int i = 0; i < 4; ++i)
+    {
+        c |= (uint32_t)ed[2 + i] << (8 * i);
+        when |= (uint32_t)ed[6 + i] << (8 * i);
+    }
+    return (crc != 0 && c == crc && when >= 1704067200u) ? when : 0;
+}
+// A window of MODEL_MARK_LEN + MODEL_EDITED_LEN bytes of a file: true when it BEGINS WITH A SOUND MARK - and then *when is the edited time its
+// block holds for that mark's content (0: no block after it, or not this content's). The Models page's box for a backup file looks along the
+// file with this, and stops at the first mark: nothing of the model in memory is touched. The first mark is the file's own - a file written
+// over a longer one keeps the longer one's last bytes (an older mark and block among them) AFTER its own, never before.
+#define MODEL_MARK_FLOOR 2000 // no mark lies before this in a file: the checked sequence alone is 2111 bytes (bytes that only look like a mark are not asked)
+static bool ModelMarkInWindow(const uint8_t *w, uint32_t *when)
+{
+    if (w[0] != TX_EXT_MAGIC || w[1] != TX_EXT_MAGIC9 || Ext2Sum(w + 2, MODEL_MARK_LEN - 3) != w[MODEL_MARK_LEN - 1])
+        return false;
+    uint32_t crc = 0;
+    for (int i = 0; i < 4; ++i)
+        crc |= (uint32_t)w[2 + i] << (8 * i);
+    *when = ModelEditedTake(w + MODEL_MARK_LEN, crc);
+    return true;
+}
 // B130 (Malcolm, 19 Oct 2026: six banks). Banks 5 and 6 have no room in the record (3072 bytes: 2111 the checked sequence,
 // 854 the max range and the curves, 107 left), so they live in a block of their own, BANKS_BLOCK_LEN bytes: the markers 0x5A
 // 0xC8, a version, the model's name (30), the two banks' names and rates, then for each of the two banks the trims, servo
@@ -1049,6 +1106,7 @@ FLASHMEM void ReadModelExtension()
     }
     // B170: the mark, after the banks' part (in-line in a .MOD): the content CRC as saved, the CRC as last backed up, when
     ModelContentCrc = ModelBackupCrc = ModelBackupEpoch = 0;
+    ModelEditedEpoch = 0; // B212: when the content last changed - the block after the mark, when it is this content's (at MODEL_EDITED_LEN)
     {
         const int q = pos + ((six && SingleModelFlag) ? BANKS_BLOCK_LEN : 0);
         if (first && size >= q + MODEL_MARK_LEN && SDRead8BITS(q) == TX_EXT_MAGIC && SDRead8BITS(q + 1) == TX_EXT_MAGIC9)
@@ -1057,12 +1115,21 @@ FLASHMEM void ReadModelExtension()
             for (int i = 0; i < MODEL_MARK_LEN; ++i)
                 mk[i] = SDRead8BITS(q + i);
             if (Ext2Sum(mk + 2, MODEL_MARK_LEN - 3) == mk[MODEL_MARK_LEN - 1])
+            {
                 for (int i = 0; i < 4; ++i)
                 {
                     ModelContentCrc |= (uint32_t)mk[2 + i] << (8 * i);
                     ModelBackupCrc |= (uint32_t)mk[6 + i] << (8 * i);
                     ModelBackupEpoch |= (uint32_t)mk[10 + i] << (8 * i);
                 }
+                if (size >= q + MODEL_MARK_LEN + MODEL_EDITED_LEN)
+                { // B212
+                    uint8_t ed[MODEL_EDITED_LEN];
+                    for (int i = 0; i < MODEL_EDITED_LEN; ++i)
+                        ed[i] = SDRead8BITS(q + MODEL_MARK_LEN + i);
+                    ModelEditedEpoch = ModelEditedTake(ed, ModelContentCrc);
+                }
+            }
         }
     }
     SixBanks = six;
@@ -1107,15 +1174,21 @@ FLASHMEM void SaveModelExtension()
             ModelCrcByte(ELRS_MODEL_FLAG);
 #endif
     }
+    // B212: WHEN THE CONTENT LAST CHANGED (at MODEL_EDITED_LEN). The content CRC of this save is whole here. It is not the one this content had
+    // when it was read or last saved = the model was changed: the time is now (0 when this clock was never set: not known - the time it had
+    // is no longer true). The same CRC = nothing changed: the time stays, whatever this save is for (switching off, a backup, a restore, a
+    // model received). No CRC to compare with (a record with no mark): nothing is known to have changed, the time is left as it was read.
+    if (ModelCrcOn && ModelContentCrc != 0 && (uint32_t)~ModelCrcAcc != ModelContentCrc)
+        ModelEditedEpoch = BackupEpochNow();
     DoingCheckSm = true;
     if (size >= a + 5)
         had2 = SDRead8BITS(a + 3) == TX_EXT_MAGIC && (SDRead8BITS(a + 4) == TX_EXT_MAGIC4 || SDRead8BITS(a + 4) == TX_EXT_MAGIC3);
     int pos = a + 3; // B130: where the six-banks header goes
     int end = pos;   // B170: where the mark goes - after everything else
 #ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY: a model set to ELRS has something to say here too (the #else is the transmitter as it was)
-    if (MaxRangeNarrow || curves || had2 || size > a || SixBanks || ElrsModel)
+    if (MaxRangeNarrow || curves || had2 || size > a || SixBanks || ElrsModel || ModelEditedEpoch != 0) // (B212: a known edited time is carried, in a bare .MOD too)
 #else
-    if (MaxRangeNarrow || curves || had2 || size > a || SixBanks)
+    if (MaxRangeNarrow || curves || had2 || size > a || SixBanks || ModelEditedEpoch != 0) // (B212: a known edited time is carried, in a bare .MOD too)
 #endif
     {
         SDUpdate8BITS(a, TX_EXT_MAGIC);
@@ -1194,6 +1267,11 @@ FLASHMEM void SaveModelExtension()
         mk[MODEL_MARK_LEN - 1] = Ext2Sum(mk + 2, MODEL_MARK_LEN - 3);
         for (int i = 0; i < MODEL_MARK_LEN; ++i)
             SDUpdate8BITS(end + i, mk[i]);
+        // B212: the edited time, for THIS content, straight after the mark (always written with it: a block left by an earlier save is replaced)
+        uint8_t ed[MODEL_EDITED_LEN];
+        ModelEditedBuild(ed, ModelContentCrc, ModelEditedEpoch);
+        for (int i = 0; i < MODEL_EDITED_LEN; ++i)
+            SDUpdate8BITS(end + MODEL_MARK_LEN + i, ed[i]);
     }
     if (ModelCrcOn)
     { // (nothing after the checksum: a bare .MOD) the CRC is still this save's

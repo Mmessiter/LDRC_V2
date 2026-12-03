@@ -70,6 +70,7 @@ DEFS = '\n'.join(l for l in defs1.split('\n') if re.match(r'#define (TX_EXT_MAGI
 DEFS += '\n'.join(l for l in sdc.split('\n') if l.startswith('#define MODEL_EXT_OFFSET_B113 ') or l.startswith('#define MODEL_EXT2_') or l.startswith('#define TX_EXT_MAGIC7') or l.startswith('#define TX_EXT_MAGIC8') or l.startswith('#define BANKS_BLOCK_LEN')) + '\n'
 for want in ('BANKS_USED 6', 'BANKS_IN_FILE 4', 'BANK_NAMES_N 38', 'BANKS_BLOCK_LEN', 'TX_EXT_MAGIC7 0xC7', 'TX_EXT_MAGIC8 0xC8', 'MODELSIZE 1024 * 3'):
     check(want in DEFS, 'the define ' + want)
+EDITED_SRC = (lambda t: '\n'.join(l.split('//')[0].rstrip() for l in t.split('\n') if l.startswith(('#define TX_EXT_MAGIC10 ', '#define MODEL_EDITED_LEN '))) + '\n' + ''.join((lambda h: (lambda ls, i: '\n'.join(ls[i:ls.index('}', i) + 1]) + '\n')(t.split('\n'), next(k for k, l in enumerate(t.split('\n')) if l.startswith(h))))(h) for h in ('static void ModelEditedBuild(', 'static uint32_t ModelEditedTake(')))(open(os.path.join(TC, 'include', 'SDcard.h'), encoding='utf-8', errors='replace').read())   # B212: the edited-time block's two numbers and two routines, as SDcard.h has them
 COMMON = r'''
 #include <cstdio>
 #include <cstdint>
@@ -95,7 +96,7 @@ uint8_t CurvePointCount[CHANNELSUSED + 1], CurvePoint[BANKS_USED + 1][CHANNELSUS
 uint8_t BanksInUse[BANKS_USED] = {0, 1, 2, 3, 32, 33}, DualRateRate[BANKS_USED + 1];
 char ModelName[40] = "Havok"; uint32_t ModelNumber = 1;
 bool SixBanks = false, SingleModelFlag = false; uint8_t MaxRangeNarrow = 0;
-static bool ModelCrcOn = false, MarkBackedUp = false; static uint32_t ModelCrcAcc = 0xFFFFFFFFu, ModelContentCrc = 0, ModelBackupCrc = 0, ModelBackupEpoch = 0;   // (B170: the mark)
+static bool ModelCrcOn = false, MarkBackedUp = false; static uint32_t ModelCrcAcc = 0xFFFFFFFFu, ModelContentCrc = 0, ModelBackupCrc = 0, ModelBackupEpoch = 0, ModelEditedEpoch = 0;   // (B170: the mark)
 // the card, as SdFat behaves (test_curve_points): a seek beyond the end fails and the position stays; a write at the end appends
 static std::vector<uint8_t> card; static long FileCheckSum = 0; static bool DoingCheckSm = false; static int StartLocation = 0, SDCardAddress = 0;
 static size_t cardPos = 0; static int seekWriteFails = 0;
@@ -111,7 +112,7 @@ bool BanksFileWrite(uint8_t slot, const uint8_t *blk, int n) { ++bankWrites; ban
 static bool CurveCountOk(uint8_t n) { return n == 3 || n == 5 || n == 7 || n == 9; }
 ''' + lift('include/Utilities.h', 'uint8_t CurveN(uint8_t ch)') + 'uint8_t CurveMid(uint8_t n) { return (n - 1) / 2; }\n' \
    + lift('include/Utilities.h', 'uint8_t CurveStorePos(uint8_t n, uint8_t k)') + lift('include/Utilities.h', 'void CurveStoreSync(uint8_t b, uint8_t ch)') + lift('include/Utilities.h', 'void CurveStoreClear(uint8_t b, uint8_t ch)') \
-   + lift('include/SDcard.h', 'static uint8_t Ext2Sum(') + lift('include/SDcard.h', 'static void ModelCrcByte(') + lift('include/SDcard.h', 'static void ModelCrcFold(') + lift('include/SDcard.h', 'static uint32_t BackupEpochNow()') + '#define MODEL_MARK_LEN 15\n#define TX_EXT_MAGIC9 0xC9\n' + one_liner(sdc, 'static uint8_t BanksSlot()') \
+   + lift('include/SDcard.h', 'static uint8_t Ext2Sum(') + lift('include/SDcard.h', 'static void ModelCrcByte(') + lift('include/SDcard.h', 'static void ModelCrcFold(') + 'static uint32_t fakeNow = 0; static uint32_t BackupEpochNow() { return fakeNow >= 1704067200u ? fakeNow : 0; }   // (B212: the clock, set by the test; 2024 or later as SDcard.h has it)\n' + '#define MODEL_MARK_LEN 15\n#define TX_EXT_MAGIC9 0xC9\n' + EDITED_SRC + one_liner(sdc, '#define MODEL_MARK_FLOOR') + lift('include/SDcard.h', 'static bool ModelMarkInWindow(') + 'struct File { const std::vector<uint8_t> *v; size_t p; void seek(size_t x) { p = x; } int read() { return p < v->size() ? (*v)[p++] : -1; } }; static int dogKicks = 0; static void KickTheDog() { ++dogKicks; }\n' + lift('include/MenuOptions.h', 'FLASHMEM static uint32_t ModFileEditedEpoch(File &f)') + one_liner(sdc, 'static uint8_t BanksSlot()') \
    + lift('include/SDcard.h', 'FLASHMEM void BanksCopy(') + lift('include/SDcard.h', 'FLASHMEM static void BanksFromFour()') \
    + lift('include/SDcard.h', 'FLASHMEM static int BanksBlockBuild(') + lift('include/SDcard.h', 'FLASHMEM static bool BanksBlockTake(') \
    + lift('include/SDcard.h', 'FLASHMEM void SixBanksSet(') + lift('include/SDcard.h', 'FLASHMEM void ReadModelExtension()') + lift('include/SDcard.h', 'FLASHMEM void SaveModelExtension()') \
@@ -150,7 +151,7 @@ int main()
 {
     CHECK(BANKS_BLOCK_LEN == 582);
     CHECK(SEQ + 3 + MODEL_EXT2_LEN + 4 <= MODELSIZE);                 // the header after the curves' block is still inside the record
-    CHECK(SEQ + 3 + MODEL_EXT2_LEN + 4 + MODEL_MARK_LEN <= MODELSIZE); // (B170: and the mark after it)
+    CHECK(SEQ + 3 + MODEL_EXT2_LEN + 4 + MODEL_MARK_LEN + MODEL_EDITED_LEN <= MODELSIZE); // (B170: and the mark after it; B212: and the edited time after that)
     CHECK(SEQ + 3 + MODEL_EXT2_LEN + 4 + BANKS_BLOCK_LEN > MODELSIZE); // (and the block would not be: hence the file of its own)
     // ---- a. four banks: B130 writes what B129 wrote, in a fresh .MOD and in a models.dat record, once and again
     int same = 0, trials = 0;
@@ -163,9 +164,16 @@ int main()
         seed = s0; fill(); SaveModelExtension(); if (t % 3 == 0) { SDCardAddress = StartLocation + SEQ; SaveModelExtension(); } std::vector<uint8_t> b = card;
         // B170: the new firmware adds the mark (MODEL_MARK_LEN bytes, 0x5A 0xC9 ...) after what B129 wrote: a .MOD is that much longer,
         // a record has it where B129 left zeros. Taken out, the bytes must be B129's.
+        // B212: ... and the edited time (MODEL_EDITED_LEN bytes, 0x5A 0xCA ...) after the mark. The source this is compared with is the last
+        // COMMITTED one: it wrote neither (B129), or the mark alone (B170 to B211) - whichever of the two the new firmware adds is taken out.
         auto unmarked = [&](std::vector<uint8_t> v, const std::vector<uint8_t> &ref) {
-            if (v.size() == ref.size() + MODEL_MARK_LEN && v[ref.size()] == TX_EXT_MAGIC && v[ref.size() + 1] == 0xC9) { v.resize(ref.size()); return v; }
-            for (size_t i = 0; i + MODEL_MARK_LEN <= v.size() && i < ref.size(); ++i) if (v[i] != ref[i]) { if (v[i] == TX_EXT_MAGIC && v[i + 1] == 0xC9) for (int k = 0; k < MODEL_MARK_LEN; ++k) v[i + k] = ref[i + k]; break; }
+            const size_t both = MODEL_MARK_LEN + MODEL_EDITED_LEN;
+            if (v.size() == ref.size() + both && v[ref.size()] == TX_EXT_MAGIC && v[ref.size() + 1] == 0xC9) { v.resize(ref.size()); return v; }
+            if (v.size() == ref.size() + MODEL_EDITED_LEN && v[ref.size()] == TX_EXT_MAGIC && v[ref.size() + 1] == 0xCA) { v.resize(ref.size()); return v; }
+            for (size_t i = 0; i + 2 <= v.size() && i < ref.size(); ++i) if (v[i] != ref[i]) {
+                const size_t n = (v[i] == TX_EXT_MAGIC && v[i + 1] == 0xC9) ? both : (v[i] == TX_EXT_MAGIC && v[i + 1] == 0xCA) ? (size_t) MODEL_EDITED_LEN : 0;
+                for (size_t k = 0; k < n && i + k < v.size() && i + k < ref.size(); ++k) v[i + k] = ref[i + k];
+                break; }
             return v; };
         b = unmarked(b, a);
         ++trials; if (a == b) ++same; else if (same + 3 > trials) fprintf(stderr, "differs: trial %d (%s), sizes %zu %zu\n", t, mod ? ".MOD" : "models.dat", a.size(), b.size());
@@ -187,15 +195,15 @@ int main()
     for (int t = 0; t < 60; ++t) {
         randomModel(true); freshMod();
         SaveModelExtension();
-        const bool curves = card.size() > SEQ + 3 + 4 + BANKS_BLOCK_LEN + MODEL_MARK_LEN;
-        CHECK(card.size() == (size_t) (SEQ + 3 + (curves ? MODEL_EXT2_LEN : 0) + 4 + BANKS_BLOCK_LEN + MODEL_MARK_LEN) && seekWriteFails == 0 && bankWrites == 0);   // (B170: the mark after the in-line block)
+        const bool curves = card.size() > SEQ + 3 + 4 + BANKS_BLOCK_LEN + MODEL_MARK_LEN + MODEL_EDITED_LEN;
+        CHECK(card.size() == (size_t) (SEQ + 3 + (curves ? MODEL_EXT2_LEN : 0) + 4 + BANKS_BLOCK_LEN + MODEL_MARK_LEN + MODEL_EDITED_LEN) && seekWriteFails == 0 && bankWrites == 0);   // (B170: the mark after the in-line block; B212: the edited time after the mark)
         Snap s = snap(); scramble56(); SixBanks = false;
         SDCardAddress = SEQ; ReadModelExtension();
         CHECK(SixBanks && sameFiveSix(s) && sameFour(s));
         scramble56(); MaxRangeNarrow = !s.range; if (curves) memset(&CurvePoint[1][0][0], 0, sizeof(s.four)); SDCardAddress = SEQ; ReadModelExtensionOld();
         CHECK(sameFour(s));   // (B129: the four banks' curves and the range, nothing else)
         // the in-line block damaged: the model is read with four banks' twins, not garbage
-        const size_t at = card.size() - 1 - MODEL_MARK_LEN; card[at] ^= 1; SixBanks = false; scramble56(); SDCardAddress = SEQ; ReadModelExtension();   // (the block's last byte: before the mark)
+        const size_t at = card.size() - 1 - MODEL_MARK_LEN - MODEL_EDITED_LEN; card[at] ^= 1; SixBanks = false; scramble56(); SDCardAddress = SEQ; ReadModelExtension();   // (the block's last byte: before the mark)
         CHECK(SixBanks && fourTwins()); card[at] ^= 1;
         // the header's sum damaged: four banks
         const size_t hdr = SEQ + 3 + (curves ? MODEL_EXT2_LEN : 0); CHECK(card[hdr] == TX_EXT_MAGIC && card[hdr + 1] == TX_EXT_MAGIC7 && card[hdr + 2] == 1);
@@ -267,6 +275,117 @@ int main()
         AdjSpaceBanks(ch, note, sizeof(note)); ModelNumber = 2; savesSeen = 0; AdjModelRevert(); CHECK(CurvePoint[2][ch][0] == (six ? 63 : 75) && AdjUndoN == 0); ModelNumber = 1;
         // the narrow range (945 to 2055): the middles by the same rule
         MaxRangeNarrow = 1; AdjSpaceBanks(ch, note, sizeof(note)); CHECK(strstr(note, six ? "(0, 41, 74, 106, 139, 180 degrees)." : "(0, 63, 117, 180 degrees).") != nullptr); MaxRangeNarrow = 0; AdjModelRevert();
+    }
+    // ---- e. B212 (Malcolm, 24 Nov 2026): WHEN THE MODEL WAS LAST EDITED IS KEPT IN ITS OWN DATA, and goes with it to another transmitter
+    {
+        const uint32_t T0 = 1790000000u;   // (a day in 2026)
+        auto plain = [&]() { for (int ch = 0; ch < CHANNELSUSED; ++ch) for (int b = 1; b <= 4; ++b) randomCurve(b, ch, 5); MaxRangeNarrow = 0; SixBanks = false; };
+        // (seq: the checked sequence's part of the content CRC, as SaveOneModel leaves it for the extension)
+        auto save = [&](uint32_t seq) { ModelCrcOn = true; ModelCrcAcc = 0xFFFFFFFFu ^ seq; SDCardAddress = StartLocation + SEQ; SaveModelExtension(); };
+        auto read = [&]() { ModelContentCrc = 9; ModelBackupCrc = 9; ModelBackupEpoch = 9; ModelEditedEpoch = 9; SDCardAddress = StartLocation + SEQ; ReadModelExtension(); };
+        auto markAt = [&]() { for (size_t i = StartLocation + SEQ; i + MODEL_MARK_LEN + MODEL_EDITED_LEN <= card.size(); ++i) { uint32_t w; if (ModelMarkInWindow(&card[i], &w)) return i; } return (size_t) 0; };
+        auto inFile = [&](const std::vector<uint8_t> &v) { File f{&v, 0}; return ModFileEditedEpoch(f); };
+        for (int kind = 0; kind < 2; ++kind) {   // a record of models.dat; a .MOD
+            plain(); MaxRangeNarrow = 1;
+            if (kind) freshMod(); else { SingleModelFlag = false; record(TXSIZE + MAXMODELNUMBER * MODELSIZE, TXSIZE + 3 * MODELSIZE); }
+            ModelContentCrc = ModelBackupCrc = ModelBackupEpoch = ModelEditedEpoch = 0; MarkBackedUp = false;
+            fakeNow = T0; save(111); const uint32_t c1 = ModelContentCrc;
+            CHECK(c1 != 0 && ModelEditedEpoch == 0);                                             // a record with no mark saved for the first time: nothing is known to have changed
+            read(); CHECK(ModelContentCrc == c1 && ModelEditedEpoch == 0 && ModelBackupCrc == 0);
+            fakeNow = T0 + 100; save(111); CHECK(ModelContentCrc == c1 && ModelEditedEpoch == 0); // saved again as it is: no time is invented
+            fakeNow = T0 + 200; save(222); const uint32_t c2 = ModelContentCrc;
+            CHECK(c2 != c1 && ModelEditedEpoch == T0 + 200);                                     // CHANGED: the time is that save's
+            read(); CHECK(ModelContentCrc == c2 && ModelEditedEpoch == T0 + 200);
+            fakeNow = T0 + 300; save(222); CHECK(ModelEditedEpoch == T0 + 200); read(); CHECK(ModelEditedEpoch == T0 + 200);   // the save at switching off: not an edit
+            fakeNow = T0 + 400; MarkBackedUp = true; save(222); MarkBackedUp = false;
+            CHECK(ModelEditedEpoch == T0 + 200 && ModelBackupEpoch == T0 + 400 && ModelBackupCrc == c2);   // a backup: its own time moves, the edited time does not
+            read(); CHECK(ModelEditedEpoch == T0 + 200 && ModelBackupEpoch == T0 + 400);
+            fakeNow = T0 + 500; MaxRangeNarrow = 0; save(222); CHECK(ModelContentCrc != c2 && ModelEditedEpoch == T0 + 500);   // the extension's content changed (the range): an edit too
+            fakeNow = 0; save(333); CHECK(ModelEditedEpoch == 0); read(); CHECK(ModelEditedEpoch == 0);                    // changed with a clock never set: NOT KNOWN (the time it had is no longer true)
+            fakeNow = T0 + 550; save(333); CHECK(ModelEditedEpoch == 0);                                                   // ... and it stays not known while nothing changes
+            fakeNow = 1000; save(444); CHECK(ModelEditedEpoch == 0);                                                       // (a clock at 1970: not a time)
+            fakeNow = T0 + 600; save(555); const uint32_t c5 = ModelContentCrc; CHECK(ModelEditedEpoch == T0 + 600);
+            // where it is: straight after the mark - at the end of a .MOD, inside the slot of models.dat
+            const size_t m = markAt();
+            CHECK(m != 0 && card[m] == 0x5A && card[m + 1] == 0xC9 && card[m + MODEL_MARK_LEN] == 0x5A && card[m + MODEL_MARK_LEN + 1] == 0xCA && seekWriteFails == 0);
+            if (kind) CHECK(m + MODEL_MARK_LEN + MODEL_EDITED_LEN == card.size()); else CHECK(m + MODEL_MARK_LEN + MODEL_EDITED_LEN <= (size_t) StartLocation + MODELSIZE - 8);   // (B113's old place, the slot's last 8 bytes, is not reached)
+            // damage: never a wrong time - no time
+            std::vector<uint8_t> keep = card;
+            card[m + MODEL_MARK_LEN + 6] ^= 1; read(); CHECK(ModelContentCrc == c5 && ModelEditedEpoch == 0); card = keep;      // the time's own byte
+            card[m + MODEL_MARK_LEN + 1] = 0xCB; read(); CHECK(ModelContentCrc == c5 && ModelEditedEpoch == 0); card = keep;    // not the block's name
+            card[m + MODEL_MARK_LEN + 3] ^= 0x10; card[m + MODEL_MARK_LEN + MODEL_EDITED_LEN - 1] += 0x10; read(); CHECK(ModelContentCrc == c5 && ModelEditedEpoch == 0); card = keep;   // sound, but another content's
+            { uint8_t ed[MODEL_EDITED_LEN]; ModelEditedBuild(ed, c5, 1000); memcpy(&card[m + MODEL_MARK_LEN], ed, sizeof(ed)); read(); CHECK(ModelEditedEpoch == 0); card = keep; }   // sound, this content's, 1970
+            card[m + 3] ^= 1; read(); CHECK(ModelContentCrc == 0 && ModelEditedEpoch == 0); card = keep;                        // the mark not sound: neither is believed
+            if (kind) { card.resize(m + MODEL_MARK_LEN + MODEL_EDITED_LEN - 1); read(); CHECK(ModelContentCrc == c5 && ModelEditedEpoch == 0); card = keep; }   // the file ends inside the block
+            if (kind) { card.resize(m + MODEL_MARK_LEN); read(); CHECK(ModelContentCrc == c5 && ModelEditedEpoch == 0 && ModelBackupCrc == c2); card = keep; }   // a file from a firmware that kept no time: its mark as ever
+            read(); CHECK(ModelEditedEpoch == T0 + 600);
+            // A FIRMWARE WITHOUT IT CHANGES THE MODEL: it writes its mark (the new content's CRC) and leaves these bytes. The time is not this
+            // content's: not known - and stays so until this firmware sees a change
+            const std::vector<uint8_t> blockOfC5(card.begin() + m + MODEL_MARK_LEN, card.begin() + m + MODEL_MARK_LEN + MODEL_EDITED_LEN);
+            fakeNow = T0 + 650; save(777); const uint32_t c7 = ModelContentCrc; memcpy(&card[m + MODEL_MARK_LEN], blockOfC5.data(), MODEL_EDITED_LEN);   // (the mark as it would write it; the block as it would leave it)
+            read(); CHECK(ModelContentCrc == c7 && ModelEditedEpoch == 0);
+            fakeNow = T0 + 700; save(777); CHECK(ModelEditedEpoch == 0); read(); CHECK(ModelEditedEpoch == 0);
+            fakeNow = T0 + 800; save(888); CHECK(ModelEditedEpoch == T0 + 800); read(); CHECK(ModelEditedEpoch == T0 + 800);
+            // ... and when it only SAVED the model (nothing changed): its mark is the same, the block is this content's still - the time stays
+            keep = card; read(); CHECK(ModelEditedEpoch == T0 + 800);
+            MaxRangeNarrow = 0;
+        }
+        // a bare .MOD (four banks, the five points of old, the wide range): nothing is added while no time is known ...
+        plain(); freshMod(); ModelContentCrc = ModelBackupCrc = ModelBackupEpoch = ModelEditedEpoch = 0; fakeNow = T0; save(5); const uint32_t cb = ModelContentCrc;
+        CHECK(card.size() == (size_t) SEQ && ModelEditedEpoch == 0 && cb != 0);
+        // ... and a known time is carried in it: the extension is written for it, and a firmware of before reads the model as it did
+        freshMod(); ModelEditedEpoch = T0 - 5000; fakeNow = T0; save(5);
+        CHECK(card.size() == (size_t) (SEQ + 3 + MODEL_MARK_LEN + MODEL_EDITED_LEN) && ModelContentCrc == cb && ModelEditedEpoch == T0 - 5000 && seekWriteFails == 0);
+        save(5); save(5); save(5); CHECK(card.size() == (size_t) (SEQ + 3 + MODEL_MARK_LEN + MODEL_EDITED_LEN) && ModelEditedEpoch == T0 - 5000);   // (a backup writes its file four times)
+        read(); CHECK(ModelEditedEpoch == T0 - 5000 && ModelContentCrc == cb && MaxRangeNarrow == 0 && !SixBanks);
+        { Snap s0 = snap(); MaxRangeNarrow = 1; SDCardAddress = SEQ; ReadModelExtensionOld(); CHECK(MaxRangeNarrow == 0 && sameFour(s0)); }
+        CHECK(inFile(card) == T0 - 5000);
+        // THE POINT. Transmitter A: the model edited, then backed up later. The file goes to transmitter B, read there days after and saved
+        // into a memory of B's - on both, and in the file, the model's time is when it was EDITED on A
+        plain(); MaxRangeNarrow = 1; SingleModelFlag = false; record(TXSIZE + MAXMODELNUMBER * MODELSIZE, TXSIZE + 1 * MODELSIZE);
+        ModelContentCrc = ModelBackupCrc = ModelBackupEpoch = ModelEditedEpoch = 0; fakeNow = T0; save(10); fakeNow = T0 + 50; save(20); const uint32_t c20 = ModelContentCrc;
+        CHECK(ModelEditedEpoch == T0 + 50);
+        freshMod(); fakeNow = T0 + 1000; for (int i = 0; i < 4; ++i) save(20);                       // A: '> Backup >', a quarter of an hour later
+        CHECK(ModelEditedEpoch == T0 + 50 && ModelContentCrc == c20);
+        const std::vector<uint8_t> theFile = card; CHECK(inFile(theFile) == T0 + 50);                // A's box for the file
+        const uint32_t days3 = 3 * 86400;
+        card = theFile; SingleModelFlag = true; StartLocation = 0; read();                           // B: the file, as it arrived, read
+        CHECK(ModelContentCrc == c20 && ModelEditedEpoch == T0 + 50);
+        SingleModelFlag = false; record(TXSIZE + MAXMODELNUMBER * MODELSIZE, TXSIZE + 7 * MODELSIZE);
+        fakeNow = T0 + days3; MarkBackedUp = true; save(20); MarkBackedUp = false;                   // ... and saved into B's memory 8
+        CHECK(ModelEditedEpoch == T0 + 50 && ModelBackupEpoch == T0 + days3);
+        read(); CHECK(ModelEditedEpoch == T0 + 50 && ModelContentCrc == c20);
+        CHECK(inFile(theFile) == T0 + 50);                                                           // B's box for the file: A's edit, not B's card's date
+        fakeNow = T0 + days3 + 60; save(21); CHECK(ModelEditedEpoch == T0 + days3 + 60);             // edited on B: now B's is the later one
+        freshMod(); fakeNow = T0 + days3 + 600; for (int i = 0; i < 4; ++i) save(21); CHECK(inFile(card) == T0 + days3 + 60);
+        // THE FILE'S BOX looks along the file for the file's own mark (nothing of the model in memory is read or changed by it)
+        {
+            const uint32_t eWas = ModelEditedEpoch, cWas = ModelContentCrc; const std::vector<uint8_t> fileB = card;
+            // a long file (six banks, in-line) written over by a short one of the same name: the long one's last bytes stay AFTER the new end
+            randomModel(true); freshMod(); ModelContentCrc = 0; ModelEditedEpoch = 0; fakeNow = T0 + 5; save(40); fakeNow = T0 + 6; save(41); const uint32_t tLong = T0 + 6;
+            const std::vector<uint8_t> longFile = card; CHECK(inFile(longFile) == tLong && longFile.size() > (size_t) SEQ + BANKS_BLOCK_LEN);
+            plain(); MaxRangeNarrow = 1; SDCardAddress = SEQ; ModelContentCrc = 0; ModelEditedEpoch = 0; fakeNow = T0 + 7000; save(50); fakeNow = T0 + 7001; save(51);
+            CHECK(card.size() == longFile.size() && ModelEditedEpoch == T0 + 7001 && inFile(card) == T0 + 7001);   // the file's own time, not the one left behind it
+            const size_t m = markAt(); CHECK(m != 0 && m + MODEL_MARK_LEN + MODEL_EDITED_LEN < card.size() - MODEL_MARK_LEN - MODEL_EDITED_LEN);
+            card = longFile; SDCardAddress = SEQ; ModelContentCrc = 0; ModelEditedEpoch = 0; fakeNow = T0 + 8000; save(60);
+            CHECK(ModelEditedEpoch == 0 && inFile(card) == 0);                                              // the file's own time not known: NOT the long one's
+            card = longFile; SDCardAddress = SEQ; ModelContentCrc = 0; ModelEditedEpoch = 0; fakeNow = T0 + 9000; save(70); fakeNow = T0 + 9001; save(71);
+            { const size_t m2 = markAt(); for (int i = 0; i < MODEL_EDITED_LEN; ++i) card[m2 + MODEL_MARK_LEN + i] = longFile[m2 + MODEL_MARK_LEN + i]; }   // (a firmware without it wrote the short one: its mark, no block)
+            CHECK(inFile(card) == 0);
+            // bytes that only look like a mark and its block, inside the checked sequence: not asked
+            { std::vector<uint8_t> v = theFile; uint8_t mk[MODEL_MARK_LEN + MODEL_EDITED_LEN]; mk[0] = 0x5A; mk[1] = 0xC9; for (int i = 2; i < 14; ++i) mk[i] = (uint8_t) (i * 7); mk[14] = Ext2Sum(mk + 2, 12);
+              ModelEditedBuild(mk + MODEL_MARK_LEN, (uint32_t) mk[2] | ((uint32_t) mk[3] << 8) | ((uint32_t) mk[4] << 16) | ((uint32_t) mk[5] << 24), T0 + 99999); uint32_t w = 0;
+              CHECK(ModelMarkInWindow(mk, &w) && w == T0 + 99999);
+              memcpy(&v[100], mk, sizeof(mk)); CHECK(inFile(v) == T0 + 50); memcpy(&v[MODEL_MARK_FLOOR - 1], mk, sizeof(mk)); CHECK(inFile(v) == T0 + 50);
+              memcpy(&v[MODEL_MARK_FLOOR], mk, sizeof(mk)); CHECK(inFile(v) == T0 + 99999); }                // (from the floor on, the first sound mark is the file's)
+            CHECK(MODEL_MARK_FLOOR < SEQ);
+            // no mark at all; nothing; too short; a big file of anything
+            { std::vector<uint8_t> v(theFile.begin(), theFile.begin() + SEQ); CHECK(inFile(v) == 0); v.clear(); CHECK(inFile(v) == 0); v.assign(20, 0x5A); CHECK(inFile(v) == 0);
+              v.assign(40000, 0); for (auto &b : v) b = (uint8_t) rnd(); dogKicks = 0; CHECK(inFile(v) == 0 && dogKicks == 64);
+              v.assign(40000, 0x5A); CHECK(inFile(v) == 0); v.assign(40000, 0); CHECK(inFile(v) == 0); }
+            CHECK(ModelEditedEpoch == 0 || ModelEditedEpoch == T0 + 9001); (void) eWas; (void) cWas; (void) fileB;
+        }
+        fakeNow = 0; MarkBackedUp = false; ModelCrcOn = false;
     }
     printf("test_banks (file): %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
@@ -410,6 +529,16 @@ wnc = main_cpp[main_cpp.index('void WriteNewCurve()'):]; wnc = wnc[:wnc.index('\
 check('for (int p = 1; p <= BanksCount(); ++p)' in wnc, "B131: the curve page's Copy to all banks reaches banks 5 and 6 (Malcolm, 19 Oct: 'omitted 5,6')")
 check(main_cpp.count('for (int fm = 1; fm <= BanksCount(); ++fm)') == 1 and 'for (int fm = 1; fm < 5; ++fm)' not in main_cpp and 'for (j = 1; j <= 4; ++j)' not in main_cpp and 'for (int j = 1; j <= 4; ++j)' not in main_cpp, 'main.cpp: no four-bank loop left (trims to centre, the defaults, InitCentreDegrees)')
 check('The trims of every bank' in src('include/Trims.h') and 'fm <= BanksCount()' in src('include/Trims.h'), 'Trims.h: every bank')
+# B212: when the model was last edited, in its own data (the behaviour is run above, program "file", part e)
+sdc_now = src('include/SDcard.h'); mo_now = src('include/MenuOptions.h')
+check('const uint32_t t = Teensy3Clock.get(); // (B169: follows the clock chip)\n    return t >= 1704067200u ? t : 0;' in sdc_now, 'B212: the clock the edited time is taken from is as the test\'s own (2024 or later, else not known)')
+check(sdc_now.count('if (ModelCrcOn && ModelContentCrc != 0 && (uint32_t)~ModelCrcAcc != ModelContentCrc)\n        ModelEditedEpoch = BackupEpochNow();') == 1 and sdc_now.count('ModelEditedEpoch = BackupEpochNow()') == 1, 'B212: the edited time moves in ONE place: a save whose content CRC is not the one it had')
+check(sdc_now.index('ModelEditedEpoch = BackupEpochNow();') > sdc_now.index('ModelCrcFold(blk, BANKS_BLOCK_LEN);') and sdc_now.index('ModelEditedEpoch = BackupEpochNow();') < sdc_now.index('    int end = pos;   // B170: where the mark goes'), 'B212: ... after the whole content is in the CRC, before anything of the extension is written')
+check(sdc_now.count('|| ModelEditedEpoch != 0) // (B212: a known edited time is carried, in a bare .MOD too)') == 2, 'B212: both builds (with and without the ELRS test code) write the extension for a known edited time')
+check('ModelContentCrc = ModelBackupCrc = ModelBackupEpoch = 0; // B170: until its mark is read\n    ModelEditedEpoch = 0;' in sdc_now, 'B212: a model read begins with no edited time (a memory not in use has none)')
+check(re.search(r'ModelEditedEpoch\s*=(?!=)', main_cpp) is None and len(re.findall(r'ModelEditedEpoch\s*=(?!=)', sdc_now)) == 4 and re.search(r'ModelEditedEpoch\s*=(?!=)', mo_now) is None, 'B212: nothing but the model\'s read and save sets the edited time')
+check('const uint32_t edited = ModFileEditedEpoch(f);' in mo_now and '"%s\\r\\nLast edited %s\\r\\n(%lu bytes)"' in mo_now and 'Written to this card' in mo_now and '"%s\\r\\nWritten on' not in mo_now, 'B212: the file\'s box says when the model was edited; the card\'s date only for a file with no such time, and called what it is')
+check('if (again)\n            ShowModelEditedDate();' in mo_now and 'snprintf(msg, sizeof(msg), "%s\\r\\nLast edited %s", ModelName, when);' in mo_now, 'B212: two taps on the chosen model say when it was last edited')
 for f, want in (('BANKNAME.TXT', "'Six banks'"), ('ONESWICH.TXT', "'Six banks'"), ('RXSETUP1.TXT', 'SIX BANKS:')):
     t = open(os.path.join(ROOT, 'Help files for SD', f)).read()
     check(want in t and all(len(l) <= 70 for l in t.replace('|', '\n').split('\n')), f + ' says six banks, lines of 70 or fewer')

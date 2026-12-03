@@ -394,7 +394,7 @@ ref = blank(lift('include/MenuOptions.h', r'\n(?:FLASHMEM\s+)?bool ModelsPageRef
 check(re.search(r'\bMsgBox\b|\bGetConfirmation\b|\bGetYesOrNo\b|\bGetBackupFilename\b|DelayWithDog', ref) is None, 'the refusal asks no box and does not wait')
 # c) EVERY "CurrentView = MODELSVIEW" and every "page ModelsView" sent - directly, or as the page a box goes back to
 own_pages = {'GotoModelsView_real', 'GotoModelsView', 'SendModelFile', 'ReceiveModelFile', 'ReceiveAbandoned', 'EndRenameModel',
-             'ModelViewEnd', 'ShowBackupFileDate', 'DeleteModel', 'RenameFile', 'DeleteMODfile',
+             'ModelViewEnd', 'ShowBackupFileDate', 'ShowModelEditedDate', 'DeleteModel', 'RenameFile', 'DeleteMODfile',   # (B212: ShowModelEditedDate - the same box for the model in memory, from the same taps)
              'ShowRemoteID'}   # (ShowRemoteID: called from nowhere today - a box back to the Models page if it ever is)
 check(not places(r'(?<!void )\bShowRemoteID\s*\('), 'ShowRemoteID (a box whose way back is the Models page) is called from nowhere')
 setv = places(r'\bCurrentView\s*=\s*MODELSVIEW\b')

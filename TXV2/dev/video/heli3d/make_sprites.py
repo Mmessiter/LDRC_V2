@@ -12,7 +12,7 @@ and places them. The model's code is copied out of diagnostics.html each run, so
 import gzip, json, os, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 RX = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser('~/Documents/GitHub/LDRC_V2_ALL/RXV2')
-WORK = sys.argv[2] if len(sys.argv) > 2 else '/Volumes/2TB SSD/ClaudeScratch/films/heli3d'
+WORK = sys.argv[2] if len(sys.argv) > 2 else '/Volumes/CORSAIR/ClaudeScratch/films/heli3d'
 CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
 os.makedirs(WORK, exist_ok=True)
 

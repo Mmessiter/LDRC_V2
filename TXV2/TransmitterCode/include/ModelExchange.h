@@ -645,13 +645,25 @@ FLASHMEM void ReceiveModelFile()
 
     // Below Here the new model is imported for immediate use (ReadOneModel above has it in memory)
 
-    if (SavedSticksMode != SticksMode)
-    { // swap over trims (elevator -  Throttle)
-        for (int ba = 1; ba <= BANKS_USED; ++ba) // (B211: every bank - it was "< 5": banks 5 and 6 of a six-bank model kept their elevator trim on the throttle)
+    // The trims are kept by stick AXIS (STICK MODES 1 TO 4, 1Definitions.h), and the file is from a transmitter in stick mode SavedSticksMode: where
+    // the two differ in their up-down axes the trims of axes 1 and 2 change places (elevator - throttle: modes 1 and 2, as ever), and - 3 Dec 2026, modes
+    // 3 and 4 - where they differ in their left-right axes, those of axes 0 and 3 (aileron - rudder). A file whose mode is none of 1 to 4: as before.
+    const bool FileModeKnown = SavedSticksMode >= 1 && SavedSticksMode <= 4;
+    const bool UpDownDiffer = FileModeKnown ? ((SavedSticksMode == 2 || SavedSticksMode == 4) != SticksUpDownSwapped()) : (SavedSticksMode != SticksMode);
+    const bool LeftRightDiffer = FileModeKnown && ((SavedSticksMode == 3 || SavedSticksMode == 4) != SticksLeftRightSwapped());
+    for (int ba = 1; ba <= BANKS_USED; ++ba) // (B211: every bank - it was "< 5": banks 5 and 6 of a six-bank model kept their elevator trim on the throttle)
+    {
+        if (UpDownDiffer)
         {
             uint8_t temp = Trims[ba][1];
             Trims[ba][1] = Trims[ba][2];
             Trims[ba][2] = temp;
+        }
+        if (LeftRightDiffer)
+        {
+            uint8_t temp = Trims[ba][0];
+            Trims[ba][0] = Trims[ba][3];
+            Trims[ba][3] = temp;
         }
     }
     CloseModelsFile();

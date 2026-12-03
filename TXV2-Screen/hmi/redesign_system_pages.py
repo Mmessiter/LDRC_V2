@@ -98,7 +98,7 @@ label(p1, 't2', 'Switch off when unused for', y[2], H1); box(p1, 'Pto', y[2], H1
 label(p1, 't10', 'Low battery warning at', y[3], H1); box(p1, 'Bwn', y[3], H1); unit(p1, 't11', '%', y[3], H1)
 c = comp(p1, 't11'); c['font'] = 6
 label(p1, 't4', 'Stick mode', y[4], H1); box(p1, 'n0', y[4], H1)
-add_label(p1, 'u_mode', '1 or 2', UNIT_X, y[4], UNIT_W, H1, colour=SOFT)
+add_label(p1, 'u_mode', '1 to 4', UNIT_X, y[4], UNIT_W, H1, colour=SOFT)
 label(p1, 't6', "Owner's name", y[5], H1); box(p1, 'TxName', y[5], H1, w=CARD[0] + CARD[2] - 16 - BOX_X)
 comp(p1, 't6')['w'] = 190; c = comp(p1, 'TxName'); c['x'] = 230; c['w'] = CARD[0] + CARD[2] - 16 - 230   # (30 letters: "Malcolm Messiter's transmitter" is 345 px)
 pr = comp(p1, 'Progress'); place(pr, CARD[0] + 16, CARD[1] + CARD[3] - 20, CARD[2] - 32, 10)   # (shown only while OK saves)

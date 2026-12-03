@@ -1847,8 +1847,7 @@ void ShowSwitchPositions()
 // whatever is lit goes back to white MOVED_HIGHLIGHT_MS after the last movement.
 static uint8_t TrimOfButton(uint8_t i) // the trim (0-3, the page's Tr1-Tr4) a trim lever's button moves: as MoveaTrim (Trims.h)
 {
-    const uint8_t Elevator = SticksMode == 2 ? 2 : 1, Throttle = SticksMode == 2 ? 1 : 2;
-    return i < 2 ? 0 : i < 4 ? Elevator : i < 6 ? Throttle : 3;
+    return StickAxis(i / 2); // (buttons 0,1 aileron's; 2,3 elevator's; 4,5 throttle's; 6,7 rudder's: the lever is its input's axis - modes 3 and 4, 3 Dec 2026)
 }
 static void PaintInputRow(uint8_t ch, unsigned colour) // ch 0-15: the row's In, Name and Out boxes
 {
@@ -2039,24 +2038,15 @@ void ShowFileErrorMsg()
 // This function takes account of the fact one gimbal is upside down ... and some people use mode 2.
 // Aileron is always reversed, plus either throttle or elevator according to mode 1 or 2
 // It reverses some pins
+// (3 Dec 2026, modes 3 and 4: there the RUDDER is on the right stick, and it is the rudder that is reversed with the throttle or the elevator.)
 
 int AnalogueReed(uint8_t InputChannel)
 {
 
     int value = adc->analogRead(AnalogueInput[InputChannel]); //
-    if (SticksMode == 2)
-    {
-        if ((InputChannel == 0) || (InputChannel == 2))
-        {
-            value = map(value, ChannelMin[InputChannel], ChannelMax[InputChannel], ChannelMax[InputChannel], ChannelMin[InputChannel]);
-        }
-    }
-    else
-    {
-        if ((InputChannel == 0) || (InputChannel == 1))
-        {
-            value = map(value, ChannelMin[InputChannel], ChannelMax[InputChannel], ChannelMax[InputChannel], ChannelMin[InputChannel]);
-        }
+    if (StickAxis(InputChannel) < 2) // (3 Dec 2026, modes 3 and 4: the backwards reading belongs to the AXIS - 0, the right stick's left-right, and 1, the left stick's
+    {                                //  up-down - whichever input the stick mode reads from it. Mode 2: inputs 0 and 2; mode 1: inputs 0 and 1 - as it was.)
+        value = map(value, ChannelMin[InputChannel], ChannelMax[InputChannel], ChannelMax[InputChannel], ChannelMin[InputChannel]);
     }
     return value;
 }
@@ -3201,6 +3191,7 @@ void ResetTransmitterSettings()
     UseLog = false;
     AnnounceConnected = true;
     ResetAllTrims();
+    ConfigureStickMode(); // (3 Dec 2026, the review of stick modes 3 and 4: the pins too, now - they stayed the old mode's until the next power-up, under mode 2's sense)
     TxVoltageCorrection = 0;
     PowerOffWarningSeconds = DEFAULTPOWEROFFWARNING;
     LEDBrightness = DEFAULTLEDBRIGHTNESS;
@@ -5857,6 +5848,28 @@ void CheckWhetherToEnableBinding()
 }
 
 /************************************************************************************************************/
+// B212 (Malcolm, 23 Nov 2026: on a very dry day the static of his nylon transmitter muff switched the transmitter ON by itself - "many times
+// before"): A SPARK IS NOT A PRESS. The power button counts as pressed only when it has read "down" at every look for POWERBUTTONSTEADYMS
+// (50 ms), and at three looks at least. ONE low reading was a press: with no model connected that switched the transmitter off at once (a
+// spark just after the link is lost in flight: no transmitter to come back to), and with a model connected it saved the model and brought
+// the front page. Letting go is as it was: one "up" reading cancels the countdown.
+// Looked at by CheckPowerOffButton at EVERY call, before any of its returns, so that no "up" in between is missed.
+bool PowerButtonSteadilyDown()
+{
+    static uint32_t DownSince = 0;
+    static uint8_t DownLooks = 0;
+    if (digitalRead(BUTTON_SENSE_PIN))
+    { // up: a press begins afresh
+        DownLooks = 0;
+        return false;
+    }
+    if (!DownLooks)
+        DownSince = millis();
+    if (DownLooks < 255)
+        ++DownLooks;
+    return (DownLooks >= 3) && ((millis() - DownSince) >= POWERBUTTONSTEADYMS);
+}
+/************************************************************************************************************/
 void CheckPowerOffButton()
 {
     CRUMB(CRUMB_POWERBUTTON);
@@ -5870,6 +5883,7 @@ void CheckPowerOffButton()
     char HideStillConnected[] = "vis StillConnected,0";
     char ShowStillConnected[] = "vis StillConnected,1";
     char StillConnectedBox[] = "StillConnected";
+    const bool SteadilyDown = PowerButtonSteadilyDown(); // B212: a spark is not a press (above) - looked at here, before every return
 
     if (CheckingPowerButton) // already checking power button
         return;
@@ -5886,7 +5900,7 @@ void CheckPowerOffButton()
     if (!BuddyMasterOnWireless && !BuddyPupilOnWireless && SD_Card_Exists)
         CheckWhetherToEnableBinding(); // Check if binding is enabled Which is done by holding the start button for more than two seconds
 
-    if ((!digitalRead(BUTTON_SENSE_PIN)) && (millis() > POWERONOFFDELAY2) && ButtonUpSinceBoot) // no power off in the first seconds, nor while the button has been held since switch-on (B95: that hold enables binding, however long - it used to switch off at 4 s, often before 'Binding enabled' had been heard)
+    if (SteadilyDown && (millis() > POWERONOFFDELAY2) && ButtonUpSinceBoot) // (B212: down for 50 ms, not one low reading) no power off in the first seconds, nor while the button has been held since switch-on (B95: that hold enables binding, however long - it used to switch off at 4 s, often before 'Binding enabled' had been heard)
     {                                                                      // power button is pressed!
         if (BoundFlag && ModelMatched && CurrentView != FRONTVIEW && !NextionGetPending && !ModalWaits)
         {   // B211 (the fourth review, 14 Nov 2026): NOT while a page's box is being asked for. This runs inside every wait

@@ -205,7 +205,10 @@ uint32_t ControlFingerprint()
         Fp(ChannelMidHi[i]);
         Fp(ChannelMax[i]);
     }
-    Fp(SticksMode);
+    // (3 Dec 2026, stick modes 3 and 4: firmware older than them reads a stored 3 or 4 as MODE 1 - every control on another stick - and gave this place
+    //  the same number. So modes 3 and 4 give a number no older firmware can: put over a transmitter in mode 3 or 4, that firmware is not kept. Modes 1
+    //  and 2, and any other value: the number as ever. One number in this place, as before - the shape is not changed.)
+    Fp(SticksMode == 3 || SticksMode == 4 ? 0x5300 + SticksMode : SticksMode);
     for (i = 0; i < 8; ++i)
         Fp(SwitchNumber[i]);
     for (i = 0; i < 8; ++i)

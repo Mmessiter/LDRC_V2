@@ -37,6 +37,36 @@ void SystemPage1Start()
 
 /*********************************************************************************************************************************/
 
+// THE STICK MODE FROM THE OPTIONS PAGE (3 Dec 2026, the review of stick modes 3 and 4). Two faults of the page, as old as stick mode 2:
+//  - THE PINS FOLLOWED LATE: the mode changed here and the pins at the page's end, five answers from the screen and two saves to the card later -
+//    and the sticks are sent all through those waits: for that long the new mode's sense was put on the old mode's pins (a throttle read backwards).
+//    Now the mode, the levers' map and the pins change together.
+//  - WITH A MODEL CONNECTED: the sticks changed places under the pilot's hands - the throttle on another stick, at once. Now the mode stays, and the
+//    pilot is told (a sound; and a box when the model cannot be flying - a box holds the switches, so none while it may fly). CONNECTED = the radio
+//    has its model (a test build: or what the lines under its #ifdef say).
+// No answer from the screen (65535) is not a mode. Returns true when a new mode was asked for and refused.
+FLASHMEM static bool SticksModeMustStay()
+{
+#ifdef ELRS_TEST
+    return (BoundFlag && ModelMatched) || ElrsModelThere(); // (not ElrsFlies(): that is true for every ELRS memory, its model on or off)
+#else
+    return BoundFlag && ModelMatched;
+#endif
+}
+FLASHMEM static bool TakeSticksMode(uint32_t gv)
+{
+    if (gv == 65535)
+        return false;
+    const uint8_t wanted = CheckRange(gv, 1, 4); // (modes 3 and 4: 3 Dec 2026)
+    if (wanted == SticksMode)
+        return false;
+    if (SticksModeMustStay())
+        return true;
+    SticksMode = wanted;
+    ResetAllTrims(); // B38: the trim levers follow the sticks (their map is built per stick mode)
+    ConfigureStickMode();
+    return false;
+}
 void SystemPage1End()
 {
     char ProgressStart[] = "vis Progress,1";
@@ -56,10 +86,8 @@ void SystemPage1End()
     // must keep the previous setting, not become one (the low-battery
     // threshold could silently revert, among others).
     uint32_t gv;
-    const uint8_t OldSticksMode = SticksMode;
-    gv = GetValue(n0);  if (gv != 65535) SticksMode = CheckRange(gv, 1, 2);
-    if (SticksMode != OldSticksMode)
-        ResetAllTrims(); // B38: the trim levers follow the sticks (their map is built per stick mode)
+    bool SticksModeRefused = false;
+    gv = GetValue(n0);  if (gv != 65535) SticksModeRefused = TakeSticksMode(gv); // (THE STICK MODE FROM THE OPTIONS PAGE, above)
     SendValue(Progress, 20);
     { // B211: the name into a copy first - no answer from the screen ("") is not a name (the transmitter's name was wiped, and saved)
         char nm[sizeof(TxName)];
@@ -93,6 +121,12 @@ void SystemPage1End()
     UpdateModelsNameEveryWhere();
     ClearText();
     ConfigureStickMode();
+    if (SticksModeRefused)
+    {
+        PlaySound(WHAHWHAHMSG);
+        if (!RadiosMustBeOff())
+            MsgBox(pTXSetupView, (char *)"A model is connected.\r\nThe stick mode was not changed.\r\nSwitch the model off first.");
+    }
 }
 
 /*****************************************************************************************************/
@@ -531,7 +565,54 @@ void ModelViewEnd()
 // carries no real date). B171: tch2 is asked for by its bare name (GetSysValue) - as "tch2.val" the screen answered 0 and no tap
 // counted - and a tap's time is when its code arrived, before the 100 ms wait and the reads: the gap between two taps is the
 // pilot's, not ours.
-static void ShowBackupFileDate(uint32_t row)
+// B212 (Malcolm, 24 Nov 2026): the box says when the model in the file was last EDITED - the time kept in the file's own data (SDcard.h, at
+// MODEL_EDITED_LEN), which a copy to another transmitter's card does not change. The card's date is "now" on every card the file is written
+// to: it is shown only for a file that carries no edited time, and called what it is. The same box, for the model in memory, on two taps
+// on its name in the left list.
+FLASHMEM static void EpochWords(char *out, size_t n, uint32_t when) // "23 Nov 2026 at 15:42" (FLASHMEM, as the two boxes below: a page's words, not the loop's - RAM1 keeps its room)
+{
+    static const char Months[12][4] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    tmElements_t tm;
+    breakTime((time_t)when, tm);
+    snprintf(out, n, "%u %s %u at %02u:%02u", (unsigned)tm.Day, Months[(tm.Month + 11) % 12], (unsigned)tm.Year + 1970, (unsigned)tm.Hour, (unsigned)tm.Minute);
+}
+FLASHMEM static uint32_t ModFileEditedEpoch(File &f) // looks along the file for its mark and the edited time after it; the model in memory is not touched
+{
+    uint8_t w[MODEL_MARK_LEN + MODEL_EDITED_LEN];
+    int have = 0;
+    f.seek(0);
+    for (uint32_t i = 0; i < 16384; ++i) // (a .MOD is under 4000 bytes)
+    {
+        const int b = f.read();
+        if (b < 0)
+            break;
+        if (have == (int)sizeof(w))
+        {
+            memmove(w, w + 1, sizeof(w) - 1);
+            --have;
+        }
+        w[have++] = (uint8_t)b;
+        uint32_t when = 0;
+        if (have == (int)sizeof(w) && i + 1 >= MODEL_MARK_FLOOR + sizeof(w) && ModelMarkInWindow(w, &when))
+            return when; // the file's own mark: the time its block holds, or none (a file from a firmware that kept no edited time)
+        if ((i & 255) == 255)
+            KickTheDog();
+    }
+    return 0;
+}
+FLASHMEM static void ShowModelEditedDate() // the model in memory (two taps on its name in the left list)
+{
+    char msg[160], when[40];
+    if (ModelEditedEpoch)
+    {
+        EpochWords(when, sizeof(when), ModelEditedEpoch);
+        snprintf(msg, sizeof(msg), "%s\r\nLast edited %s", ModelName, when);
+    }
+    else
+        snprintf(msg, sizeof(msg), "%s\r\nLast edited: not recorded yet.\r\nIts next change records it.", ModelName);
+    MsgBox(pModelsView, msg);
+}
+FLASHMEM static void ShowBackupFileDate(uint32_t row)
 {
     if (row >= 150 || TheFilesList[row][0] <= ' ')
         return;
@@ -554,9 +635,16 @@ static void ShowBackupFileDate(uint32_t row)
         DateTimeFields dt;
         const uint32_t size = f.size();
         const bool dated = f.getModifyTime(dt) && dt.year >= 124; // 2024 or later: a date from a clock that was set
+        const uint32_t edited = ModFileEditedEpoch(f);            // B212: the time kept in the file's own data
         f.close();
-        if (dated)
-            snprintf(msg, sizeof(msg), "%s\r\nWritten on %u %s %u at %02u:%02u\r\n(%lu bytes)", name, (unsigned)dt.mday, Months[dt.mon % 12], (unsigned)dt.year + 1900, (unsigned)dt.hour, (unsigned)dt.min, (unsigned long)size);
+        if (edited)
+        {
+            char when[40];
+            EpochWords(when, sizeof(when), edited);
+            snprintf(msg, sizeof(msg), "%s\r\nLast edited %s\r\n(%lu bytes)", name, when, (unsigned long)size);
+        }
+        else if (dated) // (the card's date: when the file was written to THIS card - not when the model was edited)
+            snprintf(msg, sizeof(msg), "%s\r\nLast edited: not recorded in this file.\r\nWritten to this card %u %s %u at %02u:%02u\r\n(%lu bytes)", name, (unsigned)dt.mday, Months[dt.mon % 12], (unsigned)dt.year + 1900, (unsigned)dt.hour, (unsigned)dt.min, (unsigned long)size);
         else
             snprintf(msg, sizeof(msg), "%s\r\nNo date recorded: it was written before\r\nthe clock reached the card.\r\n(%lu bytes)", name, (unsigned long)size);
     }
@@ -566,12 +654,26 @@ static void BackupFileTapped(uint32_t at) // at = millis() when the tap's code a
 {
     static uint32_t lastTapMs = 0;
     static uint32_t lastRow = 0xFFFFFFFF;
+    static uint32_t lastModelTapMs = 0; // B212: the left list - two taps on the model that is chosen say when it was last edited
+    static uint32_t lastModel = 0;
     const uint32_t x = GetSysValue(SCREEN_X); // where the finger lifted (B171: by its bare name)
-    if (x == 65535 || x < 490)
-    { // a reply that never came, or the left list
+    if (x == 65535)
+    { // a reply that never came
         lastTapMs = 0;
+        lastModelTapMs = 0;
         return;
     }
+    if (x < 490)
+    { // the left list: the model memories (the first tap has chosen the model - CheckModelName, before this)
+        const bool again = ModelNumber == lastModel && lastModelTapMs != 0 && (at - lastModelTapMs) < 1000;
+        lastTapMs = 0;
+        lastModel = ModelNumber;
+        lastModelTapMs = again ? 0 : at;
+        if (again)
+            ShowModelEditedDate();
+        return;
+    }
+    lastModelTapMs = 0;
     const uint32_t row = GetValue((char *)"Mfiles");
     if (row == 65535)
         return;
@@ -1427,7 +1529,9 @@ void RXOptionsViewEnd()
     SendValue(Progress, 100);
     CurrentView = RXSETUPVIEW;
     PreviousBank = 42;
-    GetBank();
+    BankSoundHeld = true;  // B212 (Malcolm, 20 Nov 2026: "on returning to the front screen the transmitter announces 'Bank 4!' unnecessarily"): the bank
+    GetBank();             // is SHOWN again behind Model options - it has not changed, so it is not said (as B147 behind the screen's restart)
+    BankSoundHeld = false; // ... and the hold never outlives this call (GetBank returns early outside the normal mode)
     SaveOneModel(ModelNumber);
     SendText(change, cleared);
     UpdateModelsNameEveryWhere();

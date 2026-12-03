@@ -46,10 +46,10 @@ WHAT IS MINE AND NOT THE TREE'S: the times a pass, a packet and the once-a-secon
    python3 exp_bankblock.py now|r18|head [--hk 1500] [--n 40] [--seed 19] [--show] [--part a,b,c...]"""
 import os, re, subprocess, sys, tempfile, shutil, atexit
 sys.dont_write_bytecode = True
-B = '/Volumes/2TB SSD/ClaudeScratch/review19/b'
+B = '/Volumes/CORSAIR/ClaudeScratch/review19/b'
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TREES = {'now': os.path.join(ROOT, 'TransmitterCode'),
-         'r18': '/Volumes/2TB SSD/ClaudeScratch/review19/as_review18_saw_it',
+         'r18': '/Volumes/CORSAIR/ClaudeScratch/review19/as_review18_saw_it',
          'head': os.path.join(B, 'head', 'TransmitterCode')}
 tree = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith('--') else 'now'
 ASSERT = tree not in ('r18', 'head') and '--report' not in sys.argv   # (suite)

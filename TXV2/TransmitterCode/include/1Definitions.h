@@ -28,7 +28,7 @@
 #define TXVERSION_MAJOR 2                  // first three *must* match RX but _EXTRA can be different
 #define TXVERSION_MINOR 5
 #define TXVERSION_MINIMUS 6
-#define TXVERSION_EXTRA "B211 19/11/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
+#define TXVERSION_EXTRA "B212 03/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
 
 // *************************************************************************************
 //          DEBUG OPTIONS (Uncomment any of these for that bit of debug info)          *
@@ -102,6 +102,7 @@
 #define BATTERY_CHECK_INTERVAL 1000           // 2 seconds between battery checks
 #define POWERONOFFDELAY 1000                  // Delay after power OFF before transmit stops.
 #define POWERONOFFDELAY2 4000                 // Delay after power ON before Off is possible....
+#define POWERBUTTONSTEADYMS 50                // B212: the power button is "pressed" only after reading down for this long (a spark of static is not a press)
 #define MSP_WAIT_TIME 2500                    // Time to allow for reading MSP data from RX and FC (B79: 2.5 s over the pipe - the fresh read after a bank change took up to a second to arrive and was ignored; the Loading message goes when the set is complete)
 
 #define GOV_PROFILE_WAIT_TIME 2500 // Profiles GOV values reading time (B79: as MSP_WAIT_TIME)
@@ -870,6 +871,7 @@ void UpdateLED();
 void CheckMotorOff();
 bool GetButtonPress();
 void CheckPowerOffButton();
+bool PowerButtonSteadilyDown();
 void LoadFileSelector();
 void LoadModelSelector();
 void PlaySound(uint16_t TheSound);
@@ -1329,6 +1331,7 @@ bool ElrsModel = false; // this model's receiver is an ExpressLRS one, flown thr
 #define ELRS_MODEL_FLAG 2 // ... as bit 1 of its six-banks header's flags byte (bit 0 is "six banks")
 bool ElrsCarries();     // the module is this model's link just now, and LDRC's radio says nothing
 bool ElrsFlies();       // ... and a wait may fly the model through it (not before setup() is over)
+bool ElrsModelThere(); // ... and a model is on the module's link now (connected: heard, or silent and not yet given up)
 void ElrsSetupOver();   // setup()'s last line
 void ElrsPowerEarly();  // setup(), once the model in memory is known: the module's power for a model set to ELRS
 bool ElrsModuleCarries(); // the ELRS module has said the switch mode that carries channel 5 (for the stamp of a model that is flying, FlightGuard.h)
@@ -1725,6 +1728,27 @@ uint16_t ClickX;
 uint16_t ClickY;
 uint8_t SticksMode = 2;
 uint8_t SavedSticksMode = 2;
+// STICK MODES 1 TO 4 (Malcolm, 3 Dec 2026: Christoph in Germany flies mode 4 - "We support only one and two ... I wonder if we can add stick mode
+// three and four. because there will be others I imagine who want this"). The board is wired ONE way (as for mode 1), and the four gimbal AXES have
+// fixed places: axis 0 = the right stick's left-right (pin A0), 1 = the left stick's up-down (A1), 2 = the right stick's up-down (A2), 3 = the left
+// stick's left-right (A3). Inputs 1 to 4 (0 to 3 here) are always aileron, elevator, throttle, rudder; the stick mode says which AXIS each is read from:
+//     mode 1: aileron 0, elevator 1, throttle 2, rudder 3         mode 2: the two up-down axes change places (elevator 2, throttle 1)
+//     mode 3: mode 1 with the two left-right axes changed over    mode 4: mode 2 with them changed over (aileron 3, rudder 0)
+// What belongs to the AXIS goes with it: its pin, its sense (axes 0 and 1 read backwards: one gimbal is upside down - AnalogueReed), its trim lever
+// (lever 1 to 4 = axis 0 to 3) and the place its trim is kept (Trims[bank][axis] while "Trim out" is as it comes). Modes 1 and 2 are, to the last
+// number, what they were; a value that is not 2, 3 or 4 is mode 1, as it always was. (No table: nothing in RAM1.)
+static inline bool SticksUpDownSwapped() { return SticksMode == 2 || SticksMode == 4; }
+static inline bool SticksLeftRightSwapped() { return SticksMode == 3 || SticksMode == 4; }
+static inline uint8_t StickAxis(uint8_t input) // the axis (0 to 3) input 0 to 3 is read from - and, the same sum, the input an axis feeds; any other number is itself
+{
+    if (input > 3)
+        return input;
+    if (input == 1 || input == 2)
+        return SticksUpDownSwapped() ? 3 - input : input;
+    return SticksLeftRightSwapped() ? 3 - input : input;
+}
+static_assert(TRIM1B == TRIM1A + 1 && TRIM2A == TRIM1A + 2 && TRIM2B == TRIM1A + 3 && TRIM3A == TRIM1A + 4 && TRIM3B == TRIM1A + 5 && TRIM4A == TRIM1A + 6 && TRIM4B == TRIM1A + 7,
+              "the eight trim pins are in a row: ResetAllTrims (Trims.h) counts on it");
 uint16_t AnalogueInput[PROPOCHANNELS] = {A0, A1, A2, A3, A6, A7, A8, A9};                 // default definition of first 8 PROPO Channels inputs // must fix the order for mode 2
 uint8_t TrimNumber[8] = {TRIM1A, TRIM1B, TRIM2A, TRIM2B, TRIM3A, TRIM3B, TRIM4A, TRIM4B}; // These too can get swapped over later
 uint8_t CurrentMode = NORMAL;
@@ -2054,6 +2078,7 @@ uint32_t ModelCrcAcc = 0xFFFFFFFF; // the CRC-32 being made
 uint32_t ModelContentCrc = 0;      // the model in memory: its record's content CRC as last saved or read
 uint32_t ModelBackupCrc = 0;       // ... the content CRC when it was last backed up or restored (0: never)
 uint32_t ModelBackupEpoch = 0;     // ... when that was (seconds since 1970; 0 unknown)
+uint32_t ModelEditedEpoch = 0;     // B212: when the model's content last CHANGED (this clock's seconds since 1970; 0 not known) - SDcard.h, at MODEL_EDITED_LEN
 bool MarkBackedUp = false;         // the save in hand IS a backup or a restore: the mark follows the content
 bool RecursedAlready = false;
 bool TXLiPo = false;

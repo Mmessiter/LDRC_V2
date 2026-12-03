@@ -39,7 +39,12 @@ def block(text, head):
 LASTTRIM = [l for l in m.DEFS.split('\n') if l.startswith('int LastTrim[')]
 if len(LASTTRIM) != 1: print('FAIL: 1Definitions.h: one line "int LastTrim[...]" was looked for, found %d' % len(LASTTRIM)); sys.exit(1)
 TRIMS50 = block(MAINC, 'if (InStrng(TRIMS50, TextIn) > 0)'); TRIMS50 = TRIMS50[TRIMS50.index('{'):]
-SWAP = block(MEX, 'if (SavedSticksMode != SticksMode)')
+# (3 Dec 2026, stick modes 3 and 4: the lines are now "which pairs of axes differ" and the two exchanges under one loop over the banks; the rule they
+#  and the trim routines ask - StickAxis, 1Definitions.h - is lifted in after the scene's own SticksMode)
+_sw = MEX.index('const bool FileModeKnown'); _for = 'for (int ba = 1; ba <= BANKS_USED; ++ba)'
+SWAP = MEX[_sw:MEX.index(_for, _sw)] + block(MEX[_sw:], _for)
+STICKRULE = m.DEFS[m.DEFS.index('static inline bool SticksUpDownSwapped()'):m.DEFS.index('static_assert(TRIM1B == TRIM1A + 1')]
+if STICKRULE.count('static inline') != 3: print('FAIL: 1Definitions.h: the stick modes\' rule (three routines) was looked for'); sys.exit(1)
 EXTRA = r'''
 static uint8_t ServoSpeed[BANKS_USED + 1][CHANNELSUSED + 1];
 static char BankNames[BANK_NAMES_N][16];
@@ -51,9 +56,10 @@ int Trims[BANKS_USED + 1][CHANNELSUSED + 1]; uint8_t SubTrims[CHANNELSUSED + 1];
 ''' + LASTTRIM[0] + r'''
 static uint8_t SticksMode = 1, SavedSticksMode = 1; static bool TrimClicks = false, ForceVoltDisplay = false; static uint16_t TrimRepeatSpeed = 0; static uint32_t LastShowTime = 0;
 static char ChannelNames[CHANNELSUSED + 1][12]; static char pTrimView[] = "page TrimView";
+''' + STICKRULE + r'''
 ''' + re.search(r'^#define SUBTRIM_MOST[ \t]+\d+', TRM, re.M).group(0) + r'''
 void UpdateTrimView();
-''' + m.lift(m.UTIL, 'void ForceDataRedisplay()') + m.lift(TRM, 'int GetTrimAmount(uint8_t InputChannel)') + m.lift(TRM, 'void UpdateTrimView()') + m.lift(TRM, 'void IncTrim(uint8_t t)') + m.lift(TRM, 'void DecTrim(uint8_t t)') \
+''' + m.lift(m.UTIL, 'void ForceDataRedisplay()') + m.lift(TRM, 'int GetTrimAmount(uint8_t InputChannel)') + m.lift(TRM, 'FLASHMEM static char *TrimMovesName(uint8_t slot)') + m.lift(TRM, 'void UpdateTrimView()') + m.lift(TRM, 'void IncTrim(uint8_t t)') + m.lift(TRM, 'void DecTrim(uint8_t t)') \
   + m.lift(TRM, 'void MoveaTrim(uint8_t i)') + m.lift(TRM, 'FLASHMEM static uint8_t TrimSlotOfChannel(uint8_t c)') + m.lift(TRM, 'FLASHMEM static bool TrimsIntoSubtrims(int *over)') + r'''
 static void trims50Lines() { int i; ''' + TRIMS50 + r''' }                       // main.cpp ButtonWasPressed's own lines behind "all trims to centre"
 static void sticksModeSwapLines() { ''' + SWAP + r''' }                           // include/ModelExchange.h's own lines: a model taken in with the other sticks mode

@@ -47,7 +47,9 @@ PID spool-up (16 MB screens only):|
 ON: the governor ramps the head speed itself, with its own|
 gains, so the spool-up ends exactly at this bank's head speed.|
 OFF (Rotorflight's default): your throttle ramps it, and the|
-governor takes over at handover.|
+governor takes over only when the head is almost at speed|
+(99 %) or the throttle almost full (95 %). So with it OFF,|
+send 100 % throttle in every flying bank.|
 It needs Governor mode 3 or 4 (on the 'Global ...' page):|
 with any other mode Rotorflight turns it off again, and the|
 check after 'Save' says so.|

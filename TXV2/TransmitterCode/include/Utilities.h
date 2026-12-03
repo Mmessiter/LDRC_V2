@@ -344,32 +344,16 @@ void KickTheDog()
 }
 // **********************************************************************************************************************************
 
-void ConfigureStickMode()
+FLASHMEM void ConfigureStickMode() // (in flash: called at power-up, from the Options page and by Reset transmitter - RAM1 has no room to give)
 { // This sets stick mode without moving any wires. Must be wired as for Mode 1
-
-    if (SticksMode == 1)
-    {
-        AnalogueInput[0] = A0;
-        AnalogueInput[1] = A1;
-        AnalogueInput[2] = A2;
-        AnalogueInput[3] = A3;
-        AnalogueInput[4] = A6;
-        AnalogueInput[5] = A7;
-        AnalogueInput[6] = A8;
-        AnalogueInput[7] = A9;
-    }
-
-    if (SticksMode == 2)
-    {
-        AnalogueInput[0] = A0;
-        AnalogueInput[1] = A2;
-        AnalogueInput[2] = A1;
-        AnalogueInput[3] = A3;
-        AnalogueInput[4] = A6;
-        AnalogueInput[5] = A7;
-        AnalogueInput[6] = A8;
-        AnalogueInput[7] = A9;
-    }
+  // (3 Dec 2026, modes 3 and 4: each input reads its AXIS's pin - STICK MODES 1 TO 4, 1Definitions.h. Modes 1 and 2 as they were.)
+    static_assert(A1 == A0 + 1 && A2 == A0 + 2 && A3 == A0 + 3, "the four stick pins are in a row");
+    for (uint8_t i = 0; i < 4; ++i)
+        AnalogueInput[i] = A0 + StickAxis(i);
+    AnalogueInput[4] = A6;
+    AnalogueInput[5] = A7;
+    AnalogueInput[6] = A8;
+    AnalogueInput[7] = A9;
 }
 
 /******************* DeltaGMT is a user defined representation of time zone. It should never exceed 24. Not on this planet. **********/

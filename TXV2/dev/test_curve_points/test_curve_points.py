@@ -28,6 +28,7 @@ SRC = {}
 def src(rel):
     if rel not in SRC: SRC[rel] = open(os.path.join(TC, rel), encoding='utf-8', errors='replace').read()
     return SRC[rel]
+EDITED_SRC = (lambda t: '\n'.join(l.split('//')[0].rstrip() for l in t.split('\n') if l.startswith(('#define TX_EXT_MAGIC10 ', '#define MODEL_EDITED_LEN '))) + '\n' + ''.join((lambda h: (lambda ls, i: '\n'.join(ls[i:ls.index('}', i) + 1]) + '\n')(t.split('\n'), next(k for k, l in enumerate(t.split('\n')) if l.startswith(h))))(h) for h in ('static void ModelEditedBuild(', 'static uint32_t ModelEditedTake(')))(open(os.path.join(TC, 'include', 'SDcard.h'), encoding='utf-8', errors='replace').read())   # B212: the edited-time block's two numbers and two routines, as SDcard.h has them
 def lift_from(text, head, what):
     lines = text.split('\n')
     for i, l in enumerate(lines):
@@ -159,7 +160,7 @@ static void SDUpdate8BITS(int a, uint8_t v) { if (!cardSeek((size_t) a)) ++seekW
 static bool CurveCountOk(uint8_t n) { return n == 3 || n == 5 || n == 7 || n == 9; }
 // B130 (six banks): the extension functions reach for these; here the model has four banks and no banks file
 static bool SixBanks = false, SingleModelFlag = false;
-static bool ModelCrcOn = false, MarkBackedUp = false; static uint32_t ModelCrcAcc = 0xFFFFFFFFu, ModelContentCrc = 0, ModelBackupCrc = 0, ModelBackupEpoch = 0;   // (B170: the mark)
+static bool ModelCrcOn = false, MarkBackedUp = false; static uint32_t ModelCrcAcc = 0xFFFFFFFFu, ModelContentCrc = 0, ModelBackupCrc = 0, ModelBackupEpoch = 0, ModelEditedEpoch = 0;   // (B170: the mark)
 #define TX_EXT_MAGIC7 0xC7
 #define TX_EXT_MAGIC8 0xC8
 #define BANKS_BLOCK_LEN 582
@@ -383,7 +384,7 @@ int main()
     uint8_t keep[5][CHANNELSUSED + 1][CURVE_POINTS_MAX]; memcpy(keep, CurvePoint, sizeof(keep)); uint8_t keepN[CHANNELSUSED + 1]; memcpy(keepN, CurvePointCount, sizeof(keepN));
     uint8_t keepS[5][CHANNELSUSED + 1][CURVE_STORE_MAX]; memcpy(keepS, CurveStore, sizeof(keepS));
     record(2016); MaxRangeNarrow = 1; SaveModelExtension();
-    CHECK(card.size() == 2016 + 3 + MODEL_EXT2_LEN + MODEL_MARK_LEN && MODEL_EXT2_LEN == 851 && seekWriteFails == 0 && FileCheckSum == 0 && card[2019] == 0x5A && card[2020] == 0xC6);   // (B170: + the mark)
+    CHECK(card.size() == 2016 + 3 + MODEL_EXT2_LEN + MODEL_MARK_LEN + MODEL_EDITED_LEN && MODEL_EXT2_LEN == 851 && seekWriteFails == 0 && FileCheckSum == 0 && card[2019] == 0x5A && card[2020] == 0xC6);   // (B170: + the mark)
     CHECK(2016 + 3 + MODEL_EXT2_LEN <= 3072);   // (inside a models.dat slot)
     legacyLoad(); CHECK(CurveN(5) == 5 && CurveN(11) == 5);
     MaxRangeNarrow = 0; ReadModelExtension();
@@ -406,7 +407,7 @@ int main()
         legacyLoad(); MaxRangeNarrow = 1; ReadModelExtension();
         CHECK(MaxRangeNarrow == 0 && CurveN(4) == 9 && CurveN(6) == 3 && CurveN(0) == 5);
         CHECK(CurvePoint[3][4][7] == (70 + 2 + 4) % 181 && CurveStore[3][4][7] == CurvePoint[3][4][7] && CurveStore[2][6][4] == CurvePoint[2][6][1] && CurveStore[2][6][2] != CURVE_UNSET);   // (bank 2, channel 6: three points; its quarters from the five of old)
-        MaxRangeNarrow = 0; SaveModelExtension(); CHECK(card[2020] == 0xC6 && card.size() == 2016 + 3 + MODEL_EXT2_LEN + MODEL_MARK_LEN);   // (saved again: B121's block over B118's, then the mark)
+        MaxRangeNarrow = 0; SaveModelExtension(); CHECK(card[2020] == 0xC6 && card.size() == 2016 + 3 + MODEL_EXT2_LEN + MODEL_MARK_LEN + MODEL_EDITED_LEN);   // (saved again: B121's block over B118's, then the mark)
     }
     // (e) a .MOD too short for a block (an old one), and a record from before B113: nothing read
     record(2016); card.resize(2019); card[2016] = 0x5A; card[2017] = 0xC3; card[2018] = 1; legacyLoad(); MaxRangeNarrow = 0; ReadModelExtension(); CHECK(MaxRangeNarrow == 1 && CurveN(5) == 5);
@@ -423,7 +424,7 @@ int main()
     // gives the same CRC, a changed height another; a backup makes the two equal; read back whole; then the change shows.
     record(512 + 5 * 3072); StartLocation = 512 + 2 * 3072; SDCardAddress = StartLocation + 2016; MaxRangeNarrow = 0; MarkBackedUp = false;
     ModelCrcAcc = 0xFFFFFFFFu; ModelCrcOn = true; SaveModelExtension(); const uint32_t crc1 = ModelContentCrc; CHECK(!ModelCrcOn && crc1 != 0 && seekWriteFails == 0);
-    { const int m = SDCardAddress + 3 + MODEL_EXT2_LEN; CHECK(card[m] == 0x5A && card[m + 1] == 0xC9 && m + MODEL_MARK_LEN <= StartLocation + 3072); }   // (after the curves' block, inside the slot)
+    { const int m = SDCardAddress + 3 + MODEL_EXT2_LEN; CHECK(card[m] == 0x5A && card[m + 1] == 0xC9 && m + MODEL_MARK_LEN + MODEL_EDITED_LEN <= StartLocation + 3072); }   // (after the curves' block, inside the slot)
     ModelCrcAcc = 0xFFFFFFFFu; ModelCrcOn = true; SaveModelExtension(); CHECK(ModelContentCrc == crc1);
     ModelContentCrc = 1; ModelBackupCrc = 2; ModelBackupEpoch = 3; legacyLoad(); ReadModelExtension(); CHECK(ModelContentCrc == crc1 && ModelBackupCrc == 0 && ModelBackupEpoch == 0);
     MarkBackedUp = true; ModelCrcAcc = 0xFFFFFFFFu; ModelCrcOn = true; SaveModelExtension(); MarkBackedUp = false; CHECK(ModelBackupCrc == crc1 && ModelContentCrc == crc1);
@@ -506,7 +507,7 @@ prog = (PROGRAM.replace('@DEFS@', DEFS).replace('@MAP@', TEENSY_MAP).replace('@I
         .replace('@OLD@', OLD if HAVE_OLD else '#define NO_OLD 1\n')
         .replace('@GRAPHCMD@', lift('src/main.cpp', 'FLASHMEM static void GraphCmd('))
         .replace('@LAYOUT@', lift('src/main.cpp', 'FLASHMEM void CurveLayoutShow()'))
-        .replace('@EXT@', lift('include/SDcard.h', 'static uint8_t Ext2Sum(') + lift('include/SDcard.h', 'static void ModelCrcByte(') + lift('include/SDcard.h', 'static void ModelCrcFold(') + lift('include/SDcard.h', 'static uint32_t BackupEpochNow()') + '#define MODEL_MARK_LEN 15\n#define TX_EXT_MAGIC9 0xC9\n' + lift('include/SDcard.h', 'FLASHMEM void ReadModelExtension()') + lift('include/SDcard.h', 'FLASHMEM void SaveModelExtension()')))
+        .replace('@EXT@', lift('include/SDcard.h', 'static uint8_t Ext2Sum(') + lift('include/SDcard.h', 'static void ModelCrcByte(') + lift('include/SDcard.h', 'static void ModelCrcFold(') + lift('include/SDcard.h', 'static uint32_t BackupEpochNow()') + '#define MODEL_MARK_LEN 15\n#define TX_EXT_MAGIC9 0xC9\n' + EDITED_SRC + lift('include/SDcard.h', 'FLASHMEM void ReadModelExtension()') + lift('include/SDcard.h', 'FLASHMEM void SaveModelExtension()')))
 LIB = os.path.join(TC, '.pio', 'libdeps', 'teensy41', 'InterpolationLib', 'src')
 if not os.path.isdir(LIB): sys.exit('InterpolationLib not found at ' + LIB + ' (build the Teensy once)')
 with tempfile.TemporaryDirectory() as d:

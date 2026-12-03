@@ -104,6 +104,9 @@ static void NoteBoxOffPage(const char *, bool) {}
 // ---- the Models page: the date box is recorded, not drawn
 static std::vector<uint32_t> boxes;
 static void ShowBackupFileDate(uint32_t row) { boxes.push_back(row); }
+// B212: ... and the box for the model in memory (two taps on the chosen model in the left list)
+static uint32_t ModelNumber = 1; static std::vector<uint32_t> modelBoxes;
+static void ShowModelEditedDate() { modelBoxes.push_back(ModelNumber); }
 '''
 
 MAIN = r'''
@@ -124,7 +127,8 @@ int main()
     CHECK(PageChangedUnderGet); PageChangedUnderGet = false;                               // (B211: after an answer that never came no box of the same press is asked; the loop's next look for a press ends that - here, by hand)
     CHECK(PendingEventLen == 0);                                                          // nothing stashed along the way
     // ---- the double tap, as BackupFileTapped sees it (the real function, over the fake screen)
-    tap(100, 3, 1000); tap(100, 3, 1200); CHECK(boxes.empty());                            // the left list: never
+    tap(100, 3, 1000); tap(100, 3, 1200); CHECK(boxes.empty());                            // the left list: never the FILE's box ...
+    CHECK(modelBoxes.size() == 1 && modelBoxes[0] == 1); modelBoxes.clear();               // (B212: ... the model's own box - below)
     tap(600, 3, 2000); CHECK(boxes.empty()); tap(600, 3, 2300); CHECK(boxes.size() == 1 && boxes[0] == 3);   // the same backup file twice, 300 ms apart: the box
     tap(600, 3, 2500); CHECK(boxes.size() == 1);                                           // a third tap: the pair was spent
     tap(600, 4, 4000); tap(600, 5, 4200); CHECK(boxes.size() == 1);                        // two different files: no
@@ -135,6 +139,21 @@ int main()
     silent.insert("tch2"); tap(600, 6, 11000); tap(600, 6, 11200); CHECK(boxes.size() == 3); silent.erase("tch2");   // the screen not answering tch2: never a box
     CHECK(ScreenAnswerOwed); ScreenAnswerOwed = false;                                     // (B211: ... and its answer owed, until the screen has caught up - the main loop's doing; here, by hand)
     tap(600, 6, 13000); tap(600, 6, 13200); CHECK(boxes.size() == 4 && boxes[3] == 6);     // (and fine again once it answers)
+    // ---- B212: two taps on the CHOSEN MODEL in the left list say when it was last edited (the first tap has chosen it: CheckModelName, before)
+    CHECK(modelBoxes.empty());                                                             // (none of the right list's taps above opened it)
+    ModelNumber = 4; tap(100, 0, 20000); CHECK(modelBoxes.empty()); tap(100, 0, 20300); CHECK(modelBoxes.size() == 1 && modelBoxes[0] == 4);   // the same model twice, 300 ms apart
+    tap(100, 0, 20500); CHECK(modelBoxes.size() == 1);                                     // a third tap: the pair was spent
+    tap(100, 0, 20700); CHECK(modelBoxes.size() == 2);                                     // (and the fourth makes a pair with it)
+    ModelNumber = 4; tap(100, 0, 22000); ModelNumber = 5; tap(100, 0, 22200); CHECK(modelBoxes.size() == 2);   // the second tap chose ANOTHER model: no box (it is that model's first)
+    tap(100, 0, 22400); CHECK(modelBoxes.size() == 3 && modelBoxes[2] == 5);               // ... and the next one on it: yes
+    tap(100, 0, 24000); tap(100, 0, 25100); CHECK(modelBoxes.size() == 3);                 // 1.1 s apart: no
+    tap(100, 0, 27000); tap(600, 9, 27100); tap(100, 0, 27200); CHECK(modelBoxes.size() == 3 && boxes.size() == 4);   // a file tapped between two: no pair, in either list
+    tap(100, 0, 27400); CHECK(modelBoxes.size() == 4);
+    tap(600, 9, 29000); tap(100, 0, 29100); tap(600, 9, 29200); CHECK(boxes.size() == 4);  // (and a model tapped between two taps on a file: as before)
+    silent.insert("tch2"); tap(100, 0, 31000); tap(100, 0, 31200); CHECK(modelBoxes.size() == 4); silent.erase("tch2");   // the screen not answering: never a box
+    CHECK(ScreenAnswerOwed); ScreenAnswerOwed = false;
+    tap(100, 0, 33000); CHECK(modelBoxes.size() == 4); tap(100, 0, 33200); CHECK(modelBoxes.size() == 5);   // (a tap before the silence is not kept as half a pair)
+    CHECK(boxes.size() == 4);
     printf("test_get_command: %d checks, %d failures\n", checks, fails);
     if (fails == 0) printf("ALL GOOD\n");
     return fails ? 1 : 0;

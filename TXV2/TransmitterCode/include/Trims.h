@@ -47,37 +47,22 @@ void DefineTrimsEnd()
 }
 /******************************************************************************************************************************/
 void ResetAllTrims()
-{
-
-    if (SticksMode == 1)
+{ // (3 Dec 2026, modes 3 and 4.) Buttons 0,1 are the aileron's, 2,3 the elevator's, 4,5 the throttle's, 6,7 the rudder's (MoveaTrim's cases): each input's
+  // pair is the lever beside the stick axis it is read from - lever 1 (TRIM1A, TRIM1B) at axis 0 ... lever 4 at axis 3; STICK MODES 1 TO 4, 1Definitions.h.
+  // Mode 1: levers 1, 2, 3, 4; mode 2: 1, 3, 2, 4 - as they were. (A stick mode that is none of 1 to 4 left the map alone; it is now mode 1's.)
+    for (uint8_t j = 0; j < 4; ++j)
     {
-        TrimNumber[0] = TRIM1A; // these will change when redefined
-        TrimNumber[1] = TRIM1B;
-        TrimNumber[2] = TRIM2A;
-        TrimNumber[3] = TRIM2B;
-        TrimNumber[4] = TRIM3A;
-        TrimNumber[5] = TRIM3B;
-        TrimNumber[6] = TRIM4A;
-        TrimNumber[7] = TRIM4B;
-    }
-
-    if (SticksMode == 2)
-    {
-        TrimNumber[0] = TRIM1A;
-        TrimNumber[1] = TRIM1B;
-        TrimNumber[4] = TRIM2A;
-        TrimNumber[5] = TRIM2B;
-        TrimNumber[2] = TRIM3A;
-        TrimNumber[3] = TRIM3B;
-        TrimNumber[6] = TRIM4A;
-        TrimNumber[7] = TRIM4B;
+        TrimNumber[2 * j] = TRIM1A + 2 * StickAxis(j); // these will change when redefined
+        TrimNumber[2 * j + 1] = TRIM1A + 2 * StickAxis(j) + 1;
     }
 }
 
 /************************************************************************************************************/
 
-void SetATrimDefinition(int i)
-{
+FLASHMEM void SetATrimDefinition(int i) // (in flash, 3 Dec 2026: a page's routine - it gives RAM1 back the room the stick modes' rule takes)
+{ // "Set trim directions": the page asks for aileron RIGHT, elevator DOWN, throttle DOWN, rudder RIGHT. The switch pushed becomes that direction's button
+  // (0, 3, 4, 6 - MoveaTrim's cases): had it the pair's other place, the two change places. Once for each lever. (3 Dec 2026: one rule for the four
+  // stick modes; in modes 1 and 2 the same map, sound, word and TrimDefined place, case for case, as the eight written-out cases it replaces.)
     char AilDone[] = "Aileron trim: done";
     char EleDone[] = "Elevator trim: done";
     char ThrDone[] = "Throttle trim: done";
@@ -88,136 +73,21 @@ void SetATrimDefinition(int i)
     char thr[] = "thr";
     char rud[] = "rud";
 
-    // Aileron
-    if (!TrimDefined[0])
+    if (i < 0 || i > 7)
+        return;
+    const uint8_t j = i / 2;            // the input whose lever was pushed: 0 aileron, 1 elevator, 2 throttle, 3 rudder
+    const uint8_t lever = StickAxis(j); // its lever (0 to 3)
+    if (TrimDefined[lever])
+        return;
+    PlaySound(BEEPCOMPLETE);
+    SendText(j == 0 ? ail : j == 1 ? ele : j == 2 ? thr : rud, j == 0 ? AilDone : j == 1 ? EleDone : j == 2 ? ThrDone : RudDone);
+    TrimDefined[lever] = true;
+    const uint8_t asked = j == 0 ? 0 : j == 1 ? 3 : j == 2 ? 4 : 6;
+    if (i != asked)
     {
-        if ((i == 0) || (i == 1))
-        {
-            PlaySound(BEEPCOMPLETE);
-            SendText(ail, AilDone);
-            TrimDefined[0] = true;
-        }
-        if (i == 0)
-        {
-            TrimNumber[0] = TRIM1A;
-            TrimNumber[1] = TRIM1B;
-        }
-        if (i == 1)
-        {
-            TrimNumber[1] = TRIM1A;
-            TrimNumber[0] = TRIM1B;
-        }
-    }
-
-    if (SticksMode == 1)
-    {
-        // Elevator
-        if (!TrimDefined[1])
-        {
-            if ((i == 2) || (i == 3))
-            {
-                PlaySound(BEEPCOMPLETE);
-                SendText(ele, EleDone);
-                TrimDefined[1] = true;
-            }
-            if (i == 3)
-            {
-                TrimNumber[2] = TRIM2A;
-                TrimNumber[3] = TRIM2B;
-            }
-            if (i == 2)
-            {
-                TrimNumber[3] = TRIM2A;
-                TrimNumber[2] = TRIM2B;
-            }
-        }
-
-        // Throttle
-        if (!TrimDefined[2])
-        {
-            if ((i == 4) || (i == 5))
-            {
-                PlaySound(BEEPCOMPLETE);
-                SendText(thr, ThrDone);
-                TrimDefined[2] = true;
-            }
-            if (i == 4)
-            {
-                TrimNumber[4] = TRIM3A; 
-                TrimNumber[5] = TRIM3B;
-            }
-            if (i == 5)
-            {
-                TrimNumber[5] = TRIM3A;
-                TrimNumber[4] = TRIM3B;
-            }
-        }
-    }
-
-    if (SticksMode == 2)
-    {
-        // Throttle
-        if (!TrimDefined[1])
-        {
-            if ((i == 4) || (i == 5))
-            {
-                PlaySound(BEEPCOMPLETE);
-                SendText(thr, ThrDone);
-                TrimDefined[1] = true;
-            }
-            if (i == 5)
-            {
-                TrimNumber[5] = TRIM2A;
-                TrimNumber[4] = TRIM2B;
-            }
-            if (i == 4)
-            {
-                TrimNumber[4] = TRIM2A;
-                TrimNumber[5] = TRIM2B;
-            }
-        }
-
-        // Elevator
-        if (!TrimDefined[2])
-        {
-            if ((i == 2) || (i == 3))
-            {
-                PlaySound(BEEPCOMPLETE);
-                SendText(ele, EleDone);
-                TrimDefined[2] = true;
-            }
-            if (i == 3)
-            {
-                TrimNumber[2] = TRIM3A;
-                TrimNumber[3] = TRIM3B;
-            }
-            if (i == 2)
-            {
-                TrimNumber[3] = TRIM3A;
-                TrimNumber[2] = TRIM3B;
-            }
-        }
-    }
-
-    // Rudder
-    if (!TrimDefined[3])
-    {
-        if ((i == 6) || (i == 7))
-        {
-            PlaySound(BEEPCOMPLETE);
-            SendText(rud, RudDone);
-            TrimDefined[3] = true;
-        }
-        if (i == 6)
-        {
-            TrimNumber[6] = TRIM4A;
-            TrimNumber[7] = TRIM4B;
-        }
-        if (i == 7)
-        {
-            TrimNumber[7] = TRIM4A;
-            TrimNumber[6] = TRIM4B;
-        }
+        const uint8_t t = TrimNumber[2 * j];
+        TrimNumber[2 * j] = TrimNumber[2 * j + 1];
+        TrimNumber[2 * j + 1] = t;
     }
 }
 
@@ -257,18 +127,23 @@ void CheckHardwareTrims()
  */
 int GetTrimAmount(uint8_t InputChannel)
 {
-    int tt = InputChannel;
-    if (SticksMode == 2)
-    {
-        if (InputChannel == 1)
-            tt = 2;
-        if (InputChannel == 2)
-            tt = 1;
-    }
+    const int tt = StickAxis(InputChannel); // the trim kept for the AXIS this input is read from (mode 2: inputs 1 and 2 change places, as ever; modes 3 and 4, 3 Dec 2026: 0 and 3)
     return (Trims[Bank][tt] - 80) * TrimMultiplier;
 }
 
 /*********************************************************************************************************************************/
+// THE NAME OVER A SLIDER OF THE TRIMS PAGE = THE CHANNEL ITS TRIM MOVES (3 Dec 2026, with stick modes 3 and 4). A slider shows the trim a lever writes
+// (Trims[bank][its "Trim out"]), and that trim moves the channel whose input is read from the axis of that number (GetTrimAmount; main.cpp). The name
+// sent was the channel OF that number: right in mode 1 with the sticks on channels 1 to 4. In mode 2 the two up-down sliders had each other's name
+// since B23 (3 Oct 2026, my change: "Elevator" stood over the left slider, which the throttle's lever moves and which trims the throttle); in modes 3
+// and 4 the two left-right ones would have too. Now: the first channel that trim acts on; none (a "Trim out" no channel reads) - the name as before.
+FLASHMEM static char *TrimMovesName(uint8_t slot) // (in flash: RAM1 has no room to give - and nothing here is in a hurry)
+{
+    for (uint8_t c = 0; c < CHANNELSUSED; ++c)
+        if (StickAxis(InPutStick[c]) == slot)
+            return ChannelNames[c];
+    return ChannelNames[slot];
+}
 /**
  * Updates the trim view based on the current trim values.
  */
@@ -284,14 +159,7 @@ void UpdateTrimView()
     {
         for (int i = 0; i < 4; ++i)
         {
-            p = i;
-            if (SticksMode == 2)
-            {
-                if (i == 1)
-                    p = 2;
-                if (i == 2)
-                    p = 1;
-            }
+            p = StickAxis(i); // (the order they are sent in: mode 2's as ever)
             uint8_t pp = InputTrim[p];
             if (LastTrim[Bank][pp] != Trims[Bank][pp])
             {
@@ -299,7 +167,7 @@ void UpdateTrimView()
                 SendValue(TrimViewChannels[p], (Trims[Bank][pp]));
                 SendValue(TrimViewNumbers[p], (Trims[Bank][pp] - 80));
                 if (CurrentView == TRIM_VIEW)
-                    SendText(TrimChannelNames[p], ChannelNames[pp]); // V1B B23: by p, as the slider and number are (by i, mode 2 put "Throttle" over the elevator trim)
+                    SendText(TrimChannelNames[p], TrimMovesName(pp)); // (the name box is the slider's: by p)
             }
         }
     }
@@ -753,22 +621,18 @@ void DecTrim(uint8_t t)
 
 void MoveaTrim(uint8_t i)
 {
-    uint8_t Elevator = 1;
-    uint8_t Throttle = 2;
-
-    if (SticksMode == 2)
-    {
-        Elevator = 2;
-        Throttle = 1;
-    }
+    const uint8_t Aileron = StickAxis(0);  // each input's LEVER (0 to 3) = the axis it is read from: a lever writes the trim its "Trim out" names
+    const uint8_t Elevator = StickAxis(1); // (mode 2: elevator 2, throttle 1, as ever; modes 3 and 4, 3 Dec 2026: aileron 3, rudder 0)
+    const uint8_t Throttle = StickAxis(2);
+    const uint8_t Rudder = StickAxis(3);
 
     switch (i)
     {
     case 0:
-        IncTrim(InputTrim[0]); // Aileron
+        IncTrim(InputTrim[Aileron]);
         break;
     case 1:
-        DecTrim(InputTrim[0]); // Aileron
+        DecTrim(InputTrim[Aileron]);
         break;
     case 2:
         IncTrim(InputTrim[Elevator]);
@@ -783,10 +647,10 @@ void MoveaTrim(uint8_t i)
         IncTrim(InputTrim[Throttle]);
         break;
     case 6:
-        IncTrim(InputTrim[3]); // Rudder
+        IncTrim(InputTrim[Rudder]);
         break;
     case 7:
-        DecTrim(InputTrim[3]); // Rudder
+        DecTrim(InputTrim[Rudder]);
         break;
     default:
         break;
@@ -822,15 +686,7 @@ void MoveaTrim(uint8_t i)
 // exactly as it is.)
 FLASHMEM static uint8_t TrimSlotOfChannel(uint8_t c) // the trim slot that acts on channel c (0 to 15) - as GetTrimAmount(InPutStick[c]) takes it
 {
-    uint8_t slot = InPutStick[c];
-    if (SticksMode == 2)
-    {
-        if (slot == 1)
-            slot = 2;
-        else if (slot == 2)
-            slot = 1;
-    }
-    return slot;
+    return StickAxis(InPutStick[c]);
 }
 FLASHMEM static bool TrimsIntoSubtrims(int *over) // false: nothing was changed - *over is the channel (1 to 16) that cannot take it
 {
@@ -901,44 +757,29 @@ void TrimsToSubtrim()
 }
 
 /******************************************************************************************************************************/
-void RudderLeftTrim() { MoveaTrim(7); }
-/******************************************************************************************************************************/
-void RudderRightTrim() { MoveaTrim(6); }
-/******************************************************************************************************************************/
-void AileronRightTrim() { MoveaTrim(0); }
-/******************************************************************************************************************************/
-void AileronLeftTrim() { MoveaTrim(1); }
-/******************************************************************************************************************************/
-void ElevatorUpTrim()
+// The Trims page's eight + and - buttons. Each pair stands beside ONE SLIDER, and a slider is a LEVER's (UpdateTrimView): the buttons move that lever's
+// trim, whatever the lever trims in this stick mode - so their names are mode 1's (in mode 2 "ElevatorUpTrim" has always moved the throttle's, the left
+// up-down lever's). 3 Dec 2026, modes 3 and 4: said once, here - the lever (0 to 3) and the way, turned into MoveaTrim's button of the input that lever
+// trims. Modes 1 and 2: the same button of MoveaTrim's, each of the eight, as before.
+static void MoveLeverTrim(uint8_t lever, bool more)
 {
-    uint8_t tt = 2;
-    if (SticksMode == 2)
-        tt = 5;
-    MoveaTrim(tt);
+    const uint8_t j = StickAxis(lever); // the input this lever trims
+    MoveaTrim(more ? (j == 0 ? 0 : j == 1 ? 2 : j == 2 ? 5 : 6) : (j == 0 ? 1 : j == 1 ? 3 : j == 2 ? 4 : 7));
 }
+void RudderLeftTrim() { MoveLeverTrim(3, false); }
 /******************************************************************************************************************************/
-void ElevatorDownTrim()
-{
-    uint8_t tt = 3;
-    if (SticksMode == 2)
-        tt = 4;
-    MoveaTrim(tt);
-}
+void RudderRightTrim() { MoveLeverTrim(3, true); }
 /******************************************************************************************************************************/
-void ThrottleUpTrim()
-{
-    uint8_t tt = 4;
-    if (SticksMode == 2)
-        tt = 3;
-    MoveaTrim(tt);
-}
+void AileronRightTrim() { MoveLeverTrim(0, true); }
 /******************************************************************************************************************************/
-void ThrottleDownTrim()
-{
-    uint8_t tt = 5;
-    if (SticksMode == 2)
-        tt = 2;
-    MoveaTrim(tt);
-}
+void AileronLeftTrim() { MoveLeverTrim(0, false); }
+/******************************************************************************************************************************/
+void ElevatorUpTrim() { MoveLeverTrim(1, true); }
+/******************************************************************************************************************************/
+void ElevatorDownTrim() { MoveLeverTrim(1, false); }
+/******************************************************************************************************************************/
+void ThrottleUpTrim() { MoveLeverTrim(2, false); }
+/******************************************************************************************************************************/
+void ThrottleDownTrim() { MoveLeverTrim(2, true); }
 
 #endif

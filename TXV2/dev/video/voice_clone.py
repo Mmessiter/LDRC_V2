@@ -19,7 +19,7 @@ seed), and the build stops if none of the tries match.
    JOB.json = {"engine": "cbox" | "qwen", "voice": "<voices/who.wav>", "emotion": 0.75,
                "lines": [{"text": "...", "out": "<wav>"}, ...], "cache": "<dir>"}
 Lines already spoken (same engine, voice, emotion and words) come from the cache. TTS_PY = a Python with mlx-audio and
-transformers; HF_HOME should be on the 2TB SSD (the models are some 8 GB)."""
+transformers; HF_HOME should be on the CORSAIR SSD (the models are some 8 GB)."""
 import hashlib, json, os, re, sys, wave
 import numpy as np
 

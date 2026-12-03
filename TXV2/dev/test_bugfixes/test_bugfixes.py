@@ -14,6 +14,7 @@ def src(rel):
 MOTOROFF = '\n'.join(l for l in open(os.path.join(TC, 'include', 'Utilities.h'), encoding='utf-8', errors='replace').read().split('\n') if l.startswith('uint16_t MotorOffMicros()') or l.startswith('uint8_t MotorOffFromMicros(int32_t us)')) + '\n'
 assert MOTOROFF.count('\n') == 2, MOTOROFF
 SUBTRIM_MOST_LINE = __import__('re').search(r'^#define SUBTRIM_MOST[ \t]+\d+', src('include/Trims.h'), __import__('re').M).group(0)   # (the most a sub trim may be, as Trims.h has it)
+STEADY_LINE = __import__('re').search(r'^#define POWERBUTTONSTEADYMS[ \t]+\d+', src('include/1Definitions.h'), __import__('re').M).group(0)   # (B212: how long the power button must read down, as 1Definitions.h has it)
 def lift(rel, head):
     """The function whose first line starts with `head` (column 0, Allman style): from there to the next line that is just '}'."""
     lines = src(rel).split('\n')
@@ -88,6 +89,9 @@ static char *Str(char *b, int v, int) { snprintf(b, 8, "%d", v); return b; }
 '''
 
 # ------------------------------------------------------------------------------------------------------------ program A: flight
+# (3 Dec 2026, stick modes 3 and 4: the trim routines lifted below ask the stick modes' rule - StickAxis, 1Definitions.h: lifted in after SticksMode)
+_d1 = src('include/1Definitions.h'); STICKRULE = _d1[_d1.index('static inline bool SticksUpDownSwapped()'):_d1.index('static_assert(TRIM1B == TRIM1A + 1')]
+assert STICKRULE.count('static inline') == 3
 A_DEFS = r'''
 #define CHANNELSUSED 16
 #define BANKS_USED 4
@@ -192,6 +196,7 @@ static uint8_t ServoSpeed[BANKS_USED + 1][CHANNELSUSED + 1];
 static uint16_t SendBuffer[17], InputsBuffer[17], PreMixBuffer[17], ChannelMax[17], ChannelCentre[17], ChannelMin[17];
 static uint8_t SubTrims[17];
 static uint8_t Bank = 1, PreviousBank = 1, DualRateInUse = 1, PreviousDualRateInUse = 1, SticksMode = 1, CurrentMode = NORMAL, MixNumber = 1;
+''' + STICKRULE + r'''
 static char ChannelNames[CHANNELSUSED][11] = {{"Aileron"}, {"Elevator"}, {"Throttle"}, {"Rudder"}, {"Gear"}, {"AUX1"}, {"AUX2"}, {"AUX3"}, {"AUX4"}, {"AUX5"}, {"AUX6"}, {"AUX7"}, {"AUX8"}, {"AUX9"}, {"AUX10"}, {"AUX11"}};
 static int CurrentView = FRONTVIEW;
 static uint8_t TrimNumber[8] = {TRIM1A, TRIM1B, TRIM2A, TRIM2B, TRIM3A, TRIM3B, TRIM4A, TRIM4B};
@@ -588,6 +593,7 @@ B_DEFS = r'''
 #define WHAHWHAHMSG 25
 ''' + SUBTRIM_MOST_LINE + r'''
 #define BINDINGENABLED 98
+''' + STEADY_LINE + r'''
 static uint8_t PowerOffWarningSeconds = 2, AudioVolume = 50, RotorFlight_V = 0;
 static uint32_t PreviousPowerOffTimer = 0, PowerCountdownShownAt = 0, ModelNumber = 1, VolumeRestoreAt = 0, CurrentWarningShownAt = 0;
 static bool ButtonUpSinceBoot = false, BuddyMasterOnWireless = false, BuddyPupilOnWireless = false, SD_Card_Exists = true, BoundFlag = false, ModelMatched = false, LedWasGreen = false, TrimClicks = false, BindingEnabled = false, Force_Early_Sound = false, BatteryWarningShown = false;
@@ -606,7 +612,7 @@ static void UpdateModelsNameEveryWhere() {}
 static void SetAudioVolume(uint8_t v) { ++volumeSets; lastVolume = v; }
 static void delay(uint32_t) {}
 static void ShowBindingIsEnabled() { ++bindShown; }
-void CheckPowerOffButton(); void CheckWhetherToEnableBinding(); void CheckMaxCurrent();
+void CheckPowerOffButton(); void CheckWhetherToEnableBinding(); void CheckMaxCurrent(); bool PowerButtonSteadilyDown();
 static void VolumeChore() { // the once-a-second chore of ManageTransmitter (main.cpp), as the source has it (the text is checked by this test too)
     if (VolumeRestoreAt && (int32_t)(millis() - VolumeRestoreAt) >= 0)
     {
@@ -615,9 +621,13 @@ static void VolumeChore() { // the once-a-second chore of ManageTransmitter (mai
     }
 }
 '''
-B_LIFT = [('src/main.cpp', 'void CheckPowerOffButton()'), ('src/main.cpp', 'void CheckWhetherToEnableBinding()'), ('src/main.cpp', 'void CheckMaxCurrent()')]
+B_LIFT = [('src/main.cpp', 'bool PowerButtonSteadilyDown()'), ('src/main.cpp', 'void CheckPowerOffButton()'), ('src/main.cpp', 'void CheckWhetherToEnableBinding()'), ('src/main.cpp', 'void CheckMaxCurrent()')]
 B_MAIN = r'''
-static void at(uint32_t t, bool down) { now = t; buttonDown = down; CheckPowerOffButton(); }
+static void look(uint32_t t, bool down) { now = t; buttonDown = down; CheckPowerOffButton(); }   // ONE look at the button
+static bool lastDown = false;
+// B212: a press is the button DOWN FOR 50 ms, seen at three looks - the third of them at t (one low reading is no press: a spark of static)
+static void at(uint32_t t, bool down) { if (down && !lastDown) { look(t - 50, true); look(t - 25, true); } lastDown = down; look(t, down); }
+static void boot() { ButtonUpSinceBoot = false; lastDown = false; buttonDown = false; now = 0; PowerButtonSteadilyDown(); }   // a switch-on: nothing yet seen of the button
 int main() {
     // ---------------------------------------------------------------- B01: the button released cancels the countdown and hides the box
     LedWasGreen = true; BoundFlag = true; ModelMatched = true; PowerOffWarningSeconds = 2;
@@ -652,7 +662,7 @@ int main() {
     LedWasGreen = true; ModelMemoryBusy = 0; at(300400, true); CHECK(saves == 1 && countCmd("vis StillConnected,1") == 1 && frontViews == 1 && closeDowns == 0);
     at(300500, false); CHECK(countCmd("vis StillConnected,0") == 1);
     // ---------------------------------------------------------------- B95: a hold from switch-on enables binding, however long, and never switches off
-    cmds.clear(); sounds.clear(); texts.clear(); closeDowns = 0; ButtonUpSinceBoot = false; BindingEnabled = false; AudioVolume = 10; VolumeRestoreAt = 0; volumeSets = 0; LedWasGreen = false; BoundFlag = false; ModelMatched = false;
+    cmds.clear(); sounds.clear(); texts.clear(); closeDowns = 0; ButtonUpSinceBoot = false; BindingEnabled = false; AudioVolume = 10; VolumeRestoreAt = 0; volumeSets = 0; LedWasGreen = false; BoundFlag = false; ModelMatched = false; boot();
     at(500, true);  CHECK(!BindingEnabled && closeDowns == 0);
     at(1900, true); CHECK(!BindingEnabled);
     at(2500, true); CHECK(BindingEnabled && bindShown == 1 && countSound(BEEPCOMPLETE) == 1 && countSound(BINDINGENABLED) == 1 && countCmd("page FrontView") == 1);
@@ -662,14 +672,46 @@ int main() {
     at(9500, false); CHECK(ButtonUpSinceBoot && closeDowns == 0);
     at(12000, true); CHECK(closeDowns == 1);                                          // let go once, a press switches off (not connected)
     // a short hold at switch-on, let go, pressed again: no binding, and no switch-off in the first 4 s
-    cmds.clear(); sounds.clear(); closeDowns = 0; ButtonUpSinceBoot = false; BindingEnabled = false; bindShown = 0;
+    cmds.clear(); sounds.clear(); closeDowns = 0; ButtonUpSinceBoot = false; BindingEnabled = false; bindShown = 0; boot();
     at(500, true); at(1500, false); at(3000, true); CHECK(!BindingEnabled && closeDowns == 0);
     at(3900, true); CHECK(closeDowns == 0); at(4100, true); CHECK(closeDowns == 1 && !BindingEnabled);
     // a loud transmitter keeps its volume
-    sounds.clear(); closeDowns = 0; ButtonUpSinceBoot = false; BindingEnabled = false; AudioVolume = 80; volumeSets = 0; VolumeRestoreAt = 0;
+    sounds.clear(); closeDowns = 0; ButtonUpSinceBoot = false; BindingEnabled = false; AudioVolume = 80; volumeSets = 0; VolumeRestoreAt = 0; boot();
     at(500, true); at(2500, true); CHECK(BindingEnabled && volumeSets == 0 && VolumeRestoreAt == 0);
     // with a buddy session or no card the hold does nothing
-    BindingEnabled = false; ButtonUpSinceBoot = false; BuddyPupilOnWireless = true; at(500, true); at(2500, true); CHECK(!BindingEnabled); BuddyPupilOnWireless = false;
+    BindingEnabled = false; ButtonUpSinceBoot = false; boot(); BuddyPupilOnWireless = true; at(500, true); at(2500, true); CHECK(!BindingEnabled); BuddyPupilOnWireless = false;
+    // ---------------------------------------------------------------- B212 (Malcolm, 23 Nov 2026: static from his nylon muff switched the
+    // transmitter ON by itself): A SPARK IS NOT A PRESS. One low reading - or two, or many inside 50 ms - does nothing at all
+    BuddyPupilOnWireless = false; BindingEnabled = false; boot();
+    cmds.clear(); texts.clear(); sounds.clear(); closeDowns = 0; frontViews = 0; saves = 0; LedWasGreen = false; BoundFlag = false; ModelMatched = false; CurrentView = FRONTVIEW;
+    look(600000, false); CHECK(ButtonUpSinceBoot);
+    look(600010, true); look(600011, false); CHECK(closeDowns == 0);                                    // NOT CONNECTED: one low reading switched the transmitter off - no more
+    look(601000, true); look(601001, true); look(601002, false); CHECK(closeDowns == 0);                // two readings running
+    for (uint32_t t = 602000; t < 602049; ++t) look(t, true);                                           // 49 looks, 48 ms
+    CHECK(closeDowns == 0); look(602049, false); CHECK(closeDowns == 0);
+    look(603000, true); look(603500, false); look(604000, true); look(604500, false); look(605000, true); look(605500, false); CHECK(closeDowns == 0);   // a spark a second, each one caught: never three looks running
+    look(606000, true); look(606100, true); CHECK(closeDowns == 0);                                     // looks far apart (a long wait): 100 ms but only two looks - not yet
+    look(606200, true); CHECK(closeDowns == 1);                                                         // the third: a press
+    closeDowns = 0; look(606300, false);
+    for (uint32_t t = 607000; t < 607050; ++t) look(t, true);
+    CHECK(closeDowns == 0); look(607050, true); CHECK(closeDowns == 1);                                 // down at every look for 50 ms: a press, at the 50th ms and not before
+    CHECK(cmds.empty() && saves == 0 && frontViews == 0);
+    // CONNECTED, on another page: a spark does not save the model, show the box or bring the front page
+    cmds.clear(); texts.clear(); closeDowns = 0; frontViews = 0; saves = 0; look(608000, false); LedWasGreen = true; BoundFlag = true; ModelMatched = true; CurrentView = RXSETUPVIEW;
+    look(608010, true); look(608011, false); look(608500, true); look(608501, true); look(608502, false);
+    CHECK(saves == 0 && cmds.empty() && frontViews == 0 && CurrentView == RXSETUPVIEW && closeDowns == 0);
+    // ... and a real press does all of it as before, the countdown needing the button held all the way (B01 above), one "up" reading ending it
+    at(609000, true); CHECK(saves == 1 && countCmd("vis StillConnected,1") == 1 && frontViews == 1 && closeDowns == 0);
+    at(610000, true); look(610400, false); CHECK(countCmd("vis StillConnected,0") == 1 && closeDowns == 0); lastDown = false;
+    look(610401, true); look(610402, true); look(611500, false); look(612500, false); CHECK(closeDowns == 0 && countCmd("vis StillConnected,1") == 1);   // (the bounce of letting go begins no new count)
+    // an "up" seen while this routine does nothing else (a model being read; its own work under way) still ends the press: it is looked at before every return
+    cmds.clear(); texts.clear(); closeDowns = 0; saves = 0; LedWasGreen = false; CurrentView = FRONTVIEW;
+    look(620000, false); look(620010, true); look(620020, true); ModelMemoryBusy = 1; look(620030, false); ModelMemoryBusy = 0;
+    look(620070, true); look(620080, true); CHECK(closeDowns == 0);                                    // (four low looks over 70 ms - with an "up" in the middle)
+    look(620100, false);
+    // the clock's wrap (49.7 days) is no press and loses none
+    closeDowns = 0; look(4294967200u, false); look(4294967280u, true); look(4294967290u, true); CHECK(closeDowns == 0); look(10, true); CHECK(closeDowns == 0);   // (10 ms past the wrap: 26 ms down - and before 4 s of this clock anyway)
+    look(20, false);
     // ---------------------------------------------------------------- B02: the current warning is a line on the front page for six seconds, never a box
     cmds.clear(); sounds.clear(); texts.clear(); boxes = 0; LedWasGreen = true; CurrentView = FRONTVIEW; RotorFlight_V = 0; BatteryWarningShown = false; Battery_Amps = 50; Max_Safe_Amps = 40;
     now = 100000; CheckMaxCurrent(); CHECK(boxes == 0 && countCmd("vis Warning,1") == 1 && texts["Warning"] == "Current too high!" && countSound(WHAHWHAHMSG) == 1 && CurrentWarningShownAt == 100000);
@@ -861,6 +903,10 @@ def source_checks():
     chk('if (VolumeRestoreAt && (int32_t)(millis() - VolumeRestoreAt) >= 0)\n        {' in m and 'VolumeRestoreAt = 0;\n            SetAudioVolume(AudioVolume);' in m, 'B95 the volume comes back in the once-a-second chores (as the test\'s copy has it)')
     # B01
     chk('if (digitalRead(BUTTON_SENSE_PIN) || CheckingPowerButton)' not in m and 'if (digitalRead(BUTTON_SENSE_PIN) && !PowerOffTimer && !PowerWarningVisible)' in m, 'B01 a release reaches the cancel branch')
+    # B212: a spark is not a press
+    chk('!digitalRead(BUTTON_SENSE_PIN)) && (millis() > POWERONOFFDELAY2)' not in m and 'if (SteadilyDown && (millis() > POWERONOFFDELAY2) && ButtonUpSinceBoot)' in m, 'B212 a press is the button steadily down, not one low reading')
+    chk(re.search(r'const bool SteadilyDown = PowerButtonSteadilyDown\(\);[^\n]*\n\s*\n?\s*if \(CheckingPowerButton\)', m) is not None, 'B212 the button is looked at before every return of CheckPowerOffButton')
+    chk(m.count('PowerButtonSteadilyDown()') == 2 and STEADY_LINE.split()[-1] == '50', 'B212 one place looks at the steady press; 50 ms')
     # B02
     chk('if (LedWasGreen)\n            return; // B02' in src('include/RF_RotorFlight.h'), 'B02 the Rotorflight menu touch is ignored in flight')
     # B05 / B06
@@ -872,7 +918,7 @@ def source_checks():
     chk('v = GetValue(cb0); if (v <= 3) Buddy_Low_Position = v;' in mo, 'B18 a buddy list left at 255 keeps the old value')
     chk('Push every top switch fully AWAY' in m, 'B30 the calibration asks for the top switches pushed away')
     chk('ReadSpeedsScreen(PreviousBank - 1, true);' in src('include/Switches.h') and 'GetText(change, chgs, sizeof(chgs));' in m, 'B37 the servo speed edits are fetched from the page on a bank switch')
-    chk('if (SticksMode != OldSticksMode)\n        ResetAllTrims();' in mo, 'B38 a stick mode change rebuilds the trim lever map')
+    chk('SticksMode = wanted;\n    ResetAllTrims(); // B38' in mo and 'if (wanted == SticksMode)\n        return false;' in mo, 'B38 a stick mode change rebuilds the trim lever map (3 Dec 2026: in TakeSticksMode, with the pins)')
     chk('if (SlaveChannel < 0 || SlaveChannel >= CHANNELSUSED) break;' in src('include/Mixes.h'), 'B11 the mixer guard')
     chk('SourceOfOutput((uint8_t)ch0)' in src('include/RF_Adjust.h') and 'SourceOfOutput(i) > 3' in m, 'B31 the other users of the routing map read it the same way round')
     # B10: the per-bank rate choice is an index: 0-3 everywhere it is read
@@ -937,7 +983,7 @@ def source_checks():
     # B171 (2 Nov 2026): tch2 is a SYSTEM variable - "get tch2", not "get tch2.val" (which named a component the screen has not got, answered 0: no tap ever counted)
     nx = src('include/Nextion.h')
     chk('uint32_t GetSysValue(const char *name)' in nx and 'static uint32_t GetNumberReply(const char *CB, bool ofPage = true)' in nx and nx.count('return GetNumberReply(CB);') == 1 and nx.count('return GetNumberReply(CB, false);') == 1 and 'GetValue((char *)SCREEN_' not in mo, 'B171 a system variable is asked for by its bare name through GetSysValue (B211: as no page\'s box - GetNumberReply(CB, false)); nothing asks GetValue for one')
-    chk('tap it so it is highlighted,|\nthen tap it again at once.|' in open(os.path.join(ROOT, 'Help files for SD', 'MODELS.TXT'), encoding='utf-8', errors='replace').read(), 'B171 the Models help says the second tap is on the highlighted band (the list is a wheel)')
+    chk('tap the file|\nso it is highlighted, then tap it again at once.|' in open(os.path.join(ROOT, 'Help files for SD', 'MODELS.TXT'), encoding='utf-8', errors='replace').read(), 'B171 the Models help says the second tap is on the highlighted band (the list is a wheel)')
     _help = lambda n: open(os.path.join(ROOT, 'Help files for SD', n), encoding='utf-8', errors='replace').read()
     chk('In Mode 2, do not use it' not in _help('TRIMS.TXT') and 'pass its limit (117)' in _help('TRIMS.TXT'), 'B211 the Trims help: "Move to subtrim" is right in Mode 2 since B09 (the caution described that fault), and the help says what happens at the limit')
     chk('The most is 117 either way.' in _help('SUBTRIM.TXT') and 'Check for update' in _help('SUBTRIM.TXT'), 'B211 the Subtrim help says the most a subtrim may be, and what the title\'s "run Check for update first" means')

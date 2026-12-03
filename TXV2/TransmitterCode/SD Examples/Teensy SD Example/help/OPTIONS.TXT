@@ -24,7 +24,12 @@ warns you when the transmitter battery falls this low.|
 To be safe, set it quite high.|
 The model's warning is 'Stop flying volts (per cell)'|
 on Model setup > 'Options'.|
-'Stick mode' (1 or 2): set this first.|
+'Stick mode' (1 to 4): set this first.|
+1: left elevator + rudder, right throttle + aileron.|
+2: left throttle + rudder, right elevator + aileron.|
+3: left elevator + aileron, right throttle + rudder.|
+4: left throttle + aileron, right elevator + rudder.|
+It cannot be changed while a model is connected.|
 After a change, calibrate the sticks and the trims again.|
 'Owner's name': shown at the top left of the front screen.||
 BINDING (PAIRING A RECEIVER WITH THIS TRANSMITTER):|

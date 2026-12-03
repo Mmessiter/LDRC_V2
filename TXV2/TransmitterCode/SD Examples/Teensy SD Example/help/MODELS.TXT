@@ -10,6 +10,8 @@ in round brackets, like (3), when its receiver ID is stored;|
 in square brackets, like [12], when no ID is stored yet.|
 A name in orange: the model has been changed since it was last|
 backed up or restored. Back it up again once it is right.|
+To see when the chosen model was last edited, tap it again|
+at once. 'Not recorded yet' until its next change.|
 The buttons on the left act on the chosen model memory:|
 'Delete' empties it, after a question.|
 It then shows 'Not in use'.|
@@ -29,8 +31,12 @@ The buttons on the right act on the chosen backup file:|
 'Delete' removes it, after a question.|
 'Rename' renames the file only: 8 letters or digits at most.|
 'Send' sends it to another transmitter.|
-To see when a file was written, tap it so it is highlighted,|
-then tap it again at once.|
+To see when the model in a file was last edited, tap the file|
+so it is highlighted, then tap it again at once.|
+The time is kept inside the model: sending or copying it to|
+another transmitter does not change it. So with the same|
+model on two transmitters, the later time is the newer one.|
+(Each transmitter uses its own clock: keep both right.)|
 'File error!' flashes when a file could not be written or read,|
 or when a new file name is too long.||
 Back up each model once it is set up well. It is the backup file|

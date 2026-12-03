@@ -11,7 +11,7 @@ past the text (the screen would show a blank box).
 import os, random, subprocess, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HDR = os.path.join(ROOT, 'TransmitterCode', 'include', 'LogFilesDisplay.h')
-LIVE = '/Volumes/2TB SSD/ClaudeScratch/calib/live'
+LIVE = '/Volumes/CORSAIR/ClaudeScratch/calib/live'
 
 FAKE_DEFS = r'''
 // The test's stand-in for 1Definitions.h: what LogFilesDisplay.h uses, nothing more.

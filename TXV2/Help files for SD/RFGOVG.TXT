@@ -21,8 +21,16 @@ Governor mode: 0 to 4. The box above it names the mode:|
 '0 - OFF', '1 - LIMIT', '2 - DIRECT', '3 - ELECTRIC' or|
 '4 - NITRO'. '3 - ELECTRIC' is the full governor for an|
 electric helicopter.|
-Handover (%): above this throttle the governor takes over,|
-and spools up to the bank's head speed.|
+Handover (%): above this throttle the spool-up BEGINS. The|
+governor is not yet in charge: it takes over only when the|
+head reaches 99 % of the bank's head speed, or the throttle|
+reaches 95 %.|
+So send 100 % THROTTLE IN EVERY FLYING BANK. With less (say|
+55 %) the head stays at that throttle's own speed: too slow,|
+and it sinks as the battery empties. The head speed is set|
+in each bank's page, never by the throttle.|
+(With 'PID spool-up' on, in the bank's page, the governor|
+does take over at handover.)|
 Autorot. timeout: in seconds. How long an autorotation keeps|
 the quick bail-out ready. 0: no autorotation.|
 Start-up (s): only the first creep of the motor, from zero|

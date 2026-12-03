@@ -197,6 +197,37 @@ could not resume.
 **How to use it:** model on, safety on, a few minutes on the front page with the sticks moving and the switches (bank,
 motor) flipped as in flight; model off; `teensy_ota.py perf`. Then move the worst job to the screen, measure again.
 
+## Stick modes 1 to 4 (Teensy B212, page 25, 3 Dec 2026)
+
+A builder in Germany flies mode 4; the transmitter knew modes 1 and 2. *System > General (1 of 3) > Stick mode* now takes **1 to 4**:
+
+| Mode | Left stick | Right stick |
+|---|---|---|
+| 1 | elevator + rudder | throttle + aileron |
+| 2 | throttle + rudder | elevator + aileron |
+| 3 | elevator + aileron | throttle + rudder |
+| 4 | throttle + aileron | elevator + rudder |
+
+The board is wired one way (as for mode 1) and nothing is moved inside for another mode, except the throttle's spring and ratchet when the throttle
+changes sides (1 or 3 to 2 or 4).
+
+- **One rule** (`StickAxis()`, `1Definitions.h`): each of aileron, elevator, throttle, rudder is read from a stick *axis*, and what belongs to the axis
+  goes with it: its pin, its sense, its trim lever and the place its trim is kept. Modes 1 and 2 are, to the last number, what they were:
+  `dev/test_stickmodes` runs the new routines against the old ones (kept word for word in `as_b211.h`) case for case, and modes 3 and 4 against what
+  a stick mode is. 98 mutants of the new lines, all caught.
+- **After a change of mode: calibrate the sticks and the trims again** (as ever). A model received from a transmitter in another mode keeps each
+  control's trim.
+- **The mode cannot be changed while a model is connected** (a sound, and a box when the model cannot be flying): the sticks used to change places
+  under the pilot's hands. The mode, the trim levers' map and the pins now change together; *Reset transmitter* sets the pins with its mode 2.
+- **The Trims page names each slider after the channel its trim moves.** In mode 2 the two up-down sliders had each other's name.
+- **Going back to a release before B212 with mode 3 or 4 set is refused** by the settings guard (those releases read a stored 3 or 4 as mode 1): set
+  mode 1 or 2 first. Not guarded: a firmware flashed by USB, a card moved to an older transmitter - and an older transmitter that RECEIVES a model
+  from one in mode 3 or 4 exchanges the wrong trims: update both first.
+
+Also in B212, each flown on the bench transmitters since 24 Nov: a spark of static is not a press of the power button (the button must read down for
+50 ms); Model options' OK shows the bank again; and the Models page says when a model was **last edited** (two taps on a backup file or on the chosen
+model) - the time is kept inside the model's own data, so it is the same on every card the file is copied to.
+
 ## Model options: "Six banks (off: four)" (Teensy B142, page 9, 21 Oct 2026)
 
 Malcolm, B141 confirmed working ("it now works perfectly"): "where we have the switch, which allows six banks to be switched

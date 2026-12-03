@@ -392,8 +392,8 @@ def screen_firmware(build):
     if build: screen_build_noted(images, source)       # B211 (the sixteenth review): the build's own word beside its log - which source it built these two images from
     else: screen_images_are_the_builds(images)         # ... and --no-build takes them only by that word, and only for the screen's source as it is now
     # (17 Oct 2026: 74 of them, 32 MB each, helped fill the Mac's disk) the newest sixteen stay here; older ones go to the
-    # archive on the 2TB SSD when it is plugged in (still there for an old core dump), else they wait here
-    archive = '/Volumes/2TB SSD/LDRC archive/TXV1B screen ELFs'
+    # archive on the CORSAIR SSD when it is plugged in (still there for an old core dump), else they wait here
+    archive = '/Volumes/CORSAIR/LDRC archive/TXV1B screen ELFs'
     if os.path.isdir(archive) and os.path.isdir(keep):
         elves = sorted((e for e in os.listdir(keep) if e.endswith('.elf')), key=lambda e: os.path.getmtime(os.path.join(keep, e)), reverse=True)
         for e in elves[16:]:

@@ -89,7 +89,7 @@ def general(pg):
     retitle(pg, 'Sto', 'p', ('Screen timeout', 'Screen timeout (seconds)'), 'Screen goes dark after (seconds)')
     retitle(pg, 'Pto', 'p', ('Inactivity timeout', 'Inactivity timeout (minutes)'), 'Switch off when unused for (minutes)')
     retitle(pg, 'Bwn', 'p', ('Low battery warning', 'Transmitter battery low (%)'), 'Transmitter battery low at (%)')
-    ev_title(pg, 'n0', 'p', 'Transmitter mode', 'Stick mode (1 or 2)')
+    ev_title(pg, 'n0', 'p', 'Transmitter mode', 'Stick mode (1 to 4)')
 
 
 CLOCK_X = [41 + 146 * k for k in range(5)]     # the island's inner width (41 .. 759) in five columns of 134, 12 apart

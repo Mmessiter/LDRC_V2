@@ -1180,6 +1180,9 @@ bool ElrsCarries() { return ElrsOn || ElrsModel; }
 // is over: the switches have not been read and the sticks' converter is not started (ElrsLink says the rest).
 static bool ElrsSetupDone = false;
 bool ElrsFlies() { return ElrsSetupDone && (ElrsOn || ElrsModel); }
+// THE MODEL IS THERE: the module has a model on its link - heard, or silent and not yet given up (LinkState). NOT "the memory is an ELRS one"
+// (ElrsCarries, ElrsFlies: true with the model switched off). 3 Dec 2026: the Options page's stick mode asks this (a test build's line).
+FLASHMEM bool ElrsModelThere() { return ElrsState.green; }
 void ElrsSetupOver() { ElrsSetupDone = true; }
 // For the stamp of a model that is flying (FlightGuard.h): THE MODULE HAS SAID the one switch mode that carries channel 5. (Not
 // "the throttle is not held": a throttle that is not channel 5 is never held, whatever the mode - and after a restart in flight

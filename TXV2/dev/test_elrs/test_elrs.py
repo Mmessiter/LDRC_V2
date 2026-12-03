@@ -96,7 +96,7 @@ RF_TABLE = [
     ('DEBUG_5', 0xDB05, 'S32'), ('DEBUG_6', 0xDB06, 'S32'), ('DEBUG_7', 0xDB07, 'S32')]
 # what each encoder writes (the same file's crsfSensorEncode... functions); Cells writes a count and then that many bytes
 RF_WIDTH = {'Nil': 0, 'U8': 1, 'S8': 1, 'U16': 2, 'S16': 2, 'U24': 3, 'S24': 3, 'U32': 4, 'S32': 4, 'CellVolt': 1, 'Control': 6, 'Attitude': 6, 'Accel': 6, 'LatLong': 8, 'AdjFunc': 6}
-RF_SOURCE = '/Volumes/2TB SSD/ClaudeScratch/rf460/src/main/telemetry/crsf.c'   # the firmware's own file, when this Mac has it: the copy above must be it
+RF_SOURCE = '/Volumes/CORSAIR/ClaudeScratch/rf460/src/main/telemetry/crsf.c'   # the firmware's own file, when this Mac has it: the copy above must be it
 rf_source_note = 'the copy of 13 Nov 2026 (the firmware file is not on this Mac now)'
 if os.path.exists(RF_SOURCE):
     t_ = open(RF_SOURCE, encoding='utf-8', errors='replace').read()
@@ -961,7 +961,7 @@ if not re.search(r'#ifdef ELRS_TEST[^\n]*\n\s*ElrsOptionShow\(\);\s*\n#endif', m
 if "vis l_t6,1" not in drv or "vis c4,1" not in drv or not re.search(r'FLASHMEM void ElrsOptionSet\(uint32_t v\)[^\n]*\n\{\s*\n\s*if \(v <= 1\)[^\n]*\n\s*ElrsModel = \(v == 1\);\s*\n\}', drv) or 'GetValue((char *)"c4")' in drv: problems.append('ElrsCrsf.h: the switch is c4 with its label l_t6, shown by this code; its answer is asked by Model options (not here), and a reply that never came changes nothing')
 if not re.search(r'bool ElrsModel = false;', defs) or not re.search(r'#define ELRS_MODEL_FLAG 2\b', defs): problems.append('1Definitions.h: a model is LDRC unless its record says ELRS (bit 1)')
 if not re.search(r'SixBanks = false;[^\n]*\n#ifdef ELRS_TEST[^\n]*\n\s*ElrsModel = false;\s*\n#endif', main): problems.append('main.cpp: a new model\'s receiver is LDRC')
-if not re.search(r'#else\s*\n\s*if \(MaxRangeNarrow \|\| curves \|\| had2 \|\| size > a \|\| SixBanks\)\s*\n#endif', sdc) or not re.search(r'#else\s*\n\s*if \(SixBanks \|\| hadC7\)\s*\n\s*\{\s*\n\s*const uint8_t flags = SixBanks \? 1 : 0;\s*\n#endif', sdc): problems.append('SDcard.h: each #else must be the transmitter as it was')
+if not re.search(r'#else\s*\n\s*if \(MaxRangeNarrow \|\| curves \|\| had2 \|\| size > a \|\| SixBanks \|\| ModelEditedEpoch != 0\)[^\n]*\n#endif', sdc) or not re.search(r'#else\s*\n\s*if \(SixBanks \|\| hadC7\)\s*\n\s*\{\s*\n\s*const uint8_t flags = SixBanks \? 1 : 0;\s*\n#endif', sdc): problems.append('SDcard.h: each #else must be the transmitter as it was')
 # ---- THE DRIVER ITSELF, RUN ON THE MAC (13 Nov 2026, after the review found what reading the text had not: with LDRC's
 # SendData no longer running for an ELRS model, the channels were worked out once and never again). The whole of ElrsCrsf.h
 # is compiled with -DELRS_TEST beside the transmitter's OWN routines, lifted from its files as they stand - GetNewChannelValues,
@@ -1918,6 +1918,7 @@ with tempfile.TemporaryDirectory() as d:
 # ---- THE SETTING IN THE MODEL'S RECORD: the real ReadModelExtension / SaveModelExtension (SDcard.h) over a fake card, built
 # twice - with ELRS (-DELRS_TEST) and as a release has them - and each given the other's records. (The card behaves as
 # SdFat does; the harness is dev/test_banks's, cut down to what these two functions need.)
+EDITED_SRC = (lambda t: '\n'.join(l.split('//')[0].rstrip() for l in t.split('\n') if l.startswith(('#define TX_EXT_MAGIC10 ', '#define MODEL_EDITED_LEN '))) + '\n' + ''.join((lambda h: (lambda ls, i: '\n'.join(ls[i:ls.index('}', i) + 1]) + '\n')(t.split('\n'), next(k for k, l in enumerate(t.split('\n')) if l.startswith(h))))(h) for h in ('static void ModelEditedBuild(', 'static uint32_t ModelEditedTake(')))(open(os.path.join(TC, 'include', 'SDcard.h'), encoding='utf-8', errors='replace').read())   # B212: the edited-time block's two numbers and two routines, as SDcard.h has them
 def lift_from(text, head):
     lines = text.split('\n')
     for a_, l in enumerate(lines):
@@ -1949,7 +1950,7 @@ uint8_t CurvePointCount[CHANNELSUSED + 1], CurvePoint[BANKS_USED + 1][CHANNELSUS
 uint8_t BanksInUse[BANKS_USED] = {0, 1, 2, 3, 32, 33}, DualRateRate[BANKS_USED + 1];
 char ModelName[40] = "Bthundr 1"; uint32_t ModelNumber = 1;
 bool SixBanks = false, SingleModelFlag = false; uint8_t MaxRangeNarrow = 0;
-static bool ModelCrcOn = false, MarkBackedUp = false; static uint32_t ModelCrcAcc = 0xFFFFFFFFu, ModelContentCrc = 0, ModelBackupCrc = 0, ModelBackupEpoch = 0;
+static bool ModelCrcOn = false, MarkBackedUp = false; static uint32_t ModelCrcAcc = 0xFFFFFFFFu, ModelContentCrc = 0, ModelBackupCrc = 0, ModelBackupEpoch = 0, ModelEditedEpoch = 0;
 #ifdef ELRS_TEST
 bool ElrsModel = false;
 #endif
@@ -1966,7 +1967,7 @@ bool BanksFileWrite(uint8_t slot, const uint8_t *blk, int n) { bankFiles[slot] =
 static bool CurveCountOk(uint8_t n) { return n == 3 || n == 5 || n == 7 || n == 9; }
 """ + lift_from(util, 'uint8_t CurveN(uint8_t ch)') + 'uint8_t CurveMid(uint8_t n) { return (n - 1) / 2; }\n' \
     + lift_from(util, 'uint8_t CurveStorePos(uint8_t n, uint8_t k)') + lift_from(util, 'void CurveStoreSync(uint8_t b, uint8_t ch)') + lift_from(util, 'void CurveStoreClear(uint8_t b, uint8_t ch)') \
-    + lift_from(sdc, 'static uint8_t Ext2Sum(') + lift_from(sdc, 'static void ModelCrcByte(') + lift_from(sdc, 'static void ModelCrcFold(') + 'static uint32_t BackupEpochNow() { return 0; }\n' \
+    + lift_from(sdc, 'static uint8_t Ext2Sum(') + lift_from(sdc, 'static void ModelCrcByte(') + lift_from(sdc, 'static void ModelCrcFold(') + 'static uint32_t BackupEpochNow() { return 0; }\n' + EDITED_SRC \
     + one_liner(sdc, 'static uint8_t BanksSlot()') + lift_from(sdc, 'FLASHMEM void BanksCopy(') + lift_from(sdc, 'FLASHMEM static void BanksFromFour()') \
     + lift_from(sdc, 'FLASHMEM static int BanksBlockBuild(') + lift_from(sdc, 'FLASHMEM static bool BanksBlockTake(') \
     + lift_from(sdc, 'FLASHMEM void ReadModelExtension()') + lift_from(sdc, 'FLASHMEM void SaveModelExtension()') + r"""
@@ -2090,7 +2091,7 @@ with tempfile.TemporaryDirectory() as d:
         rcheck(run('elrs', 'read', f1, kind)['elrs'] == '0', 'a record with nothing after its checksum is an LDRC model')
         if kind == 1:
             run('elrs', 'save', f1, kind, 0, 0, 0, 0); rcheck(data(f1) == before, 'a bare .MOD saved as LDRC is not made longer')
-            g_ = run('elrs', 'save', f1, kind, 0, 0, 0, 1); rcheck(g_['flags'] == '2' and len(data(f1)) == len(before) + 3 + 4 + 15 and g_['seekfails'] == '0', 'a bare .MOD saved as ELRS gains the three parts, by appending')
+            g_ = run('elrs', 'save', f1, kind, 0, 0, 0, 1); rcheck(g_['flags'] == '2' and len(data(f1)) == len(before) + 3 + 4 + 15 + 11 and g_['seekfails'] == '0', 'a bare .MOD saved as ELRS gains the four parts (B212: the edited time after the mark), by appending')
     # six banks AND ELRS, in a .MOD (the banks' block in-line): both read back, banks 5 and 6 whole; a release reads six banks
     f1 = os.path.join(d, 's.bin'); run('elrs', 'new', f1, 1); x_ = run('elrs', 'save', f1, 1, 1, 1, 0, 1)
     y_ = run('elrs', 'read', f1, 1); z_ = run('release', 'read', f1, 1)

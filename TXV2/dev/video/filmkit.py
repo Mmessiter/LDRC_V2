@@ -16,8 +16,8 @@ silence first; the voice speaks only over a still picture; the finger moves, pre
    LDRC_VOICE=cbox:emma (the default: Emma made livelier, 18 Oct) | qwen:emma | kokoro:bf_emma | kokoro:bm_george | say:Daniel
               cbox and qwen speak in the voice of voices/<who>.wav (voice_clone.py)     LDRC_SPEED (0.9 for Kokoro)
    LDRC_EMOTION (cbox: 0.25 to 1, how lively; 0.75, Malcolm's choice)
-   TTS_PY (default /Volumes/2TB SSD/ClaudeScratch/tts/venv/bin/python: a Python with mlx-audio, for cbox and qwen)
-   KOKORO_DIR (default /Volumes/2TB SSD/ClaudeScratch/kokoro-model: kokoro-v1.0.onnx, voices-v1.0.bin)
+   TTS_PY (default /Volumes/CORSAIR/ClaudeScratch/tts/venv/bin/python: a Python with mlx-audio, for cbox and qwen)
+   KOKORO_DIR (default /Volumes/CORSAIR/ClaudeScratch/kokoro-model: kokoro-v1.0.onnx, voices-v1.0.bin)
    LDRC_COLLECT=<file.json>: only add this film's lines to that list, and stop (speak_all.py then speaks them all at once)
 A Python with Pillow, imageio-ffmpeg and kokoro-onnx."""
 import io, os, struct, subprocess, sys, wave
@@ -37,7 +37,7 @@ def spoken_form(text):
     return re.sub(r'(?<![A-Z] )\bI ?D\b', 'eye dee', text)
 VOICE = 'cbox:emma'                                          # (the voice unless LDRC_VOICE says another: 18 Oct, Malcolm chose "Emma, number three")
 EMOTION = '0.75'                                              # (how lively, for cbox: his number three was 0.75; number two 0.5)
-VOICE_CACHE = '/Volumes/2TB SSD/ClaudeScratch/tts/cache'     # (lines already spoken, by voice and words: a film rebuilt speaks only what changed)
+VOICE_CACHE = '/Volumes/CORSAIR/ClaudeScratch/tts/cache'     # (lines already spoken, by voice and words: a film rebuilt speaks only what changed)
 LOOK, GLIDE, REST, PRESS, FADE, AFTER = 1.2, 0.9, 0.5, 0.45, 0.8, 0.7   # seconds: a page looked at; the finger's way; ...
 
 def prefix(scenario, shot, edits=()):
@@ -178,8 +178,8 @@ class Film:
             json.dump({'engine': engine, 'voice': os.path.join(HERE, 'voices', vname + '.wav'), 'cache': VOICE_CACHE,
                        'emotion': float(os.environ.get('LDRC_EMOTION', EMOTION)),
                        'lines': [{'text': spoken_form(text), 'written': text, 'out': os.path.join(self.out, 'voice', k + '.raw.wav')} for k, text in self.lines]}, open(job, 'w'))
-            env = dict(os.environ); env.setdefault('HF_HOME', '/Volumes/2TB SSD/ClaudeScratch/hf')
-            r = subprocess.run([os.environ.get('TTS_PY', '/Volumes/2TB SSD/ClaudeScratch/tts/venv/bin/python'), os.path.join(HERE, 'voice_clone.py'), job], env=env, capture_output=True, text=True)
+            env = dict(os.environ); env.setdefault('HF_HOME', '/Volumes/CORSAIR/ClaudeScratch/hf')
+            r = subprocess.run([os.environ.get('TTS_PY', '/Volumes/CORSAIR/ClaudeScratch/tts/venv/bin/python'), os.path.join(HERE, 'voice_clone.py'), job], env=env, capture_output=True, text=True)
             for l in r.stdout.splitlines():
                 if l.startswith('VOICE FAULT') or l.startswith('   heard'): print(l)
             if r.returncode: sys.exit('%s: the voice failed (%s)' % (self.name, (r.stdout + r.stderr)[-600:]))
@@ -187,7 +187,7 @@ class Film:
             import numpy as np
             from kokoro_onnx import Kokoro, EspeakConfig
             import espeakng_loader, shutil
-            KD = os.environ.get('KOKORO_DIR', '/Volumes/2TB SSD/ClaudeScratch/kokoro-model')
+            KD = os.environ.get('KOKORO_DIR', '/Volumes/CORSAIR/ClaudeScratch/kokoro-model')
             ED = os.path.join(KD, 'espeak-ng-data')   # (eSpeak ignores a data path of 160 characters or more: kept short, beside the model)
             if not os.path.isdir(ED): shutil.copytree(espeakng_loader.get_data_path(), ED)
             kokoro = Kokoro(os.path.join(KD, 'kokoro-v1.0.onnx'), os.path.join(KD, 'voices-v1.0.bin'),
