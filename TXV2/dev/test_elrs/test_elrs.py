@@ -1219,6 +1219,8 @@ void SendData() {
     ++ldrcPackets; NewCompressNeeded = false;
 }
 ''' + lift_fn(main, 'void ClearMostParameters()') + lift_fn(main, 'FLASHMEM void EnsureMotorIsOff()') + lift_fn(main, 'void RedLedOn()').replace('void RedLedOn() // heer\n{', 'void RedLedOn()\n{\n    ++redCalls;') \
+    + 'static uint32_t ConnectedSayAt = 0; static bool SafetyOffWarning = false; static uint32_t SafetyWarnNextSay = 0;   // (4 Dec 2026: GreenLedOn\'s two announcements are AnnounceConnection\'s - the real routines lifted; the safety warning\'s two variables it writes, as Motor_sign.h has them)\n' \
+    + lift_fn(main, 'FLASHMEM __attribute__((noinline)) static void AnnounceConnection(uint8_t mm)') + lift_fn(main, 'FLASHMEM void ConnectedSayPoll()') \
     + lift_fn(main, 'void GreenLedOn()').replace('void GreenLedOn()\n{', 'void GreenLedOn()\n{\n    ++greenCalls;') + lift_fn(main, 'FASTRUN void GetNewChannelValues()') \
     + lift_fn(main, 'void FixMotorChannel()') + lift_fn(main, 'void FixArmingChannel()') + lift_fn(util, 'void DelayWithDog(uint32_t HowLong)') + lift_fn(util, 'FLASHMEM void GetYesOrNo(uint16_t asked)') \
     + lift_fn(msign_src, 'void MotorEnabledHasChanged()') + lift_fn(main, 'void GetBank()') + hdr + r'''

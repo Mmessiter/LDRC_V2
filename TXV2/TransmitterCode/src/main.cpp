@@ -369,6 +369,53 @@ void BlueLedOn()
 
 /*********************************************************************************************************************************/
 
+// 4 Dec 2026 (Malcolm, the bench of TEST 41: a model FOUND by the search of the memories - "it only announced 'connected', not 'model found'
+// first"). The found model's memory is saved (ModelMatch.h: SaveAllParameters), and the save opens the models file with a wait of 100 ms
+// (SDFiles.h OpenModelsFile: DelayWithDog) in which the packets go on - so the connection came INSIDE that wait, and GreenLedOn with it. Its own
+// pause between the two announcements is a DelayWithDog too, and a wait inside a wait is refused (Utilities.h: it returns at once): "Connected"
+// followed "Model memory found" within milliseconds, and the screen starts a clip by stopping the one playing. (A model whose memory was
+// already loaded saves nothing: "Model matched - connected" was said in full.) Now, inside a wait, "Connected" is OWED instead: the main loop's
+// chores say it 1.7 s later (ConnectedSayPoll - nothing waits), if the model is still there. Outside a wait everything is as it was. Only the
+// sound is touched: the green light, the log and the connection's setup are GreenLedOn's own, at once, as ever.
+static uint32_t ConnectedSayAt = 0; // when "Connected" is owed (0: it is not)
+FLASHMEM __attribute__((noinline)) static void AnnounceConnection(uint8_t mm) // GreenLedOn, once per connection, when connections are announced (noinline: built into GreenLedOn it would stand in the fast memory, which has no room to give)
+{
+    // In Malcolm's words the transmitter says "Model matched - connected": the model message first, then
+    // "Connected" once it has been said in full (the published screen starts a new clip by stopping the one
+    // playing; the longest of these messages, "Model memory found", is 1.45 s).
+    ConnectedSayAt = 0;
+    if (mm)
+    {
+        Force_Early_Sound = true; // Force sound to play
+        PlaySound(mm);            // "Model matched!", "Model memory found!" or "Bind succeeded"
+        if (InsideDelayWithDog)
+        {
+            ConnectedSayAt = millis() + 1700; // the pause would be refused: "Connected" is said by the loop's chores when the message is over
+            if (!ConnectedSayAt)
+                ConnectedSayAt = 1;
+            return;
+        }
+        DelayWithDog(1700); // let it finish (packets keep going meanwhile - B156)
+    }
+    Force_Early_Sound = true; // Force sound to play
+    PlaySound(CONNECTEDMSG);
+}
+FLASHMEM void ConnectedSayPoll() // ManageTransmitter, every pass: nothing waits
+{
+    if (!ConnectedSayAt)
+        return;
+    const int32_t late = (int32_t)(millis() - ConnectedSayAt);
+    if (late < 0)
+        return;
+    ConnectedSayAt = 0;
+    if (late > 3000 || !LedWasGreen || !AnnounceConnected || ReceiverUpdateBusy())
+        return; // (the model has gone meanwhile: "Disconnected" has been said, or will be. Or a box held the loop's chores for seconds - the review's M1: a "Connected" out of the blue when it closes is worse than none)
+    Force_Early_Sound = true;
+    PlaySound(CONNECTEDMSG);
+    if (SafetyOffWarning)
+        SafetyWarnNextSay = millis() + 2500; // B192's warning comes after "Connected", as it does behind the pause (Motor_sign.h SafetyOffAtConnect)
+}
+
 void GreenLedOn()
 {
     if (!ModelMatched || UsingDefaultPipeAddress)
@@ -399,14 +446,7 @@ void GreenLedOn()
             // In Malcolm's words the transmitter says "Model matched - connected": the model message first, then
             // "Connected" once it has been said in full (the published screen starts a new clip by stopping the one
             // playing; the longest of these messages, "Model memory found", is 1.45 s).
-            if (mm)
-            {
-                Force_Early_Sound = true; // Force sound to play
-                PlaySound(mm);            // "Model matched!", "Model memory found!" or "Bind succeeded"
-                DelayWithDog(1700);       // let it finish (packets keep going meanwhile - B156)
-            }
-            Force_Early_Sound = true; // Force sound to play
-            PlaySound(CONNECTEDMSG);
+            AnnounceConnection(mm); // (4 Dec 2026: the two announcements, and the pause between them, are there - above this routine)
         }
         if (UseLog && !ReceiverUpdateBusy())
         {
@@ -1344,6 +1384,8 @@ FLASHMEM void setup()
     ErrorState = NOERROR;
 
     CheckSDCard(); // Check if SD card is present and working and initialise it
+    if (SD_Card_Exists)
+        MakeLogFolder(); // (5 Dec 2026) a card with no /log folder never got a log: made here when missing (SDFiles.h)
     if (SD_Card_Exists)
         TidyLogFolder(); // V2 B29: more than 90 log files, and the oldest go (down to 80), before the radio starts
     ReadWhyOff();  // V1B: why the transmitter went off last time, and what reset the chip (FlightGuard.h)
@@ -6149,6 +6191,7 @@ void FASTRUN ManageTransmitter()
     RatesCurvePoll();  // B107: the rates curves, a few lines a pass
     SubTrimPoll();     // B211: the Sub-trim page - a word not kept for want of room: the page written out again (Trims.h; no question, no wait)
     BankListenPoll();  // B211: "Listen" on the Bank names page - the names said one at a time, nothing waits
+    ConnectedSayPoll(); // 4 Dec 2026: "Connected", owed behind "Model memory found" when the connection came inside a wait (above GreenLedOn)
 
     if (RightNow - LastTimeRead >= 1000)
     { // Only once a second for these..

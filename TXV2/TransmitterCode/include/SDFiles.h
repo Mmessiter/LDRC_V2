@@ -407,6 +407,15 @@ static uint32_t LogDateKey(const char *name)
         y += 2000;
     return (uint32_t)y * 10000u + (uint32_t)m * 100u + (uint32_t)d;
 }
+// (5 Dec 2026, found by Malcolm on a new transmitter: "I did switch log files on ... in the absence of a log folder, it's not able to write the file".)
+// A CARD WITH NO /log FOLDER NEVER GOT A LOG: OpenLogFileW opens "/log/<date>.LOG", and opening a file makes no folder - on a fresh card the log
+// stayed silent, with no word to the pilot. The folder is made at switch-on when it is missing (before TidyLogFolder, before the radio starts);
+// a card that will not take it is as before: no log, nothing else changes.
+FLASHMEM void MakeLogFolder()
+{
+    if (!TINYCARD.exists("/log"))
+        TINYCARD.mkdir("/log");
+}
 FLASHMEM void TidyLogFolder()
 {
     for (int round = 0; round < 60; ++round) // (never for ever: each round removes one file)

@@ -197,6 +197,16 @@ could not resume.
 **How to use it:** model on, safety on, a few minutes on the front page with the sticks moving and the switches (bank,
 motor) flipped as in flight; model off; `teensy_ota.py perf`. Then move the worst job to the screen, measure again.
 
+## "Model memory found" said in full; a card's log folder (Teensy B213, 5 Dec 2026)
+
+- **"Model memory found - Connected" in full.** When the transmitter found a model's memory by itself, "Connected" cut "Model memory found" off:
+  the found memory was saved, the save's short wait sent packets, the model answered inside that wait, and the nested wait returned at once.
+  Now "Connected" is owed and said by the loop's chores when the first message is over (`AnnounceConnection`, `ConnectedSayPoll`, `src/main.cpp`;
+  `dev/test_connectedsay`). Found on the bench on 4 Dec; the cure bench-tested on 5 Dec. "Bind succeeded" and "Model matched" from another page
+  are mended by the same rule.
+- **A card with no `log` folder now gets one at switch-on** (`MakeLogFolder`, `SDFiles.h`; `dev/test_logfolder`). Opening a file makes no folder:
+  on a fresh card the flight log stayed silent with no word to the pilot. Found on a new transmitter on 5 Dec.
+
 ## Stick modes 1 to 4 (Teensy B212, page 25, 3 Dec 2026)
 
 A builder in Germany flies mode 4; the transmitter knew modes 1 and 2. *System > General (1 of 3) > Stick mode* now takes **1 to 4**:

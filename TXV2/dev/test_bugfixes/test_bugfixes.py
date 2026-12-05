@@ -963,10 +963,13 @@ def source_checks():
     # that keeps the packets going (SuccessfulPacket re-entered GreenLedOn, cut "Connected" and left a click for the message)
     mc = src('src/main.cpp')
     a = mc.find('LedWasGreen = true;\n        const uint8_t mm = Connect_MMmsg;')
-    b = mc.find('PlaySound(mm);')
-    c = mc.find('DelayWithDog(1700);')
-    d = mc.find('PlaySound(CONNECTEDMSG);\n        }')
-    chk(0 < a < b < c < d and 'PlaySound(Connect_MMmsg)' not in mc, 'B167 GreenLedOn raises LedWasGreen first, takes the model message once, says it, waits for it, then says Connected')
+    # (4 Dec 2026: the two announcements and the pause are AnnounceConnection's, above GreenLedOn - dev/test_connectedsay runs them; here: the order still stands)
+    ac0 = mc.find('FLASHMEM __attribute__((noinline)) static void AnnounceConnection(uint8_t mm)')
+    ac1 = mc.find('PlaySound(mm);', ac0)
+    ac2 = mc.find('DelayWithDog(1700);', ac0)
+    ac3 = mc.find('PlaySound(CONNECTEDMSG);\n}', ac0)
+    ac4 = mc.find('AnnounceConnection(mm);', a)
+    chk(0 < ac0 < ac1 < ac2 < ac3 < a < ac4 and 'PlaySound(Connect_MMmsg)' not in mc, 'B167 GreenLedOn raises LedWasGreen first, takes the model message once, says it, waits for it, then says Connected')
     # B168 (2 Nov 2026): the gaps the statistics leave out (safety on / receiver saving) are counted and said on the Gaps page;
     # ZeroGapStats clears the columns, the shortest and that line with the rest
     tl = src('include/Telemetry.h')

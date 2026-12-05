@@ -28,7 +28,7 @@
 #define TXVERSION_MAJOR 2                  // first three *must* match RX but _EXTRA can be different
 #define TXVERSION_MINOR 5
 #define TXVERSION_MINIMUS 6
-#define TXVERSION_EXTRA "B212 03/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
+#define TXVERSION_EXTRA "B213 05/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
 
 // *************************************************************************************
 //          DEBUG OPTIONS (Uncomment any of these for that bit of debug info)          *
@@ -1483,6 +1483,7 @@ uint32_t GetFileSize(char *filename);
 void WriteEntireBuffer();
 FASTRUN void DeleteLogFile();
 void ShowFreeSpaceEtc();
+void MakeLogFolder(); // (5 Dec 2026: /log made at switch-on when the card has none)
 void TidyLogFolder();
 void CheckTheClock();
 void TimeFromScreen(const char *digits);
