@@ -82,6 +82,8 @@
 
 **Range and channels: more than enough.** Some radios offer more range and more channels. Sixteen channels and about 2 km of range are more than enough for almost all model flying. [Here is why](#range-and-channels-more-than-enough).
 
+**Every channel, every packet.** All 16 channels at full detail, 500 times a second, every packet answered: nothing is given up for speed. [How](#every-channel-every-packet).
+
 **Every save is checked.** After a save, the transmitter and the phone app read the values back from the flight controller and compare them with what you typed. "Saved, and confirmed by reading it back" means the flight controller now holds exactly your values; a difference, or no answer, is said plainly, with the boxes that differ in red. Neither ever says "saved" on trust. Just before every write, the transmitter asks the flight controller whether it is armed; if an answer goes missing, the save is refused, never guessed. And the receiver refuses a tune that would leave roll, pitch or yaw with no response.
 
 ### Things we know of no other system doing
@@ -159,6 +161,19 @@ LDRC changes when a need appears. Its author, Malcolm Messiter, often adds a fea
 It is yours to change too. Every line of code, the circuit boards and the case are open, so you can change anything yourself, or ask for it.
 
 Commercial systems are almost always take it or leave it: you fly what the maker decided, and you cannot easily change it.
+
+### Every channel, every packet
+
+<!-- 6 Dec 2026, Malcolm: "help people to understand that LDRC, even though rather less famous, is at least as good if not better than ELRS for reasons that we can specify". Sources: TXV2 transceiver.h EncodeTheChangedChannels (Channel_Priority 50 ms for the first six channels, 150 ms for the rest); ExpressLRS 3.6.4 OTA.cpp and expresslrs.org/software/switch-config. -->
+
+**ExpressLRS is well known. For model helicopters, LDRC gives more where it matters most: the sticks.**
+
+- **16 channels, all at full detail.** Each channel is sent as whole microseconds from 500 to 2,500: about 2,000 steps. ExpressLRS channels have at most 1,024 steps (10 bits).
+- **500 packets a second, with nothing given up.** You never choose between speed and channels. On ExpressLRS (2.4 GHz), full detail on every channel exists only at its slower "Full" rates, where with 16 channels each one is sent in every other packet. At its 500 Hz rate only channels 1 to 4 keep full detail; channel 5 becomes a single on/off bit, and the rest are coarse.
+- **Only what changed is sent.** A stick that moves goes in the very next packet. Channels that have not changed are still sent again at least 20 times a second (the six flying channels), so nothing can go stale. That is why 16 channels fit easily, where ExpressLRS must repeat every channel in every packet.
+- **Every packet is answered.** The receiver answers every packet, so the transmitter knows at once if one was missed and sends it again. ExpressLRS sends without answers: it hears back from the model only now and then.
+- **One, two or three radios in every receiver**, with automatic switching between them.
+- **One system, made to work together**: the transmitter loads the right model memory by itself, shows the model's battery, link and flight controller, sets up Rotorflight at the field, and everything updates over WiFi with no cable.
 
 ### Range and channels: more than enough
 
