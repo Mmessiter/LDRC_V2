@@ -561,6 +561,18 @@ inline void mspDeliverResponse(uint8_t func, const uint8_t* payload, uint16_t si
             // Black box (Malcolm 2026-09-07), with the FC's real 12 ignored.
             if (size >= 2 && payload[1] > 0 && payload[1] <= 14)
                 fcInfo.cells = payload[1];
+            // A DONGLE HEARS NO CRSF TELEMETRY (Malcolm 2026-12-06, BThunder1 on its dongle: "No flight battery
+            // connected" with a pack plugged in). The page's pack card reads fc.v, which only the CRSF battery frame
+            // filled - on a dongle never, so the card said "no battery" always. Here the FC's own answer fills it:
+            // [6-7] volts in 10 mV, [8-9] amps in 10 mA, [4-5] mAh used, [10] charge %. Dongle only: a receiver keeps
+            // its CRSF telemetry exactly as before. Read on the ground only (the probes stop while armed).
+            if (dongleEnabled && size >= 11) {
+                fcTelem.fcBattVolts = (uint16_t)(payload[6] | (payload[7] << 8)) * 0.01f;
+                fcTelem.fcBattAmps  = (uint16_t)(payload[8] | (payload[9] << 8)) * 0.01f;
+                fcTelem.fcBattMah   = (uint16_t)(payload[4] | (payload[5] << 8));
+                fcTelem.fcBattPct   = payload[10];
+                fcTelem.valid       = true;
+            }
             break;
         case MSP_ESC_PARAMETERS:
             if (size >= 2) escCatchGot = true;   // FC now holds the ESC's settings
@@ -1480,7 +1492,8 @@ inline void mspFcPoll() {
     // a door that never opens (2026-08-07, while chasing the field
     // telemetry dropout).
     static uint8_t batteryTries = 0;
-    const bool askBattery = (fcInfo.cells == 0 && batteryTries < 6) || fcInfo.cells > 0;
+    const bool askBattery = (fcInfo.cells == 0 && batteryTries < 6) || fcInfo.cells > 0
+                            || dongleEnabled;   // (2026-12-06: a dongle's pack volts come only from this answer - a pack plugged in later is seen)
     static uint8_t which = 0;
     // 0.9.563 — the telemetry setup takes the slot whenever it is due: the
     // repair write (cached good image back into FC RAM), a re-read right

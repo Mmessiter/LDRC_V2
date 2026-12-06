@@ -95,7 +95,7 @@ six lines.
 
 ## Then, one command
 
-    xcrun altool --upload-app -f "/Volumes/2TB SSD/claude-build/export/RXV2App.ipa" \
+    xcrun altool --upload-app -f "/Volumes/CORSAIR/claude-build/export/RXV2App.ipa" \
       -t ios --apiKey <KEYID> --apiIssuer <ISSUERID>
 
 Build first, always, so the archive matches the released app:
@@ -103,12 +103,12 @@ Build first, always, so the archive matches the released app:
     cd RXV2App && xcodegen generate
     xcodebuild -project RXV2App.xcodeproj -scheme RXV2App -configuration Release \
       -destination 'generic/platform=iOS' \
-      -derivedDataPath "/Volumes/2TB SSD/claude-build/dd_ios" \
-      -archivePath "/Volumes/2TB SSD/claude-build/RXV2App.xcarchive" \
+      -derivedDataPath "/Volumes/CORSAIR/claude-build/dd_ios" \
+      -archivePath "/Volumes/CORSAIR/claude-build/RXV2App.xcarchive" \
       -allowProvisioningUpdates archive
-    xcodebuild -exportArchive -archivePath "/Volumes/2TB SSD/claude-build/RXV2App.xcarchive" \
+    xcodebuild -exportArchive -archivePath "/Volumes/CORSAIR/claude-build/RXV2App.xcarchive" \
       -exportOptionsPlist appstore/ExportOptions.plist \
-      -exportPath "/Volumes/2TB SSD/claude-build/export" -allowProvisioningUpdates
+      -exportPath "/Volumes/CORSAIR/claude-build/export" -allowProvisioningUpdates
 
 ## Go to TestFlight first
 

@@ -5,7 +5,7 @@
 set -e
 HERE=$(cd "$(dirname $0)" && pwd)
 UDID=$1; OUT=$2
-APP="/Volumes/2TB SSD/claude-build/dd_sim/Build/Products/Release-iphonesimulator/RXV2App.app"
+APP="/Volumes/CORSAIR/claude-build/dd_sim/Build/Products/Release-iphonesimulator/RXV2App.app"
 BID=com.messiter.rxv2app
 D=$HERE/screenshots/$OUT
 mkdir -p $D

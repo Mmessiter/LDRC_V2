@@ -32,7 +32,7 @@
 //  Firmware version
 //*********************************************************************
 
-constexpr const char* FW_VERSION = "RXV2-0.9.926-posture-follows-map";
+constexpr const char* FW_VERSION = "RXV2-0.9.927-dongle-pack-volts";
 
 //*********************************************************************
 //  Auto-update manifest URLs

@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "name": "RXV2-0.9.927-dongle-pack-volts",
+      "url": "https://messiter.com/rxv2/release/v0.9.927/firmware.bin",
+      "fs_url": "https://messiter.com/rxv2/release/v0.9.927/littlefs.bin",
+      "fs_md5": "fc8971b738725fb75cd8dd673e54125b",
+      "notes": "A dongle now shows the flight pack's volts per cell. Before, the app on any dongle said \"No flight battery connected\" even with a pack plugged in: the dongle now reads the pack from the flight controller's own battery answer. Receivers are unchanged."
+    },
+    {
       "name": "RXV2-0.9.926-posture-follows-map",
       "url": "https://messiter.com/rxv2/release/v0.9.926/firmware.bin",
       "fs_url": "https://messiter.com/rxv2/release/v0.9.926/littlefs.bin",
@@ -76,13 +83,6 @@
       "fs_url": "https://messiter.com/rxv2/release/v0.9.916/littlefs.bin",
       "fs_md5": "9088ae106b33562ffc4da702636ebaa5",
       "notes": "The Servos page's 'Copy to servos 2 & 3' now says plainly when a write did not happen; it said Copied whatever became of the writes. The receiver takes one Bluetooth connection at a time: with the transmitter on a Rotorflight page the app cannot write, and the other way round."
-    },
-    {
-      "name": "RXV2-0.9.915-read-back-window",
-      "url": "https://messiter.com/rxv2/release/v0.9.915/firmware.bin",
-      "fs_url": "https://messiter.com/rxv2/release/v0.9.915/littlefs.bin",
-      "fs_md5": "6dee652fd16c0a9f01b7f11649d73a4f",
-      "notes": "A block just written to the flight controller keeps streaming to the transmitter for 3 s after the save is confirmed, so the transmitter's read-back sees the new values even when its own request was lost (with transmitter B177)."
     }
   ],
   "rotorflight": {
