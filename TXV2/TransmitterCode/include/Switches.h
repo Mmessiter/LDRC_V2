@@ -412,6 +412,74 @@ void CalibrateEdgeSwitches()
             swap(&SwitchNumber[i], &SwitchNumber[i + 1]); // the closed contact becomes the even pin: this position reads 1
     }
 }
+// ClaudeFix-8-12-2026 (Blue, 8 Dec 2026: an edge switch replaced by a spring-return on-off-on, which rests in its MIDDLE). B124 stopped the coin toss, but
+// a calibration still begins by throwing the switch directions away (ResetSwitchNumbers): a switch that rests in its middle all through it - both
+// contacts open, nothing to learn from - came out in the DEFAULT order, whatever order it had before. So:
+//  - what stands when a calibration begins is kept (the eight switch pins, and the sticks' and knobs' limits);
+//  - at Finish a pair that was never seen with exactly one contact closed gets the order it had before (a switch held at an end, or flicked
+//    there once during the centring step, is learned as before);
+//  - a calibration left before Finish puts all of it back (main.cpp CalibrationAbandon), also when the card cannot give it back.
+// (CalibrateEdgeSwitches itself is as B124 left it: which pairs were seen at an end is watched beside it, CalibrationSwitchesSeen.)
+static uint8_t SwitchPairsTaught = 0; // bit n: pair n was seen with exactly one contact closed in this calibration's centring step
+static uint8_t SwitchNumberBefore[8];
+DMAMEM static uint16_t LimitsBefore[5][CHANNELSUSED + 1];
+static bool CalibrationKept = false;
+bool CalibrationOpen = false; // from a calibration's start to its Finish, or to its being put back
+FLASHMEM __attribute__((noinline)) void CalibrationSwitchesSeen() // every pass of the centring step (main.cpp loop), beside CalibrateEdgeSwitches
+{
+    for (uint8_t i = 0; i < 8; i += 2)
+        if (digitalRead(DefaultSwitchNumber[i]) != digitalRead(DefaultSwitchNumber[i + 1]))
+            SwitchPairsTaught |= (uint8_t)(1u << (i / 2));
+}
+FLASHMEM void CalibrationKeep() // a calibration begins: before SetDefaultValues, ResetSwitchNumbers and ReduceLimits
+{
+    for (uint8_t i = 0; i < 8; ++i)
+        SwitchNumberBefore[i] = SwitchNumber[i];
+    for (uint8_t i = 0; i <= CHANNELSUSED; ++i)
+    {
+        LimitsBefore[0][i] = ChannelMin[i];
+        LimitsBefore[1][i] = ChannelMidLow[i];
+        LimitsBefore[2][i] = ChannelCentre[i];
+        LimitsBefore[3][i] = ChannelMidHi[i];
+        LimitsBefore[4][i] = ChannelMax[i];
+    }
+    SwitchPairsTaught = 0;
+    CalibrationKept = true;
+    CalibrationOpen = true;
+}
+FLASHMEM void CalibrationPutBack() // a calibration left before Finish
+{
+    CalibrationOpen = false;
+    if (!CalibrationKept)
+        return;
+    for (uint8_t i = 0; i < 8; ++i)
+        SwitchNumber[i] = SwitchNumberBefore[i];
+    for (uint8_t i = 0; i <= CHANNELSUSED; ++i)
+    {
+        ChannelMin[i] = LimitsBefore[0][i];
+        ChannelMidLow[i] = LimitsBefore[1][i];
+        ChannelCentre[i] = LimitsBefore[2][i];
+        ChannelMidHi[i] = LimitsBefore[3][i];
+        ChannelMax[i] = LimitsBefore[4][i];
+    }
+}
+FLASHMEM void CalibrationSwitchesFinish() // Finish: before the calibration is saved
+{
+    CalibrationOpen = false;
+    if (!CalibrationKept)
+        return;
+    for (uint8_t i = 0; i < 8; i += 2)
+    {
+        if (SwitchPairsTaught & (1u << (i / 2)))
+            continue; // learned in this calibration
+        const uint8_t a = SwitchNumberBefore[i], b = SwitchNumberBefore[i + 1];
+        if ((a == SwitchNumber[i] && b == SwitchNumber[i + 1]) || (a == SwitchNumber[i + 1] && b == SwitchNumber[i]))
+        { // (the same two pins, in the order they had)
+            SwitchNumber[i] = a;
+            SwitchNumber[i + 1] = b;
+        }
+    }
+}
 
 
 //************************************************************************************************************/

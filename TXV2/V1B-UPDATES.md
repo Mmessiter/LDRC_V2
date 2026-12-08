@@ -197,6 +197,24 @@ could not resume.
 **How to use it:** model on, safety on, a few minutes on the front page with the sticks moving and the switches (bank,
 motor) flipped as in flight; model off; `teensy_ota.py perf`. Then move the worst job to the screen, measure again.
 
+## A card that stops; binding connects at once; OK waits for Finish (Teensy B214, 8 Dec 2026)
+
+- **An SD card that stops answering no longer freezes the transmitter** (`SdHealth.h`, new; `dev/test_sdhealth`). On 8 Dec a transmitter went slow
+  after a calibration, lost its model list, and froze with a dead power button. Now: the card's health is kept in one place and a stopped card is
+  left alone ("SD card error!" on the front page, a box that says what to do); a model that was not read from the card is never saved over the
+  card's own; the watchdog runs before the card's start-up, and a start that died there comes up without the card instead of hanging; the power
+  button always switches off. What the card did is written into the log at the next start with a working card. A pulled or dead card is noticed at
+  the first read or save, not while the card is idle.
+- **A sprung (centre-resting) edge switch keeps its direction through a calibration** (`Switches.h`). A calibration left before Finish, by any road,
+  puts the limits and switch directions back as they were.
+- **Binding a new receiver connects at once** (`main.cpp` ManageTransmitter, `transceiver.h` CheckGap; `dev/test_wholepage/scene_bind_blink.py`).
+  While binding was enabled and no model was connected, the red LED's blink ran the whole "link lost" routine 20 times a second and wiped the match
+  just made: "Model memory matched" again and again, never "Connected", until the transmitter was switched off and on. The blink now sets the LED
+  only. **This touches every transmitter that is not connected, binding or not:** a model that answered and then fell silent for three seconds
+  before it was connected has its match wiped once, so the next receiver to answer is asked its ID again. Connected, nothing is changed.
+- **On the Calibration page OK is grey and does nothing from "Calibrate sticks etc." until Finish** (`CalibrationOkShade`, `main.cpp`). OK part way
+  threw the calibration away. A calibration begun by mistake: Next, then Finish (or switch off: nothing is saved before Finish).
+
 ## "Model memory found" said in full; a card's log folder (Teensy B213, 5 Dec 2026)
 
 - **"Model memory found - Connected" in full.** When the transmitter found a model's memory by itself, "Connected" cut "Model memory found" off:

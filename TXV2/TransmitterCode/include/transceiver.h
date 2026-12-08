@@ -220,7 +220,12 @@ void CheckGap()
     }
     else
     {
-        if (((millis() - GapStart) > RED_LED_ON_TIME) && !LedWasRed)
+        // (8 Dec 2026) ... AND ONCE MORE WHERE NO MODEL IS CONNECTED BUT A MATCH OR THE PIPE'S HOLD STANDS, AND NOTHING HAS ANSWERED FOR THREE SECONDS: a model
+        // that answered and went away before it was connected. The blink of the binding LED did this wiping by accident - 20 times a second, also in the
+        // middle of a connection being made (main.cpp ManageTransmitter: "matched" nine times, never "Connected"). Here it is done once, after real
+        // silence: no match outlives its model (the next receiver to answer is asked its ID again), and the default pipe is tried again.
+        // (Connected - every flight - this is the line it always was: LedWasRed is false.)
+        if (((millis() - GapStart) > RED_LED_ON_TIME) && (!LedWasRed || ((ModelMatched || DontChangePipeAddress) && !LedWasGreen)))
             RedLedOn(); // Put on red led - receiver must be off
     }
 }
@@ -232,6 +237,7 @@ void CheckInactivityTimeout()
     if (SecondsRemaining <= 0)
     {
         NoteWhyOff(OFF_IDLE);              // V1B: said at the next start (FlightGuard.h)
+        BootMarkSet(BOOT_STAGE_OFF);       // ClaudeFix-8-12-2026 (SdHealth.h): a card that stops under the writing below restarts the chip - the start that finds this mark switches off
         FlushDeferredLog();                // B211 (the seventeenth review): "the kept lines are written at every power-off" - at this one too
         PerfWriteReport(true);             // V1B B19: this session's timing survives the power-off
         CrumbClear();                      // V1B B20: a clean power-off

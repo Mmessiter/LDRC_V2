@@ -22,10 +22,11 @@ for f in files:
         name = re.search(r'(\w+)\s*\([^()]*\)\s*\n\{', body).group(1) if body else '?'
         offs.append((f, name))
         checks += 1
+        if (f, name) == ('include/SdHealth.h', 'BootMarkAtStart'): continue   # sdfix 8 Dec 2026: a switch-off that a restart cut short is FINISHED at the next start - Close_TX_Down / CheckInactivityTimeout noted why and wrote the kept lines before the mark was set
         a, b = body.find('NoteWhyOff('), body.find('FlushDeferredLog();')
         if not (0 <= a < b): bad.append('%s %s: the power is cut with no FlushDeferredLog() behind NoteWhyOff() in front of it - the lines kept for a quiet moment never reach the card' % (f, name))
 checks += 1
-if sorted(offs) != [('include/transceiver.h', 'CheckInactivityTimeout'), ('src/main.cpp', 'Close_TX_Down')]:
+if sorted(offs) != [('include/SdHealth.h', 'BootMarkAtStart'), ('include/transceiver.h', 'CheckInactivityTimeout'), ('src/main.cpp', 'Close_TX_Down')]:   # sdfix 8 Dec 2026: + BootMarkAtStart
     bad.append('the places that switch the transmitter off are %s - they were Close_TX_Down (main.cpp) and CheckInactivityTimeout (transceiver.h) when last read through' % sorted(offs))
 M = src('src/main.cpp'); FG = src('include/FlightGuard.h')
 checks += 1

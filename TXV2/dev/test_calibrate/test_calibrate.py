@@ -197,7 +197,15 @@ check('SaveTransmitterParameters();' in seg and seg.index('SaveTransmitterParame
 i2 = main.find('B17: OK part way through'); seg = main[i2 - 200:i2 + 900]
 check('LoadAllParameters();' in seg and 'ReadOneModel(ModelNumber);' in seg, "OK part way: the card's values back, the model re-read")
 check('abandoned = true;' in seg and 'Calibration NOT saved.' in seg and seg.index('SendCommand(pTXSetupView);') < seg.index('Calibration NOT saved.'), 'B124: OK part way says that the calibration was NOT saved, after the Transmitter setup page is up')
-seg = main[i1:i1 + 900]
+i3 = main.find('if (InStrng(SetupView, TextIn) > 0)'); seg3 = main[i3:i2]
+m3 = re.search(r'if \(CurrentView == CALIBRATEVIEW && \(CurrentMode == CALIBRATELIMITS \|\| CurrentMode == CENTRESTICKS\)\)\s*\{[^}]*CalibrationOkShade\(true\);\s*return;\s*\}', seg3)
+check(i3 > 0 and m3 is not None and 'Save' not in seg3 and 'Load' not in seg3 and 'CurrentMode = ' not in seg3, '8 Dec 2026: OK between the start and Finish is refused before anything else: nothing saved, nothing read, the calibration goes on')
+st = main[main.find('Look("Starting calibration")'):main.find('if (CurrentMode == CALIBRATELIMITS)', main.find('Look("Starting calibration")'))]
+fin = main[i1:i1 + 700]
+check('CalibrationOkShade(true);' in st and 'CalibrationOkShade(false);' in fin and fin.index('CurrentMode = NORMAL;') < fin.index('CalibrationOkShade(false);'), '8 Dec 2026: OK goes grey at the start and comes back at Finish')
+shade = lift('src/main.cpp', 'FLASHMEM __attribute__((noinline)) void CalibrationOkShade(bool waiting)')
+check('"b2.bco=54938"' in shade and '"b2.pco=0"' in shade, "8 Dec 2026: OK comes back in the page's own colours (page 22: b2 54938 / 0)")
+seg = main[i1:i1 + 960]
 check(seg.index('LoadAllParameters();') < seg.index('GetNewChannelValues();') < seg.index('CalibrationNote(note, sizeof(note));') < seg.index('SendText(SvT11, note);'), 'B124: Finish works the outputs out from the model read back, then says what it found')
 check('if (Xxmax == Xxmin)\n        return Yymin;' in util, 'B124: MapWithExponential divides by nothing when an input was never swept')
 sw = src('include/Switches.h'); ces = lift('include/Switches.h', 'void CalibrateEdgeSwitches()')

@@ -340,6 +340,7 @@ void KickTheDog()
         TeensyWatchDog.feed();
         LastDogKickCycles = ARM_DWT_CYCCNT;
     }
+    ++KickCalls; // ClaudeFix-8-12-2026 (SdHealth.h): the stall watch counts on this - a loop that stops calling here is where the watchdog will bite
     CrumbKick(); // B14/B15: the breadcrumb to the clock's coin cell (at most every 50 ms)
 }
 // **********************************************************************************************************************************

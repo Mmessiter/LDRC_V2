@@ -365,6 +365,11 @@ void OpenModelsFile()
 
     char ModelsFile[] = "models.dat";
 
+    if (SdCardBad())
+    { // ClaudeFix-8-12-2026: the card has stopped in this session (SdHealth.h): not opened, not waited for
+        FileError = true;
+        return;
+    }
     if (!ModelsFileOpen)
     {
         if (SingleModelFlag)
@@ -457,18 +462,46 @@ FLASHMEM void TidyLogFolder()
     }
 }
 // *********************************************************************************************************************************/
+// ClaudeFix-8-12-2026 (SdHealth.h): THE CARD'S START-UP RUNS UNDER THE WATCHDOG, AND A START THAT DIED IN IT IS NOT TRIED AGAIN ON THE SAME POWER.
+// It ran before the watchdog was started: a card that stopped answering in the middle of a sector held setup() here for ever (the driver's
+// wait has no end) - blue LED, the screen at brightness 1, no power button. Now the watchdog ends such a start after 2.5 s; the mark
+// "the card's start-up is under way" outlives that restart, and the start that finds it leaves the card alone: the transmitter comes up
+// as it does with no card in the slot ("SD card error!" on the front page, no model memory, the power button working), and says what
+// to do. Off and on - which is what takes the power off the card - tries the card afresh. A restart IN FLIGHT that died here would come
+// up the same way: with no model memory. Before, it did not come up at all.
 void CheckSDCard()
 {
     CRUMB(CRUMB_SDCARD);
+    if (BootStageFound == BOOT_STAGE_SD)
+    { // the start before this one stopped in the card's start-up, or in the first read of the models file
+        SdFailNow(SDFAULT_STARTUP);
+        return;
+    }
+    BootMarkSet(BOOT_STAGE_SD);
+    TeensyWatchDog.feed();              // (second review, 8 Dec 2026) the card gets the watchdog's WHOLE 2.5 s to start, not what setup's 300 ms wait left of it: a slow
+    LastDogKickCycles = ARM_DWT_CYCCNT; // card that is healthy must never be taken for a hung one. (300 ms since the watchdog began: outside its 250 ms window.)
+#ifdef LDRC_TEST_SD_HANG // TEST BUILDS ONLY (-DLDRC_TEST_SD_HANG): a card whose start-up never ends, to prove the watchdog and the mark (the words are what dev/release_v1b.py refuses to publish)
+    {
+        static const char mark[] = "LDRC TEST BUILD: SD start hangs";
+        volatile const char *keep = mark;
+        for (;;)
+        {
+            if (!*keep)
+                break;
+        }
+    }
+#endif
     bool SDCARDOK = TINYCARD.begin(BUILTIN_SDCARD); // MUST return true or SD card is not working
     if (!SDCARDOK)
     {
+        BootMarkSet(BOOT_STAGE_CLEAN); // (no card, or one that said no: nothing hung)
         delay(50); // allow screen to warm up
         SetBrightness(100);
         delay(20);
         MsgBox(pFrontView,(char *)"SD card missing!");
     } else{
         SD_Card_Exists = true;
+        SdStartedWell(); // the driver's error code as a good start leaves it: any other code from now on is a fault
     }
 }
 // *********************************************************************************************************************************/

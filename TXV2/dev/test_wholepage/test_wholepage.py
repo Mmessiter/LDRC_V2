@@ -106,7 +106,8 @@ SCENES = ('scene_filters_level', 'scene_beeper', 'scene_governor', 'scene_motorb
           'scene_subtrim_doors16', 'scene_subtrim_second_marker', 'scene_subtrim_door_storm', 'scene_subtrim_storm_b', 'scene_subtrim_real_b', 'scene_log_forced_writing', 'scene_dying_behind_word',   # (the sixteenth review's, adopted)
           'scene_subtrim_roads17', 'scene_log_behind_word', 'scene_log_held_lines',   # (the seventeenth review's, reviewer A's own, adopted)
           'scene_idle_off', 'scene_log_behind_word18',   # (the eighteenth review's, reviewer A's own, adopted)
-          'scene_button_off')   # (the nineteenth review: the power button's road by a run)
+          'scene_button_off',   # (the nineteenth review: the power button's road by a run)
+          'scene_bind_blink')   # (8 Dec 2026: the binding LED's blink wiped the match 20 times a second - the real CheckGap by a run)
 
 def one(s):
     r = subprocess.run([sys.executable, os.path.join(HERE, s + '.py')] + [a for a in sys.argv[1:] if a == '--show'], capture_output=True, text=True,

@@ -24,6 +24,8 @@ enum { OFF_IDLE_ = 3 };
 #ifndef HIGH
 #define HIGH 1
 #endif
+#define BOOT_STAGE_OFF 0x0F
+static bool SdFault = false; static bool SdCardBad() { return SdFault; } static void BootMarkSet(uint8_t) {}   // sdfix 8 Dec 2026: the mark "switch-off under way", the card's health (SdHealth.h)
 static void NoteWhyOff(uint8_t why) { order.push_back(why == 3 ? "why off: idle" : "why off: ?"); }
 static void PerfWriteReport(bool) { order.push_back("the timing report"); }
 static void CrumbClear() { order.push_back("the crumb cleared"); }

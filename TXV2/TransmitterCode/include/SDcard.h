@@ -138,6 +138,16 @@ FLASHMEM bool ReadOneModel(uint32_t Mnum)
     char NoModelYet[] = "File error?";
     ModelMemoryHold reading; // B211: nothing is flown from the memory while it is being read into, and nothing saved from it (1Definitions.h, at ModelMemoryBusy: the waits below - half a second at most)
 
+    // ClaudeFix-8-12-2026 (SdHealth.h): A CARD THAT HAS STOPPED IS NOT READ. Every byte of it came back 255 - "Not in use" for every model, each after
+    // a second's wait - and nothing told a slot that was never written from a card that could not be read. Now the model in memory is left exactly
+    // as it is (only its name says "File error?"), no time is spent, and that memory is never saved over the card's model (ModelNotLoaded).
+    if (SdCardBad())
+    {
+        strcpy(ModelName, NoModelYet);
+        ModelNotLoaded = true;
+        return false;
+    }
+
     // static int Counter = 0;
 
     FileCheckSum = 0;
@@ -163,6 +173,7 @@ FLASHMEM bool ReadOneModel(uint32_t Mnum)
     if (!ModelsFileOpen)
     {
         strcpy(ModelName, NoModelYet); // indicator of error or no model
+        ModelNotLoaded = true;         // ClaudeFix-8-12-2026: ... and what is in memory is not this slot's model: never saved into it
         return false;
     }
 
@@ -171,10 +182,17 @@ FLASHMEM bool ReadOneModel(uint32_t Mnum)
         SDCardAddress = 0; // MODELOFFSET;   // Changed from 250 to 0
     SDCardAddress += ((Mnum - 1) * MODELSIZE);
     StartLocation = SDCardAddress;
+    if (!SdModelRecordReadable(StartLocation))
+    { // ClaudeFix-8-12-2026: the whole record is read once before any of it is taken (SdHealth.h): a card that stops in the middle of a model leaves no half of it in memory
+        strcpy(ModelName, NoModelYet);
+        ModelNotLoaded = true;
+        return false;
+    }
     ModelDefined = SDRead8BITS(SDCardAddress);
     ++SDCardAddress;
     if (ModelDefined != 42)
     {
+        ModelNotLoaded = SdCardBad(); // ClaudeFix-8-12-2026: a slot never written is what it says (a card that stopped at this very byte is not)
         // ClaudeFix-14-7-2026 slot never written (reads past EOF as 255): present it as free.
         // Without this the PREVIOUS model's name stayed in ModelName, so the
         // models list repeated the last real model all the way down.
@@ -569,6 +587,9 @@ FLASHMEM bool ReadOneModel(uint32_t Mnum)
     Serial.println(" ");
 #endif
 
+    ModelNotLoaded = SdCardBad(); // ClaudeFix-8-12-2026: the model in memory is the card's - unless the card stopped while it was being taken (after the whole
+    if (ModelNotLoaded)           // record had been read once: a moment's chance). Then its name says so and it is never saved; the ONE way out below stands
+        strcpy(ModelName, NoModelYet); // (the open Sub-trim page is written out behind every read: dev/test_wholepage)
     UpdateButtonLabels();
     CheckMacrosBuffer();
     return true;
@@ -578,6 +599,11 @@ FLASHMEM bool ReadOneModel(uint32_t Mnum)
 
 void CloseModelsFile()
 {
+    if (SdFault)
+    { // ClaudeFix-8-12-2026: no word to a card that has stopped (a close writes; SdHealth.h let the handle go already)
+        ModelsFileOpen = false;
+        return;
+    }
     if (ModelsFileOpen)
     {
         ModelsFileNumber.close();
@@ -647,6 +673,10 @@ static uint32_t BackupEpochNow()
 //    the time is not this content's, and is not known (ModelEditedTake). Never a wrong time: no time.
 #define TX_EXT_MAGIC10 0xCA
 #define MODEL_EDITED_LEN 11 // 0x5A 0xCA, the content CRC it belongs to, when that content was made (4 bytes each), a checksum byte
+// ClaudeFix-8-12-2026 (SdHealth.h): THE BYTE ROUTINES OF THE MODELS FILE KNOW A CARD THAT HAS STOPPED. Each asks first whether the card's driver has
+// failed (SdCardBad: two bytes looked at) and then touches nothing - a read says 255, as a failed read always did. So the byte AFTER the one a card
+// stopped at is not waited for (a model is some 2,100 of them, each good for a second's wait). They are in flash now (they were in the fast memory;
+// the attribute stands with their prototypes in 1Definitions.h, their own lines are as they were): they wait for the card.
 void SDUpdateFLOAT(int p_address, float p_value)
 {
     union
@@ -659,6 +689,8 @@ void SDUpdateFLOAT(int p_address, float p_value)
     BuildCheckSum(p_address, converter.u32);
     if (ModelCrcOn && !DoingCheckSm)
         ModelCrcFold(converter.b, 4); // B170
+    if (SdCardBad())
+        return;
     ModelsFileNumber.seek(p_address);
     ShortDelay();
     for (int i = 0; i < 4; ++i)
@@ -676,6 +708,8 @@ float SDReadFLOAT(int p_address)
         uint8_t b[4];
         uint32_t u32;
     } converter;
+    if (SdCardBad())
+        return 0; // (four bytes of 255 are not a number)
     ModelsFileNumber.seek(p_address);
     ShortDelay();
     for (int i = 0; i < 4; ++i)
@@ -698,6 +732,8 @@ void SDUpdate32BITS(int p_address, uint32_t p_value)
         ModelCrcByte((uint8_t)(p_value >> 16));
         ModelCrcByte((uint8_t)(p_value >> 24));
     }
+    if (SdCardBad())
+        return;
     ModelsFileNumber.seek(p_address);
     ShortDelay();
     ModelsFileNumber.write(uint8_t(p_value));
@@ -714,6 +750,8 @@ void SDUpdate32BITS(int p_address, uint32_t p_value)
 
 uint32_t SDRead32BITS(int p_address)
 {
+    if (SdCardBad())
+        return 0xFFFFFFFFu;
     ModelsFileNumber.seek(p_address);
     uint32_t r = ModelsFileNumber.read();
     r += ModelsFileNumber.read() << 8;
@@ -731,6 +769,8 @@ void SDUpdate16BITS(int p_address, short int p_value)
         ModelCrcByte((uint8_t)p_value);
         ModelCrcByte((uint8_t)(p_value >> 8));
     }
+    if (SdCardBad())
+        return;
     ModelsFileNumber.seek(p_address);
     ShortDelay();
     ModelsFileNumber.write(uint8_t(p_value));
@@ -745,6 +785,8 @@ void SDUpdate8BITS(int p_address, uint8_t p_value)
     BuildCheckSum(p_address, p_value);
     if (ModelCrcOn && !DoingCheckSm)
         ModelCrcByte(p_value); // B170
+    if (SdCardBad())
+        return;
     ModelsFileNumber.seek(p_address);
     ShortDelay();
     ModelsFileNumber.write(uint8_t(p_value));
@@ -755,7 +797,8 @@ void SDUpdate8BITS(int p_address, uint8_t p_value)
 
 short int SDRead16BITS(int p_address)
 {
-
+    if (SdCardBad())
+        return -1;
     ModelsFileNumber.seek(p_address);
     short int r = ModelsFileNumber.read();
     r += ModelsFileNumber.read() << 8;
@@ -767,6 +810,8 @@ short int SDRead16BITS(int p_address)
 
 uint8_t SDRead8BITS(int p_address)
 {
+    if (SdCardBad())
+        return 0xFF;
     ModelsFileNumber.seek(p_address);
     uint8_t r = ModelsFileNumber.read();
     BuildCheckSum(p_address, r);
@@ -1336,6 +1381,8 @@ FLASHMEM bool LoadAllParameters()
     int j = 0;
     int i = 0;
     FileCheckSum = 0;
+    if (SdCardBad())
+        return false; // ClaudeFix-8-12-2026: a card that has stopped is not read (SdHealth.h): the settings in memory stay as they are
     if (!ModelsFileOpen)
         OpenModelsFile();
     if (!ModelsFileOpen)
@@ -1544,6 +1591,8 @@ FLASHMEM void SaveTransmitterParameters()
     int i = 0;
     if (LinkChangedUserData)
         return; // V1B: models.dat has just been replaced through the file link (a restore). What is in memory is the OLD settings: they must not go over the new file. The transmitter restarts when the link closes.
+    if (SdCardBad())
+        return; // ClaudeFix-8-12-2026: nothing is written to a card that has stopped (SdHealth.h)
     if (!ModelsFileOpen)
         OpenModelsFile();
 
@@ -1713,6 +1762,7 @@ FLASHMEM void SaveTransmitterParameters()
     SaveCheckSum32(); // Save the Transmitter parametres checksm
     SaveTxExtension(); // B32: the front switches' reversed flags (outside the checksum)
     CloseModelsFile();
+    SdCardBad(); // ClaudeFix-8-12-2026: a write the card did not take shows at the close: known at once
 }
 
 /*********************************************************************************************************************************/
@@ -1768,6 +1818,11 @@ FLASHMEM void SaveOneModel(uint32_t mnum)
         return; // There is no model zero!
     if (LinkChangedUserData)
         return; // V1B: see SaveTransmitterParameters()
+    // ClaudeFix-8-12-2026 (SdHealth.h): A MODEL THAT WAS NOT READ IS NEVER SAVED, and nothing is written to a card that has stopped. A calibration
+    // takes the pilot's model out of memory (SetDefaultValues: "Not in use", the defaults) and reads it back at Finish - nobody looked whether
+    // that read had worked, and the next save (the Setup page, a switch-off whose name read "File error?") wrote the defaults into the pilot's slot.
+    if (ModelNotLoaded || SdCardBad())
+        return;
     if (!ModelsFileOpen)
         OpenModelsFile();
     SDCardAddress = TXSIZE;                  //  spare bytes for TX stuff
@@ -2093,6 +2148,7 @@ FLASHMEM void SaveOneModel(uint32_t mnum)
 #endif
 
     CloseModelsFile();
+    SdCardBad(); // ClaudeFix-8-12-2026: a write the card did not take shows at the close: known at once
 }
 
 /*********************************************************************************************************************************/

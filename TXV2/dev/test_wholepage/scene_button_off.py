@@ -28,6 +28,8 @@ enum { OFF_BUTTON_ = 1, OFF_BUTTON_CONNECTED_ = 2 };
 #define WINDOWS2 9
 #define POWERONOFFDELAY 2000
 static bool PlayFanfare = false, UseLog = false, LedWasGreen = false; static char ModelName[30] = "Not in use", LogWriteName[20] = "LOG.TXT"; static char pBlankView[] = "page BlankView";
+#define BOOT_STAGE_OFF 0x0F
+static bool SdFault = false; static bool SdCardBad() { return SdFault; } static void BootMarkSet(uint8_t) {}   // sdfix 8 Dec 2026: the mark "switch-off under way", the card's health (SdHealth.h)
 static void NoteWhyOff(uint8_t why) { order.push_back(why == OFF_BUTTON_CONNECTED_ ? "why off: the button, a model connected" : "why off: the button"); }
 static void PerfWriteReport(bool) { order.push_back("the timing report"); }
 static void CrumbClear() { order.push_back("the crumb cleared"); }

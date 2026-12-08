@@ -28,7 +28,7 @@
 #define TXVERSION_MAJOR 2                  // first three *must* match RX but _EXTRA can be different
 #define TXVERSION_MINOR 5
 #define TXVERSION_MINIMUS 6
-#define TXVERSION_EXTRA "B213 05/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
+#define TXVERSION_EXTRA "B214 08/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
 
 // *************************************************************************************
 //          DEBUG OPTIONS (Uncomment any of these for that bit of debug info)          *
@@ -1177,7 +1177,7 @@ void BuildDirectory();
 void ShowFileNumber();
 void MsgBox(char *goback, char *Prompt);
 void ShowRemoteID();
-void CloseModelsFile();
+FLASHMEM void CloseModelsFile(); // ClaudeFix-8-12-2026: in flash, with the byte routines of the models file (SDcard.h: they wait for the card - the fast memory is not for them)
 void ShortishDelay();
 void ShortDelay();
 void BlueLedOn();
@@ -1196,12 +1196,13 @@ void GetRXVersionNumber();
 void GetRXVersionNumber();
 void CompareModelsIDs();
 void OpenModelsFile();
-uint8_t SDRead8BITS(int p_address);
-short int SDRead16BITS(int p_address);
+FLASHMEM uint8_t SDRead8BITS(int p_address); // ClaudeFix-8-12-2026: these seven in flash (the attribute stands here: their definitions' first lines are as they were)
+FLASHMEM short int SDRead16BITS(int p_address);
+FLASHMEM void SDUpdate16BITS(int p_address, short int p_value);
 void UpdateButtonLabels();
-void SDUpdate32BITS(int p_address, uint32_t p_value);
-void SDUpdate8BITS(int p_address, uint8_t p_value);
-uint32_t SDRead32BITS(int p_address);
+FLASHMEM void SDUpdate32BITS(int p_address, uint32_t p_value);
+FLASHMEM void SDUpdate8BITS(int p_address, uint8_t p_value);
+FLASHMEM uint32_t SDRead32BITS(int p_address);
 void CheckSavedTrimValues();
 void CheckMacrosBuffer();
 void FixMotorChannel();
@@ -1354,8 +1355,8 @@ FASTRUN void LogAverageGap();
 void ReadChannelSwitches9to12();
 int GetExtraParameters();
 void ShowSendingParameters();
-float SDReadFLOAT(int p_address);
-void SDUpdateFLOAT(int p_address, float p_value);
+FLASHMEM float SDReadFLOAT(int p_address);
+FLASHMEM void SDUpdateFLOAT(int p_address, float p_value);
 void GetBank();
 void LogRPM(uint32_t RPM);
 void SuccessfulPacket();

@@ -27,11 +27,11 @@ static int checks = 0, fails = 0;
 static uint32_t Clock = 0;
 static uint32_t millis() { return Clock; }
 static uint32_t GapStart = 0;
-static bool GapStartedDisarmed = false, GapStartedUnlinked = false, RotorFlight_V = true, Armed = true, LedWasGreen = true, LedWasRed = false;
+static bool GapStartedDisarmed = false, GapStartedUnlinked = false, RotorFlight_V = true, Armed = true, LedWasGreen = true, LedWasRed = false, ModelMatched = true, DontChangePipeAddress = true;   // (8 Dec 2026: CheckGap asks these two where no model is connected - connected, as here, it is the line it always was)
 static uint8_t ArmingChannel = 5;
 static bool ArmingManaged() { return RotorFlight_V && ArmingChannel >= 1 && ArmingChannel <= 16; }   // (B209: as 1Definitions.h's ARMRULE)
 static int Reds = 0;
-static void RedLedOn() { ++Reds; LedWasRed = true; LedWasGreen = false; }   // (as main.cpp's: the model is called lost)
+static void RedLedOn() { ++Reds; LedWasRed = true; LedWasGreen = false; ModelMatched = false; DontChangePipeAddress = false; }   // (as main.cpp's: the model is called lost - and its ClearMostParameters takes the match and the pipe's hold, 8 Dec 2026)
 ''' + CHECKGAP + r'''
 static void Fail(uint32_t at) { Clock = at; CheckGap(); }                // a packet that failed all its retries, at this time
 static void Good() { GapStart = 0; }                                     // an acknowledged packet ends the gap (SuccessfulPacket)

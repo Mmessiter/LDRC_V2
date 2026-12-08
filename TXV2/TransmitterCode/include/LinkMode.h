@@ -645,7 +645,8 @@ void LinkStrayFrame()
 }
 
 /*********************************************************************************************************************************/
-// At start-up, straight after the SD card is found and BEFORE the watchdog runs.
+// At start-up, straight after the SD card is found. (ClaudeFix-8-12-2026: the watchdog RUNS here now - it is started before the card, SDFiles.h CheckSDCard.
+// Every step of the way back feeds it, as the same steps do in an update: checkFirmwarePackage through busy(), FwStage, FwSwapAndRestart.)
 
 void FwTrialAtBoot()
 {
@@ -678,7 +679,7 @@ void FwTrialAtBoot()
         if (SD.exists(FW_PREVIOUS) && ldrc::checkFirmwarePackage(card, chip, FW_PREVIOUS, FW_TARGET, FW_STAGE_MAX, h) == ldrc::LE_OK && FwStage(FW_PREVIOUS, h) == ldrc::LE_OK)
         {
             FwWriteState("rolledback", 0, h.version);
-            FwSwapAndRestart(h.size, FwRunningSize(), false);
+            FwSwapAndRestart(h.size, FwRunningSize(), true); // ClaudeFix-8-12-2026: the watchdog runs here now (main.cpp setup: it is started before the card) - fed through the swap, as an update's swap feeds it
         }
         FwWriteState("confirmed", 0, LinkFirmwareVersion()); // nothing to go back to: carry on
         return;

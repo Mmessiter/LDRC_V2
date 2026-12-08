@@ -298,12 +298,16 @@ static uint8_t AudioVolume = 50; static char ReceiverVersionNumber[20] = "", Tra
 static void CheckForNextionButtonPress() {} static void ScreenKeepUp() {} static void KickTheDog() {} static void ProcessRecentCommsGap() {} static void CheckPowerOffButton() {} static void DoTheVariometer() {}
 static void RescuePoll() {} static void ServoPoll() {} static void TravelPoll() {} static void BasicsPoll() {} static void EscCalPoll() {} static void FilterPoll() {} static void AdjustPoll() {} static void SwitchPoll() {} static void JobsPoll() {}
 static void ConnectedSayPoll() {} static void CopyBankPoll() {} static void BatteryPoll() {} static void BeeperPoll() {} static void ToolsPoll() {} static void BlackboxPoll() {} static void CalibratePoll() {} static void EasyPoll() {} static void RatesCurvePoll() {} static void SubTrimPoll() {} static void BankListenPoll() {}
-static void CrumbView(uint32_t) {} static void LogRestartCause() {} static void FlightStampTick() {} static void FlushDeferredLog() {} static void ShowMismatchMsg() {} static void ZeroDataScreen() {}
+static void SdLogAtStart() {} static void SdHealthTick() {} static void SdFaultBox() {} /* sdfix 8 Dec 2026: the card's health in the once-a-second round */ static void CrumbView(uint32_t) {} static void LogRestartCause() {} static void FlightStampTick() {} static void FlushDeferredLog() {} static void ShowMismatchMsg() {} static void ZeroDataScreen() {}
 static int ticks = 0; static void GetFrameRate() { ++ticks; us_ += (uint64_t) HK_US; }   // THE ONCE-A-SECOND ROUND'S OWN TIME (mine): everything in it, charged here
 static void CheckScreenTime() {} static void CheckBatteryStates() {} static void SafetyOffWarningTick() {} static void RfRecordTick(bool) {} static void ReadTime() {} static void ShowComms() {} static void CorrectRtcFromPhoneTime() {}
 static void ShowMotorTimer() {} static void TellScreen(bool) {} static void SetAudioVolume(int) {} static void TellScreenRx() {} static void ClockMessageTick() {} static void CentreNoteTick() {}
 static void CheckModelsScreen(uint32_t) {} static void CheckDualRatesScreen(uint32_t) {} static void CheckMaxCurrent() { us_ += (uint64_t) FAST_US; }   // (the 50 ms round's own time)
-static void ReadTheSwitchesAndTrims() {} static void CheckHardwareTrims() {} static void RxUpdateTick() {} static void TellScreenRxTick() {} static void RedLedOn() {} static void PipeModelGoneTick() {} static void BankSyncTick() {} static void ArmTick() {}
+static void ReadTheSwitchesAndTrims() {} static void CheckHardwareTrims() {} static void RxUpdateTick() {} static void TellScreenRxTick() {} static void RedLedOn() {} static uint8_t GetLEDBrightness() { return 0; } static void analogWrite(int, int) {}   /* 8 Dec 2026: the binding LED's blink sets the LED alone */
+#ifndef REDLED
+#define REDLED 0
+#endif
+static void PipeModelGoneTick() {} static void BankSyncTick() {} static void ArmTick() {}
 static bool RfMayFlyStub() { return false; }
 ''' + main_parts + r'''
 // ---- transceiver.h SendData: its pace and ITS OWN LINES for the parameter queue (a packet on the air takes its time)

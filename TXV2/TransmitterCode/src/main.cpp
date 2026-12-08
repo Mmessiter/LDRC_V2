@@ -134,6 +134,7 @@
 #include <InterpolationLib.h>
 
 #include "1Definitions.h" // must be here! (not higher or lower);
+#include "SdHealth.h"     // ClaudeFix-8-12-2026: the card's health, the model-not-read flag, the mark that outlives a restart (before every user of the card)
 
 #include "Utilities.h"
 #include "transceiver.h"
@@ -1373,6 +1374,8 @@ FLASHMEM void setup()
     pinMode(POWER_OFF_PIN, OUTPUT);
     digitalWrite(POWER_OFF_PIN, LOW); // default is LOW anyway. HIGH to turn off
     BlueLedOn();
+    BootMarkAtStart(); // ClaudeFix-8-12-2026 (SdHealth.h): what the start before this one left, on the same power - a switch-off that a restart cut short is finished here
+    StallTimer.begin(StallWatchIsr, 250000); // ... and the stall watch: where the code stands when KickTheDog stops being called (no timer free: no note, nothing else)
     NEXTION.begin(921600); // BAUD rate also set in display code THIS IS THE MAX
     NEXTION.addMemoryForRead(LinkRxMemory, sizeof(LinkRxMemory)); // V1B: room for a whole frame of the file link
     InitMaxMin();
@@ -1383,22 +1386,29 @@ FLASHMEM void setup()
     strcpy(TextFileName, "");
     ErrorState = NOERROR;
 
-    CheckSDCard(); // Check if SD card is present and working and initialise it
-    if (SD_Card_Exists)
-        MakeLogFolder(); // (5 Dec 2026) a card with no /log folder never got a log: made here when missing (SDFiles.h)
-    if (SD_Card_Exists)
-        TidyLogFolder(); // V2 B29: more than 90 log files, and the oldest go (down to 80), before the radio starts
-    ReadWhyOff();  // V1B: why the transmitter went off last time, and what reset the chip (FlightGuard.h)
-    FwTrialAtBoot(); // V1B: firmware on trial that has not stayed up is replaced by the previous one, here, before the watchdog runs
-
+    // ClaudeFix-8-12-2026 (SdHealth.h, SDFiles.h CheckSDCard): THE WATCHDOG RUNS BEFORE THE CARD IS STARTED. It was started behind the card's start-up,
+    // the log folder's tidying and the firmware trial: a card that stopped answering there held this start for ever, with no power button.
+    // Everything between here and its old place feeds it as it does in a session (MsgBox, TidyLogFolder, the trial's way back: LinkMode.h).
     WatchDogConfig.window = WATCHDOGMAXRATE;  //  = MINIMUM RATE in milli seconds, (32ms to 522.232s) must be MUCH smaller than timeout
     WatchDogConfig.timeout = WATCHDOGTIMEOUT; //  = MAX TIMEOUT in milli seconds, (32ms to 522.232s)
     WatchDogConfig.callback = WatchDogCallBack;
     TeensyWatchDog.begin(WatchDogConfig);
     delay(300); // <<********************* MUST ALLOW DOG TO INITIALISE
 
+    CheckSDCard(); // Check if SD card is present and working and initialise it (the mark "the card's start-up is under way" is set in there)
+    if (SD_Card_Exists)
+        MakeLogFolder(); // (5 Dec 2026) a card with no /log folder never got a log: made here when missing (SDFiles.h)
+    if (SD_Card_Exists)
+        TidyLogFolder(); // V2 B29: more than 90 log files, and the oldest go (down to 80), before the radio starts
+    KickTheDog();                  // (ClaudeFix-8-12-2026: fed here when a second has gone by since the last feed - never sooner: Utilities.h KickTheDog)
+    BootMarkSet(BOOT_STAGE_CLEAN); // ClaudeFix-8-12-2026: the card's start-up is over (a restart from here on is not the card's doing - the trial's way back restarts on purpose)
+    ReadWhyOff();  // V1B: why the transmitter went off last time, and what reset the chip (FlightGuard.h)
+    FwTrialAtBoot(); // V1B: firmware on trial that has not stayed up is replaced by the previous one, here (ClaudeFix-8-12-2026: the watchdog runs now, and is fed on that way)
+
     DelayWithDog(WARMUPDELAY);
 
+    if (SD_Card_Exists)
+        BootMarkSet(BOOT_STAGE_SD); // ClaudeFix-8-12-2026: ... and the first read of the models file is the card's start-up too
     if (CheckFileExists(ModelsFile))
     {
         if (!LoadAllParameters())
@@ -1410,6 +1420,9 @@ FLASHMEM void setup()
     {
         ErrorState = MODELSFILENOTFOUND; // if no file ... or no SD
     }
+    BootMarkSet(BOOT_STAGE_CLEAN); // ClaudeFix-8-12-2026
+    if (SdCardBad())
+        ErrorState = MODELSFILENOTFOUND; // ClaudeFix-8-12-2026: a card that stopped in that read is "SD card error!", not "File checksum?"
 
     SetBrightness(1);         // Set low brightness for splash screen
     SendCommand(pSplashView); // show splash screen **************************
@@ -2101,6 +2114,8 @@ FLASHMEM void SetDefaultValues(bool Calibrating) // B16: the calibration branch 
     uint16_t i = 0;
     char empty[33] = "Not in use";
 
+    ModelNotLoaded = Calibrating; // ClaudeFix-8-12-2026 (SdHealth.h): a calibration takes the pilot's model OUT of memory - what stands here until it is read back is never
+                                  // saved into its slot (SDcard.h SaveOneModel). A new model, a model deleted, Reset transmitter: these defaults ARE the model, and are saved.
     CloseModelsFile();
     OpenModelsFile();
 
@@ -4506,11 +4521,17 @@ FASTRUN void ButtonWasPressed()
         { //  goto main TX setup screen
             ClearText();
             bool abandoned = false;
+            if (CurrentView == CALIBRATEVIEW && (CurrentMode == CALIBRATELIMITS || CurrentMode == CENTRESTICKS))
+            { // 8 Dec 2026: OK waits for Finish (CalibrationOkShade)
+                CalibrationOkShade(true);
+                return;
+            }
             if (CurrentView == CALIBRATEVIEW)
             {
                 if (CurrentMode == CALIBRATELIMITS || CurrentMode == CENTRESTICKS)
                 { // B17: OK part way through: nothing half-swept is kept - the limits and switch directions come back from the card, normal mode again
                     CurrentMode = NORMAL;
+                    CalibrationPutBack(); // ClaudeFix-8-12-2026
                     LoadAllParameters();
                     RedLedOn();
                     abandoned = true;
@@ -5475,6 +5496,7 @@ FASTRUN void ButtonWasPressed()
             {
                 Look("Starting calibration");
                 BlueLedOn();
+                CalibrationKeep(); // ClaudeFix-8-12-2026 (Switches.h): the switch directions and the sticks' limits as they are, before both are thrown away
                 SetDefaultValues(true);
                 ResetSwitchNumbers();
                 ReduceLimits(); // Get setup for sticks calibration (B17: nothing is saved until Finish, so OK part way can put the card's values back)
@@ -5482,6 +5504,7 @@ FASTRUN void ButtonWasPressed()
                 CurrentView = CALIBRATEVIEW;
                 SendText1(SvT11, CMsg1);
                 SendText(SvB0, CMsg2);
+                CalibrationOkShade(true);
                 ClearText();
                 BlueLedOn();
                 return;
@@ -5500,20 +5523,27 @@ FASTRUN void ButtonWasPressed()
                 return;
             }
         }
+        // ClaudeFix-8-12-2026 (Finish, below): a switch never seen at an end keeps the direction it had (Switches.h CalibrationSwitchesFinish); the
+        // read-back happens always, but in a test build (CalibrationMayReload); and whether the model CAME back is looked at - when it did not, the
+        // page says so in place of "Calibration saved." (CalibrationNotReadBack)
         if (CurrentMode == CENTRESTICKS)
         {
             if (strcmp(TextIn, "Calibrate1") == 0)
             {
                 CurrentMode = NORMAL;
                 RedLedOn();
+                CalibrationSwitchesFinish();
                 SaveTransmitterParameters(); // Save calibrations
-                LoadAllParameters();         // Restore all current model settings
+                if (CalibrationMayReload())
+                    LoadAllParameters();     // Restore all current model settings
                 SendText(SvB0, Cmsg5);
+                CalibrationOkShade(false);
                 {
                     char note[100];
                     NewCompressNeeded = false; // (as ChannelCentres: nothing is being sent)
                     GetNewChannelValues();     // B124: the outputs as the model, read back, makes them now
                     CalibrationNote(note, sizeof(note));
+                    CalibrationNotReadBack(note, sizeof(note));
                     SendText(SvT11, note);
                 }
                 LastTimeRead = 0;
@@ -5649,6 +5679,51 @@ void GetBank() // ... and the other three switches
 }
 
 /************************************************************************************************************/
+// ClaudeFix-8-12-2026. Finish of a calibration reads the transmitter's settings and the pilot's model back from the card (ButtonWasPressed) ...
+FLASHMEM __attribute__((noinline)) bool CalibrationMayReload()
+{
+#ifdef LDRC_TEST_RELOAD_FAILS // TEST BUILDS ONLY (-DLDRC_TEST_RELOAD_FAILS): the read-back after a calibration does not happen - to prove that the model on the card stays as it is
+    {                         // (the words are what dev/release_v1b.py refuses to publish)
+        static const char mark[] = "LDRC TEST BUILD: reload fails";
+        volatile const char *keep = mark;
+        if (*keep)
+            return false;
+    }
+#endif
+    return true;
+}
+// ... and LOOKS whether the model came (nobody did): when it did not, the page says so in place of "Calibration saved." - three lines of 28, its
+// box. The model in memory is then not the pilot's ("Not in use", the defaults the calibration ran on), and is never saved (SdHealth.h ModelNotLoaded).
+FLASHMEM __attribute__((noinline)) void CalibrationNotReadBack(char *note, size_t n)
+{
+    if (!ModelNotLoaded && !SdFault)
+        return;
+    strlcpy(note, SdFault ? "SD card error: nothing is\r\nsaved or read from now on.\r\nSwitch off, then on again." : "The model was not read back\r\nfrom the card: not saved.\r\nSwitch off, then on again.", n);
+}
+// A calibration left before Finish, by any road (GotoFrontView): normal mode, the limits and the switch directions as they were when it began, the
+// settings and the model from the card. (Two roads have read the card already - OK part way, the screen's restart: then only what the card did
+// not give back is put back.)
+// 8 Dec 2026 (Malcolm's bench of the card cure): OK pressed between Next and Finish threw the calibration away - he did it himself, and others will. From the
+// calibration's start to its Finish the page's OK is grey and its press does nothing: the way on is Next, then Finish. (The screen takes no "tsw": the
+// press is refused here. A refused press shades the button again, for a page drawn afresh - back from Help.)
+FLASHMEM __attribute__((noinline)) void CalibrationOkShade(bool waiting)
+{
+    SendCommand((char *)(waiting ? "b2.bco=50712" : "b2.bco=54938")); // (pale grey; the page's own)
+    SendCommand((char *)(waiting ? "b2.pco=33840" : "b2.pco=0"));     // (grey words; black)
+}
+FLASHMEM __attribute__((noinline)) void CalibrationAbandon()
+{
+    if (CurrentMode == CALIBRATELIMITS || CurrentMode == CENTRESTICKS)
+    {
+        CurrentMode = NORMAL;
+        CalibrationPutBack();
+        LoadAllParameters();
+        RedLedOn();
+    }
+    else if (ModelNotLoaded || SdFault)
+        CalibrationPutBack();
+    CalibrationOpen = false;
+}
 
 void GotoFrontView()
 {
@@ -5690,6 +5765,10 @@ void GotoFrontView()
         DoScanEnd(); // Put transceiver back to normal mode
     if (CurrentView == PONGVIEW)
         ReadOneModel(ModelNumber); // Return to current model
+    if (CalibrationOpen)
+        CalibrationAbandon(); // ClaudeFix-8-12-2026: A CALIBRATION LEFT BY ANY ROAD IS UNDONE. Two roads did it (OK part way, the screen's restart); the front
+                              // page put up over it for any other reason (the screen showing the front page under it) left the half-swept limits, the default
+                              // switch directions and the model "Not in use" in memory, in normal mode, for the next save to write
     if (CurrentMode != LISTENMODE)
         CurrentMode = NORMAL;     // Return to normal mode unless in BUDDY listen mode
     SendCommand(pFrontView);      // Set to FrontView
@@ -5799,6 +5878,10 @@ void Close_TX_Down()
     char t0[] = "t0";
     char msgvis[] = "vis t0,1";
     NoteWhyOff(LedWasGreen ? OFF_BUTTON_CONNECTED : OFF_BUTTON); // V1B: said at the next start (FlightGuard.h)
+    BootMarkSet(BOOT_STAGE_OFF); // ClaudeFix-8-12-2026 (SdHealth.h): THE POWER BUTTON ALWAYS SWITCHES OFF. What follows writes to the card (the timing report, the model,
+                                 // the log); a card that stops under it starves the watchdog, and the chip STARTED AGAIN instead of going off. The mark outlives
+                                 // that restart: the start that finds it holds the power-off pin (BootMarkAtStart) instead of starting.
+    SdCardBad();                 // ... and a card already known to have failed is not written to at all (one look at its driver's code)
     PerfWriteReport(true); // V1B B19: the timing of this session survives the power-off (/PERF.TXT and a dated copy in /PERF)
     CrumbClear();          // V1B B20: a clean power-off - the next start must not report a hang
     analogWrite(GREENLED, 0);
@@ -5811,8 +5894,8 @@ void Close_TX_Down()
     {
         PlaySound(WINDOWS2);
     } // Play the fanfare
-    if (strcmp(ModelName, NotInUse) != 0)
-    { // If model is in use
+    if (strcmp(ModelName, NotInUse) != 0 && !SdFault) // ClaudeFix-8-12-2026: not to a card that has stopped. (A model that was not read - its name says
+    { // If model is in use                              //  "File error?" - is refused by SaveOneModel itself: the transmitter's own settings are still saved.)
         strcpy(msg1, Saving);
         strcat(msg1, ModelName); // Build up the message
         SendText(t0, msg1);      // Show 'Saving <model> ' on screen
@@ -6147,6 +6230,27 @@ FLASHMEM void ScreenKeepUp()
 }
 
 /************************************************************************************************************/
+// ClaudeFix-8-12-2026 (SdHealth.h). The box that says what to do about a card that has stopped - or that a start left alone: once, from the main
+// loop's own round (never from inside the card's work, nor from setup), on the front page, with no model connected, nothing that may fly, no other question up, not in a restart in flight.
+FLASHMEM __attribute__((noinline)) void SdFaultBox()
+{
+    static bool said = false;
+    if (said || !SdFault || CurrentView != FRONTVIEW || CurrentMode != NORMAL || LedWasGreen || RadiosMustBeOff() || ModalWaits || FlightRestart)
+        return;
+    said = true;
+    MsgBox(pFrontView, (char *)(SdFaultWhy == SDFAULT_STARTUP ? "The SD card did not start.\r\nNo model memory; nothing is saved.\r\nSwitch off, then on again."
+                                                              : "The SD card has stopped.\r\nNothing more is read or saved.\r\nSwitch off, then on again."));
+    FrontReasonLogged = true; // (no line for a log that cannot be written, and no question to the screen for it)
+    CurrentView = 254;        // (as the motor box does: the box went back with a bare page command - the front page is drawn as this board's own)
+    GotoFrontView();
+}
+FLASHMEM __attribute__((noinline)) void SdLogAtStart()
+{
+    SdLogLastSession();
+    SdLogStall();
+    SdLogCrashReport();
+}
+/************************************************************************************************************/
 void FASTRUN ManageTransmitter()
 {
     static uint32_t TransmitterLastManaged = 0;
@@ -6203,7 +6307,10 @@ void FASTRUN ManageTransmitter()
         {
             RestartSaid = true;
             LogRestartCause();
+            SdLogAtStart(); // ClaudeFix-8-12-2026: what the card did in the session before, and a fault the chip itself kept (SdHealth.h)
         }
+        SdHealthTick(); // ClaudeFix-8-12-2026: the card's health looked at once a second, whoever used it; a fault said on the front page
+        SdFaultBox();   // ... and once in a box, on the front page with nothing that may fly
         FlightStampTick(); // (11 Nov 2026) while flying, the stamp a restart in flight is known by (FlightGuard.h)
 #ifdef ELRS_TEST
         if (!(BoundFlag && ModelMatched) && !RadiosMustBeOff() && !(!SafetyIsDefined() && ElrsFlies())) // (the seventeenth review: FlightGuard.h LogMustWait's own rule)
@@ -6272,8 +6379,14 @@ void FASTRUN ManageTransmitter()
         TellScreen(false); // V1B: ... and at once when any of it changes
         RxUpdateTick();    // V1B: a receiver update through the transmitter (RxUpdate.h)
         TellScreenRxTick(); // B144: the receiver's line, when the once-a-second one found the port busy
+        // (8 Dec 2026, "matched" nine times and never "Connected" - Blue, 5 and 6 Dec) THE BLINK IS THE LED'S ALONE. This line called RedLedOn - the whole
+        // "link lost" routine - 20 times a second for as long as binding was enabled and no model connected: every 50 ms the ID just heard, the match,
+        // "bound" and the pipe's hold were wiped (ClearMostParameters), and four commands went to the screen. A receiver had to be found, heard four
+        // times, matched AND answered once more inside one 50 ms - a race, lost for half a minute at a time, each lost round one more "Model memory
+        // matched" in the log; won only by chance, or by switching off and on (binding is then off). Now the red LED's brightness is set, nothing else.
+        // (What that wiping was good for - a model that answered and went away before it was connected - is done once, after three seconds' silence: transceiver.h CheckGap.)
         if (LedIsBlinking && LedWasRed)
-            RedLedOn();
+            analogWrite(REDLED, GetLEDBrightness());
         PipeModelGoneTick(); // B90: the model gone, a page's read of the receiver left unanswered: the backup file answers it
         BankSyncTick();      // B143: the bank count told to the receiver, and the warning when the flight controller's selector differs
 
@@ -6369,6 +6482,7 @@ FASTRUN void loop()
         break;
     case CENTRESTICKS: // 2
         ChannelCentres();
+        CalibrationSwitchesSeen(); // ClaudeFix-8-12-2026 (Switches.h): which switches were seen at an end
         break;
     case SCANWAVEBAND: // 3
         ScanAllChannels(false);
