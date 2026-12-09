@@ -32,7 +32,7 @@
 //  Firmware version
 //*********************************************************************
 
-constexpr const char* FW_VERSION = "RXV2-0.9.927-dongle-pack-volts";
+constexpr const char* FW_VERSION = "RXV2-0.9.928-flight-swaps";
 
 //*********************************************************************
 //  Auto-update manifest URLs

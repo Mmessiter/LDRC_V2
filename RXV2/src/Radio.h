@@ -235,6 +235,15 @@ inline void swapRadios() {
 inline uint32_t radioElapsedSec(uint8_t idx) {
     return radioActiveMs[idx] / 1000;
 }
+// THIS FLIGHT's share of the same (9 Dec 2026, Malcolm: "RX swaps 42071" in a
+// transmitter's log was every swap since power-on, bench hunting included).
+// The flight record's own figures (1Defs.h LinkStats): they begin when the
+// connect grace ends, freeze at signal loss, and a new flight starts only
+// after the link was gone FLIGHT_SAVE_AFTER_MS. The transmitter shows and logs
+// them ("RX swaps", "RX1 use"); it does nothing else with them.
+inline uint32_t radioFlightSec(uint8_t idx) {
+    return (linkStats.radioMsAtLive[idx] - linkStats.radioMsAtStart[idx]) / 1000;
+}
 
 inline void loadNextAck() {
     uint8_t ack[ACK_PAYLOAD_BYTES] = {0};
@@ -353,10 +362,10 @@ inline void loadNextAck() {
             case 1:
                 packU32(ack, rx.packets);  // SuccessfulPackets (v1 parity)
                 break;
-            case 2:   packU32(ack, radioSwaps);                     break;  // RadioSwaps
-            case 3:   packU32(ack, radioElapsedSec(0));             break;  // Transceiver 1 active time (sec)
-            case 4:   packU32(ack, radioElapsedSec(1));             break;  // Transceiver 2 active time (sec)
-            case 36:  packU32(ack, radioElapsedSec(2));             break;  // Transceiver 3 active time (sec) — matches TX's RX3TotalTime handler
+            case 2:   packU32(ack, linkStats.flightSwaps);          break;  // RadioSwaps: this flight's (was radioSwaps, since power-on)
+            case 3:   packU32(ack, radioFlightSec(0));              break;  // Transceiver 1 active time (sec)
+            case 4:   packU32(ack, radioFlightSec(1));              break;  // Transceiver 2 active time (sec)
+            case 36:  packU32(ack, radioFlightSec(2));              break;  // Transceiver 3 active time (sec) — matches TX's RX3TotalTime handler
             case 5: {
                 // Battery voltage. Prefer FC's reported voltage; fall back to 0 if
                 // no CRSF telemetry. v1 TX has a backward-compat quirk: if it
