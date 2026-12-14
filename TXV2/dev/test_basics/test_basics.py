@@ -67,6 +67,7 @@ static void MsgBox(char *page, const char *msg);
 static bool homeNotReadAtMenu = false;
 static void RotorFlightStart() { homeNotReadAtMenu = RfHomeNotRead; if (menuShut) { if (menuSaysWhy) MsgBox((char *) "page RXSetupView", "The motor is ON.\r\nSwitch it off first."); return; } ++rfStarts; CurrentView = ROTORFLIGHTVIEW; }
 static bool RFSettingsGather() { ++gathers; return true; }
+static int fromSettingsAsked = 0; static void RfFromSettings() { ++fromSettingsAsked; }   // (B216, the second batch: RF_Tools.h - the Settings page noted as the way back of Calibrate and First-time basics; dev/test_viewreturn/test_viewreturn_rf.py runs the real one)
 static bool ModelSeemsArmed(char *why, size_t n) { if (!armed) return false; snprintf(why, n, "Model is armed"); return true; }
 static bool RfPipeBlocked(char *, size_t) { return false; }
 static bool RfNeedsModel(char *, size_t) { return false; }

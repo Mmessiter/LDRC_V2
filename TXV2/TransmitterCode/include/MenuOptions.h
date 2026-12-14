@@ -16,6 +16,7 @@ void SystemPage1Start()
     char Pto[] = "Pto";
     char dGMT[] = "dGMT";
     char Tx_Name[] = "TxName";
+    char Tx_Tag[] = "TxTag"; // B216: the transmitter's own name (TransmitterName.h)
 
     FixDeltaGMTSign();
     if (CurrentView == OPTIONVIEW2)
@@ -29,6 +30,7 @@ void SystemPage1Start()
     SendValue(ScreenViewTimeout, ScreenTimeout);
     SendValue(Pto, (Inactivity_Timeout / TICKSPERMINUTE));
     SendText(Tx_Name, TxName);
+    SendText(Tx_Tag, TransmitterName); // B216
     SendValue(lpm, AutoModelSelect);
     SendValue(Bwn, LowBattery);
     CurrentView = OPTIONS_VIEW;
@@ -48,7 +50,7 @@ void SystemPage1Start()
 FLASHMEM static bool SticksModeMustStay()
 {
 #ifdef ELRS_TEST
-    return (BoundFlag && ModelMatched) || ElrsModelThere(); // (not ElrsFlies(): that is true for every ELRS memory, its model on or off)
+    return (BoundFlag && ModelMatched) || ElrsModelThere(); // (TEST 36: it was ElrsFlies() - true for every ELRS memory, its model on or off)
 #else
     return BoundFlag && ModelMatched;
 #endif
@@ -67,12 +69,27 @@ FLASHMEM static bool TakeSticksMode(uint32_t gv)
     ConfigureStickMode();
     return false;
 }
+// B216: THE TRANSMITTER'S OWN NAME FROM THE PAGE (TransmitterName.h). It is kept in the Teensy's EEPROM, and a write there can hold the loop for some
+// milliseconds: so, as the stick mode, it is not changed while a model is connected, and the pilot is told. Returns true when a new name was refused.
+FLASHMEM static bool TakeTransmitterName(const char *typed)
+{
+    char clean[TXTAG_MAX + 1];
+    TxTagClean(clean, typed);
+    if (strcmp(clean, TransmitterName) == 0)
+        return false;
+    if (SticksModeMustStay())
+        return true;
+    SaveTransmitterName(clean);
+    return false;
+}
 void SystemPage1End()
 {
     char ProgressStart[] = "vis Progress,1";
     char ProgressEnd[] = "vis Progress,0";
     char Progress[] = "Progress";
     char TxNme[] = "TxName";
+    char TxTag[] = "TxTag"; // B216
+    char tnv[] = "tnv";     // B216: 1 on a page file that has the box TxTag
     char lpm[] = "c0";
     char Bwn[] = "Bwn";
     char n0[] = "n0";
@@ -95,6 +112,15 @@ void SystemPage1End()
         GetText(TxNme, nm, sizeof(nm)); // ClaudeFix-2-7-2026
         if (BoxesLost == lost)
             strcpy(TxName, nm);
+    }
+    bool TxTagRefused = false;
+    if (GetValue(tnv) == 1) // B216: the page HAS the box (a page file from before B216 answers 0 for a part it has not: its "" would be taken for a name wiped)
+    {                       // ... and, as the owner's name above, no answer from the screen is not a name
+        char nm[TXTAG_MAX + 10];
+        const uint32_t lost = BoxesLost;
+        GetText(TxTag, nm, sizeof(nm));
+        if (BoxesLost == lost)
+            TxTagRefused = TakeTransmitterName(nm);
     }
     SendValue(Progress, 40);
     gv = GetValue(lpm); if (gv != 65535) AutoModelSelect = gv;
@@ -126,6 +152,12 @@ void SystemPage1End()
         PlaySound(WHAHWHAHMSG);
         if (!RadiosMustBeOff())
             MsgBox(pTXSetupView, (char *)"A model is connected.\r\nThe stick mode was not changed.\r\nSwitch the model off first.");
+    }
+    if (TxTagRefused) // B216
+    {
+        PlaySound(WHAHWHAHMSG);
+        if (!RadiosMustBeOff())
+            MsgBox(pTXSetupView, (char *)"A model is connected.\r\nThe transmitter's name was not changed.\r\nSwitch the model off first.");
     }
 }
 
@@ -462,6 +494,31 @@ void GotoMacrosView()
 }
 
 // ******************************************************************************************************************************
+// B216 (ModelNote.h): THE MODEL'S NOTE ON THE MODELS PAGE - the note of the model in hand, in the box MNote, which shows only when there is one.
+// (One read of the card, of the slot's small file, when the model in hand is another. A page file from before B216 has no such box: the two
+// commands name nothing there and are let go.)
+FLASHMEM void ShowModelNote()
+{
+    MNoteLoad();
+    SendText((char *)"MNote", ModelNote);
+    SendCommand((char *)(ModelNote[0] ? "vis MNote,1" : "vis MNote,0"));
+}
+// B216 (Malcolm, 13 Dec 2026: "since tap on the image allows the selection of a new image, let's add a touch on the note allows it to be edited"):
+// the Models page's note box opens the screen's keyboard by itself; after its OK the page sends the button code 13 (128 + 13, main.cpp's short list). Only then, and only on that
+// page, the box is asked for; taken only when it answered (no answer is not an empty note); a note that is another now is saved with the
+// model, as Rename saves the name. The box is then written again from memory, so the page shows what was kept (cleaned, cut).
+FLASHMEM void ModelNoteFromModelsPage()
+{
+    if (CurrentView != MODELSVIEW)
+        return; // a late word finds another page: ignored
+    char nt[MNOTE_MAX + 12];
+    const uint32_t lostBefore = BoxesLost;
+    GetText((char *)"MNote", nt, sizeof(nt));
+    if (BoxesLost == lostBefore && MNoteSet(nt))
+        SaveOneModel(ModelNumber);
+    ShowModelNote();
+}
+// ******************************************************************************************************************************
 void ShowModelImage() // the picture the model has, named to the page showing: no question asked (V2 B29)
 {
     char temp[60];
@@ -469,6 +526,8 @@ void ShowModelImage() // the picture the model has, named to the page showing: n
     strcat(temp, ModelImageFileName);
     strcat(temp, ".jpg\"");
     SendCommand(temp);
+    if (CurrentView == MODELSVIEW)
+        ShowModelNote(); // B216: on the Models page the model's note lies over the picture's foot - drawn after the picture, each time the picture is
 }
 void DisplayModelImage() // asked for and shown: where the name can have changed (a model loaded, a picture chosen)
 {
@@ -520,7 +579,10 @@ FLASHMEM void GotoModelsViewAsked()
 {
     if (ModelsPageRefused())
         return;
+    const uint8_t from = CurrentView;
     GotoModelsView();
+    if (CurrentView == MODELSVIEW)
+        ViewCallPush(MODELSVIEW, from); // B216 (ViewReturn.h): the page did open (no "No" to "Open Models anyway?") - its OK goes back to the Model menu
 }
 
 /******************************************************************************************************************************/
@@ -549,7 +611,11 @@ void ModelViewEnd()
             CentreNotePending = true; // B126: the model chosen is looked at on the front page (CentreNoteTick)
     }
     SaveAllParameters();
-    GotoFrontView();
+    // B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): the Model menu opened this page, and OK goes back there - WHEN THE MODEL IS
+    // THE ONE IT WAS. Another model chosen (and confirmed: a "No" above put the old number back) is looked at on the front page, as ever: its name,
+    // its picture, its bank, and the centre note (CentreNoteTick waits for that page).
+    if (PreviousModelNumber != ModelNumber || !ViewReturnFrom(MODELSVIEW))
+        GotoFrontView();
     ModelMatchFailed = false; // allows us to match with selected model.
 }
 
@@ -743,6 +809,8 @@ void SaveSwitches()
     DelayWithDog(100);
     char pTXSetupView[] = "page TXSetupView";
     SendCommand(pTXSetupView);
+    CurrentView = TXSETUPVIEW; // B216 (13 Dec 2026): the view stayed the Switches page's behind Transmitter setup - its live switch words went on being
+                               // written to that page, and Help or the screen saver "came back" to a page that was not showing
 }
 
 /******************************************************************************************************************************/
@@ -966,8 +1034,9 @@ FLASHMEM void InputsViewEnd() // (B211: in flash, as the other pages' routines a
     ClearText();
 }
 /*********************************************************************************************************************************/
-void StartBuddyView()
+FLASHMEM void StartBuddyView() // (B216: in flash, as the other pages' routines are - it makes the room in the fast memory for the few lines B216 adds elsewhere)
 {
+    ViewCallPush(BUDDYVIEW, CurrentView); // B216 (ViewReturn.h): its OK goes back to Transmitter setup, which opened it
     char BuddyM[] = "BuddyM";
     char BuddyP[] = "BuddyP";
     char pBuddyView[] = "page BuddyView";
@@ -1065,7 +1134,10 @@ void EndBuddyView()
     SaveAllParameters();
     UpdateModelsNameEveryWhere();
     RationaliseBuddy();
-    GotoFrontView();
+    // B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): Transmitter setup opened this page. (What the front page did for the buddy -
+    // the two counts at 0, the mode, a pupil's listening begun - RationaliseBuddy has just done itself, the line above.)
+    if (!ViewReturnFrom(BUDDYVIEW))
+        GotoFrontView();
 }
 
 /******************************************************************************************************************************/
@@ -1100,6 +1172,7 @@ void LoadModelSelector()
         // not the one its mark remembers - is shown in orange: the backup is behind. Never backed up: plain.
         if (ModelBackupCrc != 0 && ModelBackupCrc != ModelContentCrc)
             strcat(buf, mark);
+        NoteModelFileKey(ModelNumber, ModelName); // B216 (main.cpp, "the other way round"): the file name a backup of this memory is first given
         strcat(buf, ModelName);
         strcat(buf, lb);
         Str(nb, ModelNumber, 0);
@@ -1359,6 +1432,7 @@ void CheckModelImageFileName() // If the file doesn't exist then set to Noimage 
 
 void RXOptionsViewStart() // model Options screen
 {
+    ViewCallPush(RXSETUPVIEW1, CurrentView); // B216 (ViewReturn.h): opened from the Model menu, its OK goes back there (drawn again from any other page: no call)
     CheckModelImageFileName(); // (before the page, not after: a page just loaded answers late)
     char UseKill[] = "c0";
     char Mchannel[] = "n1";
@@ -1393,12 +1467,29 @@ void RXOptionsViewStart() // model Options screen
 #ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY: "ELRS receiver (off: LDRC)" - the page hides it unless it is shown here (ElrsCrsf.h)
     ElrsOptionShow();
 #endif
+    MNoteLoad(); // B216 (ModelNote.h): the model's note, from its slot's file when it has not been looked at yet (one small read of the card)
+    SendText((char *)"Note", ModelNote);
     ShowModelImage();
     UpdateModelsNameEveryWhere();
 }
 
 /******************************************************************************************************************************/
 
+// B216 (ModelNote.h): THE MODEL'S NOTE, when Model options has the box (its variable nov says 1; a page file from before B216 has neither, answers 0,
+// and the note stays as it is). Taken only when the box answered. A note that is another now is saved with the model by whoever called
+// ReadRXOptionsView and then saves (OK, Servo types, Model picture; Help does not save: the page is drawn afresh with the note and OK saves it) -
+// into the slot's small file, not into the record.
+FLASHMEM static void ReadModelNoteBox()
+{
+    if (GetValue((char *)"nov") == 1)
+    {
+        char nt[MNOTE_MAX + 12];
+        const uint32_t lostBefore = BoxesLost;
+        GetText((char *)"Note", nt, sizeof(nt));
+        if (BoxesLost == lostBefore)
+            MNoteSet(nt);
+    }
+}
 FLASHMEM void ReadRXOptionsView() // B23: the page's values into memory (RXOptionsViewEnd reads them and leaves; Help, Model picture and Servos read them and stay)
 {
     char UseKill[] = "c0";
@@ -1516,6 +1607,7 @@ FLASHMEM void ReadRXOptionsView() // B23: the page's values into memory (RXOptio
 #endif
         }
     }
+    ReadModelNoteBox(); // B216: the model's note, last of all (nothing of the page can be lost behind it)
 
 }
 
@@ -1535,7 +1627,8 @@ void RXOptionsViewEnd()
     SaveOneModel(ModelNumber);
     SendText(change, cleared);
     UpdateModelsNameEveryWhere();
-    GotoFrontView();
+    if (!ViewReturnFrom(RXSETUPVIEW1)) // B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): the Model menu, when it opened this page
+        GotoFrontView();
     DelayWithDog(200);
     SendInitialSetupParams();
 }
@@ -1549,6 +1642,7 @@ void StartServosTypeView() // Frequency and centre pulse width
         ReadRXOptionsView();
         SaveOneModel(ModelNumber);
     }
+    ViewCallPush(SERVOTYPESVIEW, CurrentView); // B216 (ViewReturn.h): its OK goes back to Model options, which opened it
     char n_labels[22][5] = {{"n0"}, {"n1"}, {"n2"}, {"n3"}, {"n4"}, {"n5"}, {"n6"}, {"n7"}, {"n16"}, {"n18"}, {"n20"}, {"n8"}, {"n9"}, {"n10"}, {"n11"}, {"n12"}, {"n13"}, {"n14"}, {"n15"}, {"n17"}, {"n19"}, {"n21"}};
     char ch_labels[11][5] = {{"ch1"}, {"ch2"}, {"ch3"}, {"ch4"}, {"ch5"}, {"ch6"}, {"ch7"}, {"ch8"}, {"t13"}, {"t14"}, {"t16"}}; // 11
     char GoServoTypesView[] = "page ServosTypeView";
@@ -1636,7 +1730,8 @@ void EndServoTypeView()
         AddParameterstoQueue(SERVO_PULSE_WIDTHS); // SERVO_PULSE_WIDTHS
         SendText(change, cleared);
     }
-    GotoFrontView();
+    if (!ViewReturnFrom(SERVOTYPESVIEW)) // B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): Model options, drawn afresh from memory
+        GotoFrontView();
 }
 //******************************************************************************************************************************/
 void ReturnToModelSetupView()

@@ -97,10 +97,13 @@ static void KeepScreenNoteCounted(const char *line, bool reason) { keptCalls.pus
 #define KeepScreenNote KeepScreenNoteCounted
 ''' + L_GOTO + r'''
 static void GotoModelsView() { ++gotoCalls; GotoModelsView_real(); }
+// B216 (ViewReturn.h): the button says the page is opened, for its OK's way back - ONLY when the page did open, and with the page the button was on
+static int viewPushes = 0; static unsigned viewPushPage = 999, viewPushFrom = 999;
+static void ViewCallPush(uint8_t page, uint8_t from) { ++viewPushes; viewPushPage = page; viewPushFrom = from; }
 ''' + L_REFUSED + L_ASKED + r'''
 #undef KeepScreenNote
 static void Reset() {
-    sounds = boxes = gotoCalls = pagesOpened = deferred = 0; lastSound = -1; keptCalls.clear(); deferredLines.clear(); DeferredLastStandIn[0] = 0;
+    sounds = boxes = gotoCalls = pagesOpened = deferred = viewPushes = 0; lastSound = -1; keptCalls.clear(); deferredLines.clear(); DeferredLastStandIn[0] = 0;
     ScreenNotesKept = ScreenReasonsKept = 0; ScreenNotesNotKept = 0; CurrentView = FRONTVIEW; confirmAnswer = true;
 }
 static void Model(bool rotorflight, uint8_t armCh) { RotorFlight_V = rotorflight ? 2 : 0; ArmingChannel = armCh; for (auto &v : SendBuffer) v = 1500; }
@@ -109,14 +112,15 @@ static void Connected(bool c) { ModelMatched = BoundFlag = c; }
 static bool Refused() { Reset(); GotoModelsViewAsked(); return gotoCalls == 0; }
 static void ExpectRefused(int line) {
     Reset(); GotoModelsViewAsked();
-    const bool ok = gotoCalls == 0 && pagesOpened == 0 && CurrentView == FRONTVIEW && sounds == 1 && lastSound == WHAHWHAHMSG && boxes == 0
+    const bool ok = gotoCalls == 0 && pagesOpened == 0 && CurrentView == FRONTVIEW && sounds == 1 && lastSound == WHAHWHAHMSG && boxes == 0 && viewPushes == 0
                     && keptCalls.size() == 1 && keptCalls[0] == "Models page not opened: it may fly";
     ++checks; if (!ok) { ++fails; printf("FAIL (scene at line %d): refusal expected - page calls %d, pages %d, view %u, sounds %d (last %d), boxes %d, kept %zu\n",
                                        line, gotoCalls, pagesOpened, (unsigned)CurrentView, sounds, lastSound, boxes, keptCalls.size()); }
 }
 static void ExpectOpened(int line, int questions) {
     Reset(); GotoModelsViewAsked();
-    const bool ok = gotoCalls == 1 && pagesOpened == 1 && CurrentView == MODELSVIEW && sounds == 0 && keptCalls.empty() && boxes == questions;
+    const bool ok = gotoCalls == 1 && pagesOpened == 1 && CurrentView == MODELSVIEW && sounds == 0 && keptCalls.empty() && boxes == questions
+                    && viewPushes == 1 && viewPushPage == MODELSVIEW && viewPushFrom == FRONTVIEW;   // (B216: said once, the page and the view the button was pressed on)
     ++checks; if (!ok) { ++fails; printf("FAIL (scene at line %d): page expected - page calls %d, pages %d, view %u, sounds %d, boxes %d (want %d), kept %zu\n",
                                        line, gotoCalls, pagesOpened, (unsigned)CurrentView, sounds, boxes, questions, keptCalls.size()); }
 }
@@ -133,7 +137,7 @@ int main() {
     Model(true, 6);  Connected(false); ExpectOpened(__LINE__, 0);   // a Rotorflight model whose arming the transmitter manages: the safety drives it
     Model(true, 6);  Connected(true);  ExpectOpened(__LINE__, 1);
     // ... and the old question answered No: the page stays shut (as before)
-    Model(false, 0); Connected(true); Reset(); confirmAnswer = false; GotoModelsViewAsked(); CHECK(gotoCalls == 1 && pagesOpened == 0 && CurrentView == FRONTVIEW && sounds == 0);
+    Model(false, 0); Connected(true); Reset(); confirmAnswer = false; GotoModelsViewAsked(); CHECK(gotoCalls == 1 && pagesOpened == 0 && CurrentView == FRONTVIEW && sounds == 0 && viewPushes == 0);
     // 2b. Safety ON, MOTOR ON (a safety switch defined: the motor switch alone is not the rule): opened
     MotorEnabled = true; Model(false, 0); Connected(false); ExpectOpened(__LINE__, 0); MotorEnabled = false;
     // 3. NO SAFETY SWITCH: the motor switch on - refused; off - opened (a model that is not a Rotorflight one)
@@ -384,6 +388,7 @@ callers = sorted(set(fn for f, fn, ln in calls))
 for f, fn, ln in calls: print('  GotoModelsView() called in %s:%d  %s' % (f, ln, fn))
 OWN = {'GotoModelsViewAsked': 'the button, behind the refusal',
        'EndRenameModel': 'function 59: OK on the Rename page - reached only from the Models page (its Rename button, function 58)',
+       'ViewReturnTo': 'B216 (ViewReturn.h): an OK\'s way back to the Models page - for a page the Models page itself opened, and no other: only the picture chooser (a tap on the page\'s picture, function 44) and the ID check report (its Check IDs, function 63) put the Models page on the stack (ViewCallers), each only while the Models page shows, and only the ends of those two take it off again (checked below)',
        'ReceiveAbandoned': "Receive a model: the page's own button (function 65); refused while a model is connected (LedWasGreen)",
        'ReceiveModelFile': "Receive a model: the page's own button (function 65); refused while a model is connected (LedWasGreen)"}
 for c in callers: check(c in OWN, 'GotoModelsView() is called only by the button or by the page\'s own work - NOT by %s' % c)
@@ -413,12 +418,39 @@ uses = places(r'\bpModelsView\b')
 for f, fn, ln in uses: print('  pModelsView used in %s:%d  %s' % (f, ln, fn))
 TEXTCMD = 'the screen\'s text words "Export", "Import", "SendModel", "DelFile" (sent only by the Models page\'s buttons)'
 for f, fn, ln in uses:
-    ok = fn in own_pages or (f, fn) == ('include/1Definitions.h', '(file level)') or (f == 'src/main.cpp' and fn == 'ButtonWasPressed')   # (its text words: TEXTCMD)
+    ok = fn in own_pages or (f, fn) == ('include/1Definitions.h', '(file level)') or (f == 'src/main.cpp' and fn in ('ButtonWasPressed', 'RestoreFileIntoModel'))   # (its text words: TEXTCMD; B216: '< Restore <' itself, in a routine of its own - its callers are counted below)
     check(ok, 'pModelsView (a box\'s way back, or the page sent) used only by the Models page\'s own work - NOT %s (%s:%d)' % (fn, f, ln))
+# B216: RestoreFileIntoModel (the Restore button's lines, moved whole) is called by the page's word "Import" and by the backups' list's offer only, and that
+# offer only from the Models page's own look at its lists (CheckModelName, through BackupMessageNow)
+def callers(name): return sorted(set((f, fn) for f, fn, ln in places(r'\b' + name + r'\s*\(') if fn != name and fn != '(file level)'))   # (its own definition's first line, and its declaration, are at file level)
+check(callers('RestoreFileIntoModel') == [('src/main.cpp', 'BackupOfferRestore'), ('src/main.cpp', 'ButtonWasPressed')], 'RestoreFileIntoModel is called by the word "Import" and by BackupOfferRestore only: ' + repr(callers('RestoreFileIntoModel')))
+check(callers('BackupOfferRestore') == [('src/main.cpp', 'BackupMessageNow')] and callers('BackupMessageNow') == [('src/main.cpp', 'CheckModelName')], 'the offer is made only from the Models page\'s look at its lists: ' + repr((callers('BackupOfferRestore'), callers('BackupMessageNow'))))
 # d) the internal returns are deliberately not refused - and their roads start on the Models page
 rn = lift('src/main.cpp', r'\nvoid EndRenameModel\(\)\s*\{')
 check('GotoModelsView();' in rn, 'EndRenameModel ends on the Models page (not refused, by design)')
 check(re.search(r'\bif \(LedWasGreen\)', lift('include/ModelExchange.h', r'\nFLASHMEM void ReceiveModelFile\(\)\s*\{')) is not None, 'Receive a model is refused with a model connected')
+
+# B216 (ViewReturn.h): THE WAY BACK TO THE MODELS PAGE IS ONLY FOR A PAGE THE MODELS PAGE OPENED. The list of who opens whom names the Models page as the opener
+# of the picture chooser and of the ID check report, and of nothing else; a page goes on the stack and comes off it only by that list; and the routine that
+# draws the opener again is asked only with what came off the stack (ViewReturnFrom), with the Model menu and Transmitter setup by name, or by the chooser's end.
+vr = src('include/ViewReturn.h'); vrb = blank(vr)
+rows = re.findall(r'\{\s*(\w+)\s*,\s*(\w+)\s*\}', vrb[vrb.find('ViewCallers[][2]'):vrb.find('};', vrb.find('ViewCallers[][2]'))])
+check(sorted(pg for pg, opener in rows if opener == 'MODELSVIEW') == ['CHOOSEIMAGEVIEW', 'IDCHECKVIEW'], 'ViewReturn.h: the Models page is listed as the opener of the picture chooser and the ID check report only (%r)' % [r for r in rows if r[1] == 'MODELSVIEW'])
+check(('MODELSVIEW', 'RXSETUPVIEW') in rows and [r for r in rows if r[0] == 'MODELSVIEW'] == [('MODELSVIEW', 'RXSETUPVIEW')], 'ViewReturn.h: the Models page itself is opened from the Model menu only')
+check(re.search(r'if \(!ViewMayOpen\(page, caller\)\)\s*return;', lift('include/ViewReturn.h', r'\nFLASHMEM void ViewCallPush\(uint8_t page, uint8_t caller\)\s*\{')) is not None, 'ViewReturn.h ViewCallPush: only a listed opener goes on the stack')
+pop = lift('include/ViewReturn.h', r'\nFLASHMEM uint8_t ViewCallPop\(uint8_t page, uint8_t fallback\)\s*\{')
+check(re.search(r'if \(ViewMayOpen\(page, caller\)\)\s*return caller;\s*ViewCallCount = 0;[^\n]*\n\s*return fallback;', pop) is not None, 'ViewReturn.h ViewCallPop: only a listed opener comes off it - anything else, the fallback and the stack emptied')
+rt = sorted((f, fn, re.sub(r'\s+', ' ', BLANK[f][m3.start():BLANK[f].find(')', m3.start()) + 1])) for f in FILES for m3 in re.finditer(r'(?<!bool )\bViewReturnTo\s*\(', BLANK[f]) for fn in [where(BLANK[f], FUNCS[f], m3.start())])
+for f, fn, call in rt: print('  %s in %s  %s' % (call, f, fn))
+check(rt == [('include/ChooseImage.h', 'EndChooseImage', 'ViewReturnTo(caller)'), ('include/ViewReturn.h', 'FrontViewOrCaller', 'ViewReturnTo(TXSETUPVIEW)'),
+             ('include/ViewReturn.h', 'ViewBatteriesBack', 'ViewReturnTo(RXSETUPVIEW)'), ('include/ViewReturn.h', 'ViewReturnFrom', 'ViewReturnTo(caller)'),
+             ('include/ViewReturn.h', 'ViewRfMenuBack', 'ViewReturnTo(RXSETUPVIEW)')], 'ViewReturnTo is asked by these five and no other (B216, the second batch: the Rotorflight menu\'s OK to the Model menu): %r' % rt)
+ec = lift('include/ChooseImage.h', r'\nFLASHMEM void EndChooseImage\(\)\s*\{')
+check('(CurrentView == CHOOSEIMAGEVIEW) ? ViewCallPop(CHOOSEIMAGEVIEW, RXSETUPVIEW1) : (uint8_t)RXSETUPVIEW1' in ec, 'EndChooseImage: the opener comes off the stack only as the chooser\'s own end (its page still stands), and only as the chooser\'s')
+check(len(re.findall(r'\bViewCallPop\s*\(', ''.join(BLANK[f] for f in FILES if not f.endswith('ViewReturn.h')))) == 1, 'ViewCallPop outside ViewReturn.h: the chooser\'s end alone')
+sc = lift('include/ChooseImage.h', r'\nFLASHMEM void StartChooseImage\(\)\s*\{'); ci = lift('include/Model_IDs.h', r'\nFLASHMEM void CheckAllModelIds\(\)\s*\{')
+check('ViewCallPush(CHOOSEIMAGEVIEW, CurrentView);' in sc and 'ViewCallPush(IDCHECKVIEW, CurrentView);' in ci and ci.index('ViewCallPush(IDCHECKVIEW, CurrentView);') < ci.index('CurrentView = IDCHECKVIEW;'),
+      'the chooser and the report say they are opened with the view that shows as they open (the Models page\'s, when its button did it)')
 
 # ---------------------------------------------------------------- THE SCREEN'S PAGES (if found): who sends function 4, who puts the page up itself
 cand = [sys.argv[2] if len(sys.argv) > 2 else '', os.path.join(os.path.dirname(ROOT), 'TXV2-Screen', 'hmi', 'pages.json'),

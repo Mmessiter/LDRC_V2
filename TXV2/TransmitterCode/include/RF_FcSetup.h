@@ -762,6 +762,7 @@ FLASHMEM void StartCalibrateView() // the settings page's Calibrate ... (B104; t
 {
     if (FsEntryRefused()) return;
     if (CurrentView == RFSETUPVIEW && !RFSettingsGather()) return;   // B104: Calibrate moved to the settings page - its own edits kept, as First-time basics keeps them (B211: a box with no answer - the page stays)
+    RfFromSettings();   // B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): opened from the Settings page, OK goes back there (RF_Tools.h)
     SendCommand((char *)"page LevelView");
     CurrentView = LEVELVIEW;
     CalHave = false; Cal_Was_Edited = false; CalLevelKnown = false;

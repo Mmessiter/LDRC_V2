@@ -42,6 +42,7 @@ static char TextIn[200];
 static int sounds = 0, helps = 0, readsOptions = 0; static std::vector<std::string> cmds;
 static void PlaySound(int) { ++sounds; } static void SendHelp() { ++helps; } static void ReadRXOptionsView() { ++readsOptions; }
 static bool HelpNameFrom(char *name) { strcpy(name, "RESCUE"); return true; }
+static int helpAsked = 0; static void ViewHelpAsked() { ++helpAsked; }   // (B216, the second batch: ViewReturn.h - the page Help is asked on, noted; dev/test_viewreturn/test_viewreturn_rf.py runs the real one)
 static void SendCommand(char *c) { cmds.push_back(c); } static void DelayWithDog(int) {} static void SaveOrRestoreScreen(bool) {}
 static bool vfPending = false; static bool RfVerifyPending() { return vfPending; }   // (e99e, 18 Nov 2026: HideScreenAgain also waits for a save's read-back - RF_Verify.h)
 ''' + lift(MAINC, 'bool RfPageWatchRuns()') + lift(MAINC, 'bool RfPageJobRuns()') + lift(MAINC, 'FLASHMEM void HelpWordCame()') + lift(UT, 'void HideScreenAgain()') + r'''

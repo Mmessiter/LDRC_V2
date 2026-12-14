@@ -209,6 +209,10 @@ int main(int argc, char **argv) {
         // (1.11.198, hmi/test_keyboard) "@finger NAME": a tap on a part of the page showing, as the touch code makes it - its press,
         // its release (a box with a keyboard opens it); "@say page" and "@say [PAGE.]NAME.ATTR": what the screen holds, on stdout
         if (s.rfind("@finger ", 0) == 0) { const std::string nm = s.substr(8); host.click("", nm, true); host.click("", nm, false); continue; }
+        // (13 Dec 2026, the model note) "@timer NAME": a timer of the page showing fires once - its script, as loop() runs it (the keyboard's cursor)
+        if (s.rfind("@timer ", 0) == 0) { Comp *c = find(s.substr(7)); if (!c || c->type != "timer") { fprintf(stderr, "render: @timer: no timer %s\n", s.c_str() + 7); return 1; } if (c->en && c->tim > 0) runScript(c->evTimer, c->name); continue; }
+        // (13 Dec 2026, the note's tap on the Models page) "@say sent": every byte the page's scripts have sent to the main board since the last ask, in hex ('|' ends a print)
+        if (s == "@say sent") { printf("sent = %s\n", sentTrace.c_str()); sentTrace.clear(); continue; }
         if (s == "@say page") { printf("page %s\n", page.name.c_str()); continue; }
         if (s.rfind("@say ", 0) == 0) {
             const std::string ref = s.substr(5); const size_t dot = ref.rfind('.');

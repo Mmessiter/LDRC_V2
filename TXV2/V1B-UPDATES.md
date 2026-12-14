@@ -197,6 +197,30 @@ could not resume.
 **How to use it:** model on, safety on, a few minutes on the front page with the sticks moving and the switches (bank,
 motor) flipped as in flight; model off; `teensy_ota.py perf`. Then move the worst job to the screen, measure again.
 
+## ExpressLRS through a module; names, notes, a tidier Models page and log (Teensy B216, 14 Dec 2026)
+
+- **ExpressLRS** (`ElrsCrsf.h`, new; `dev/test_elrs`, `dev/test_modelmatch`). A model memory can be set to "ELRS receiver" in Model options; it is then
+  flown through an ELRS module fitted inside the transmitter (ExpressLRS 4.1 recommended, 3.6.4 also supported), with a page of its own, "ELRS settings",
+  and a help text. **Set "Only this number" (ExpressLRS: Model Match) to On in every ELRS receiver:** only then does the model's number stop another
+  memory flying it. A transmitter with no module flies its LDRC models as before. For builders: a module wired without the power switch board is for
+  ELRS flying only - take it out to fly LDRC models, or set its "WiFi auto-on" to Off.
+- **The low-battery warning** (`FlightGuard.h`). On the ground it waits for a second low reading (about a second), and no longer sounds for a model
+  with no flight pack connected. In the air an LDRC model is warned as before; a model flown by ELRS at its second low reading.
+- **The transmitter's own name** (`TransmitterName.h`; System, page one): up to 30 characters, kept in the Teensy itself, written at the head of each
+  start's log lines. For owners of more than one transmitter.
+- **A note with each model** (`ModelNote.h`; `dev/test_modelnote`): up to 160 characters, typed from Model options ("Note ...") or by touching the note
+  on the Models page. It travels in the model's backup file.
+- **The Models page** is laid out afresh: the model's picture whole, its note beside it, the name across both. **The two lists follow each other**
+  (`main.cpp` CheckModelName; `dev/test_backupfollows`): choose a model and the backups' list goes to its file; choose a file and the models' list goes
+  to its memory. A backup of no memory offers the first memory "Not in use" ("Restore ... now?"). A list chosen by hand holds for 15 seconds, so a file
+  can still be restored over another memory. With a model connected the backups' list changes nothing.
+- **OK goes back to the page that called** (`ViewReturn.h`; `dev/test_viewreturn`): the picture chooser, Models, Model options and its pages, the
+  Rotorflight menu, Calibrate, First-time basics, the log and help. (Within seconds of a Rotorflight save or read, the menu's OK goes to the front page.)
+- **The log page shows the flight's own lines** (`LogDetail.h`; `dev/test_logdetail`): "Show all" at its top left adds the lines kept for finding
+  faults, "Show less" hides them again. The file on the card holds every line either way.
+- **A question's buttons say OK and Cancel again** after a "Save / Discard" question (`Utilities.h`): the screen had kept the earlier words.
+- The keyboards keep the screen awake while you type.
+
 ## A card that stops; binding connects at once; OK waits for Finish (Teensy B214, 8 Dec 2026)
 
 - **An SD card that stops answering no longer freezes the transmitter** (`SdHealth.h`, new; `dev/test_sdhealth`). On 8 Dec a transmitter went slow

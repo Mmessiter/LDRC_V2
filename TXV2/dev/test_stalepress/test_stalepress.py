@@ -74,7 +74,7 @@ def page_checks():
     p5, p15, p29 = (json.load(open(os.path.join(PAGES_DIR, '%d.json' % i))) for i in (5, 15, 29))
     if 'va0.val=58<<8' not in json.dumps([c.get('ev') for c in p5['comps'] if c['n'] == 'tm0']): bad.append("page 5's timer does not print 58<<8")
     if 'va0.val=128+76' not in json.dumps([c.get('ev') for c in p29['comps'] if c['n'] == 'b22']): bad.append("page 29's b22 does not print 128+76")
-    if (p15.get('ev') or {}).get('postinitialize') != 'if(send.val==1)\n{\n  va0.val=128+3\n  print va0.val\n}': bad.append("page 15's postinitialize is not the old line that needs send.val == 1")
+    if (p15.get('ev') or {}).get('postinitialize') != 'if(send.val==1)\n{\n  va0.val=128+3\n  print va0.val\n}\nif(ned.val==1)\n{\n  ned.val=0\n  if(MNote.txt!=nold.txt)\n  {\n    va0.val=128+13\n    print va0.val\n  }\n}': bad.append("page 15's postinitialize is not the old line that needs send.val == 1, and (B216) the note's line that needs ned.val == 1 - which only a finger on the note sets, before the screen's own keyboard")
     notown = sorted(set((pid, w) for pid, w in own_words if not (w in ('ldrcadj', 'ldrcrcv') or re.fullmatch(r'CH\d{1,2}NAME=', w))))
     if notown != [(32, 'StCH')]: bad.append('the words a page prints as it comes up must be the page\'s own (IsPageOwnWord) or the one load print (IsLoadPrint: the Sub-trim page\'s StCH): ' + repr(notown))
     p32 = json.load(open(os.path.join(PAGES_DIR, '32.json')))
@@ -1160,6 +1160,7 @@ bool CopyTrimsToAll = true, UseMotorKill = true, TimerDownwards = true, SixBanks
 uint8_t TrimMultiplier = 5, MotorChannelZero = 45, MotorChannel = 4, PreviousBank = 0, ModelNumber = 3;
 float StopFlyingVoltsPerCell = 3.5f; int Max_Safe_Amps = 120; uint16_t SFV = 350, TimerStartTime = 360; short int RxVoltageCorrection = 3;
 static void SixBanksSet(bool on) { SixBanks = on; }
+static void ReadModelNoteBox() {}   // B216: the model's note (ModelNote.h; dev/test_modelnote) - its box is not one of this fake page's
 static void GetBank() {}
 struct Saved { bool kill, trims, down, six; uint8_t step, motorZero, motorCh; float volts; int amps; uint16_t timer; short corr; uint8_t view; };
 static std::vector<Saved> saves;
@@ -1168,6 +1169,10 @@ static void UpdateModelsNameEveryWhere() {}
 static void SendInitialSetupParams() {}
 void SendText(char *tbox, char *NewWord);
 static int picMissing = 9, picThere = 9; static bool frontAsksPicture = false;
+// B216 (ViewReturn.h: a page's OK goes back to the page that opened it): in these scenes NOBODY IS ON THE STACK - an OK asks, is told so, and goes on to the
+// front page as it did before B216; a page that says it is opened is not written down. (The ways back themselves: dev/test_viewreturn.)
+static bool ViewReturnFrom(uint8_t) { return false; }
+static void ViewCallPush(uint8_t, uint8_t) {}
 static void GotoFrontView()   // (the real one draws much more: what matters here is the page command, and a few of its writes)
 {
     SendCommand((char *) "page FrontView");
@@ -1178,6 +1183,7 @@ static void GotoFrontView()   // (the real one draws much more: what matters her
 // ---- Help (the REAL HelpWordCame of main.cpp and SendHelp of Help.h are lifted behind these)
 char TextFileName[40] = ""; uint8_t SavedCurrentView = 0;
 static bool RfSaveHoldsBank() { return false; }   // (B211, e101b: main.cpp's Help tap asks it - RF_Verify.h; dev/test_verify runs the real one)
+static int helpAsked = 0; static void ViewHelpAsked() { ++helpAsked; }   // (B216, the second batch: ViewReturn.h - the page Help is asked on, noted; dev/test_viewreturn/test_viewreturn_rf.py runs the real one)
 bool HelpTookRead = false, Reading_PIDS_Now = false, Reading_RATES_Now = false, Reading_RATES_Advanced_Now = false, Reading_PIDS_Advanced_Now = false, Reading_GOV_Now = false, Reading_GOV_Config_Now = false;
 static std::vector<std::string> helpOpened; static void LogVIEWNew() { helpOpened.push_back(TextFileName); SendCommand((char *) "page LogView"); CurrentView = LOGVIEW; }   // (the fifteenth review: as LogFilesDisplay.h - LOGVIEW at once; while a help text shows this board believes LOGVIEW, never HELP_VIEW)
 // ---- a question box (the REAL GetYesOrNo of Utilities.h is lifted behind these)
@@ -1195,7 +1201,7 @@ static void GetNewChannelValues() {} static void FixMotorChannel() {} static voi
 // ---- the Models page (the REAL CheckModelName of main.cpp is lifted behind these)
 uint16_t FileNumberInView = 0, LastModelLoaded = 0, LastFileInView = 0; char ModelName[30] = "Goblin";
 static std::vector<int> modelsRead;
-static void ShowFileNumber() {} static void ReadOneModel(uint32_t n) { modelsRead.push_back((int) n); } static void DisplayModelImage() {}
+static void ShowFileNumber() {} static void ShowBackupOfThisModel() {}   /* B216: the right-hand list follows the model (the real one: dev/test_backupfollows) */ static uint32_t BkLookAt = 0, BkMsgDue = 0; static int BkLookRow = -1, BkMsgRow = -1; static void BackupMessageOff() {} static void BackupMessageNow(uint32_t) {} static int ModelOfBackupFile(int, int now) { return now; } static bool BackupMayChooseModel() { return true; } static uint32_t BkLeftHandAt = 0, BkRightHandAt = 0; static bool BkHeld(uint32_t, uint32_t) { return false; } static void NoteModelFileKey(int, const char *) {}   /* B216, the other way round: here the backups' list never asks for another memory (the real ones: dev/test_backupfollows) */ static void ReadOneModel(uint32_t n) { modelsRead.push_back((int) n); } static void DisplayModelImage() {}
 // ---- what a watchdog's record of the screen looks like: up to twelve hundred characters (its last_moments.h, and its setup()'s own head)
 static std::string watchdogRecord()
 {

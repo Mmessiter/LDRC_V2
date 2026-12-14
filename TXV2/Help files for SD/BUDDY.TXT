@@ -24,7 +24,8 @@ Each model keeps its own choice.||
 SET UP THE PUPIL'S TRANSMITTER:|
 Receive the model from the Instructor into the memory you chose.|
 Then turn 'Pupil (Buddy)' on here.||
-On either transmitter, 'OK' saves and goes to the front screen.|
+On either transmitter, 'OK' saves and goes back to|
+Transmitter setup.|
 If 'Middle' and 'Up' are both 'Master', you are asked to check.||
 THE TOP SWITCHES:|
 On the Buddy channels page,|

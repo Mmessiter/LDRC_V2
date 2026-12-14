@@ -189,6 +189,7 @@ void StartRFRatesView() { opens("rates", RATESVIEW_RF); }     void StartBeeperVi
 void RfToolsRedraw(); void RfBackHome(); void RfOpenFrom(uint8_t from, uint8_t id); void CheckShowAgain(bool again); void GuideShowAgain(bool tick); void GuideStart(); void CheckStart(); void DirStart();   // (1Definitions.h)
 // RotorFlightStart, as RF_RotorFlight.h has it from its gate on (its first look is checked by text below)
 void UndoNewVisit(); bool RfHomeBack();
+static int viewLogs = 0; static void ViewLog(char *) { ++viewLogs; }   // (B216, the second batch: ViewReturn.h - the line RF_Tools.h RfSettingsBack leaves in the log; dev/test_viewreturn/test_viewreturn_rf.py runs it)
 static void RotorFlightStart() { UndoNewVisit(); if (RfHomeBack()) return; CurrentView = ROTORFLIGHTVIEW; ++rfStarts; }
 #define BAK_OTHER_FILE_FAKE
 static bool BakOtherFile(int, char *, size_t, char *, size_t) { return false; }

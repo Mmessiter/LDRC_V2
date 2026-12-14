@@ -177,6 +177,8 @@ FLASHMEM bool ReadOneModel(uint32_t Mnum)
         return false;
     }
 
+    MNoteSlotNow = SingleModelFlag ? 0 : (uint8_t)Mnum; // B216 (ModelNote.h): the slot's own number (Mnum is 1 to 90 here)
+    MNoteUnknown(); // B216 (ModelNote.h): another model is coming into memory - the note known till now was not its (ReadModelExtension says whose is owed)
     SDCardAddress = TXSIZE;
     if (SingleModelFlag)
         SDCardAddress = 0; // MODELOFFSET;   // Changed from 250 to 0
@@ -1122,8 +1124,19 @@ FLASHMEM void ReadModelExtension()
     }
 #ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY: bit 1 of the six-banks header's flags = this model's receiver is an ELRS one (ElrsCrsf.h). No header, or one
                  // that is not sound: LDRC. A firmware without this reads bit 0 alone, and writes the byte without bit 1 at its next save.
-    ElrsModel = first && size >= pos + 4 && SDRead8BITS(pos) == TX_EXT_MAGIC && SDRead8BITS(pos + 1) == TX_EXT_MAGIC7 &&
-                SDRead8BITS(pos + 3) == (uint8_t)(TX_EXT_MAGIC7 + SDRead8BITS(pos + 2)) && (SDRead8BITS(pos + 2) & ELRS_MODEL_FLAG) != 0;
+    // (x19) ... and bits 2 to 7 the model's NUMBER for the module, 0 to 62 - of an ELRS model only (an LDRC model's byte is as it always
+    // was; an ELRS model from before there were numbers reads 0, which is what the module was always told). Both in one go, from one
+    // look at the byte: nothing flies an ELRS model between the two (ElrsLink is called from this transmitter's every wait).
+    {
+        const bool sound = first && size >= pos + 4 && SDRead8BITS(pos) == TX_EXT_MAGIC && SDRead8BITS(pos + 1) == TX_EXT_MAGIC7 &&
+                           SDRead8BITS(pos + 3) == (uint8_t)(TX_EXT_MAGIC7 + SDRead8BITS(pos + 2));
+        const uint8_t elrsByte = sound ? SDRead8BITS(pos + 2) : 0;
+        const uint8_t number = (uint8_t)(elrsByte >> ELRS_MODEL_ID_SHIFT);
+        ElrsModelId = ((elrsByte & ELRS_MODEL_FLAG) && number <= ELRS_MODEL_ID_MAX) ? number : 0;
+        ElrsModel = (elrsByte & ELRS_MODEL_FLAG) != 0;
+    }
+    if (!SingleModelFlag && a > StartLocation && a - StartLocation < MODELSIZE)
+        ElrsSeqLen = (uint16_t)(a - StartLocation); // (AMS for ELRS: where a record's extension begins - ElrsSlotPeek looks there in the other memories)
 #endif
     // B130: the six-banks header, then banks 5 and 6 - in-line in a .MOD, from the slot's own file in models.dat
     bool six = false, taken = false;
@@ -1152,6 +1165,12 @@ FLASHMEM void ReadModelExtension()
     // B170: the mark, after the banks' part (in-line in a .MOD): the content CRC as saved, the CRC as last backed up, when
     ModelContentCrc = ModelBackupCrc = ModelBackupEpoch = 0;
     ModelEditedEpoch = 0; // B212: when the content last changed - the block after the mark, when it is this content's (at MODEL_EDITED_LEN)
+    // B216 (ModelNote.h): THE MODEL'S NOTE. From models.dat it is only OWED, from the slot's own file (no read of the card here: the Models page's list
+    // reads all ninety); in a .MOD it follows the edited block in-line, when the mark before it is sound - else this model has none.
+    if (SingleModelFlag)
+        MNoteKnown("");
+    else
+        MNoteFromSlot(MNoteSlotNow, ModelName);
     {
         const int q = pos + ((six && SingleModelFlag) ? BANKS_BLOCK_LEN : 0);
         if (first && size >= q + MODEL_MARK_LEN && SDRead8BITS(q) == TX_EXT_MAGIC && SDRead8BITS(q + 1) == TX_EXT_MAGIC9)
@@ -1174,6 +1193,17 @@ FLASHMEM void ReadModelExtension()
                         ed[i] = SDRead8BITS(q + MODEL_MARK_LEN + i);
                     ModelEditedEpoch = ModelEditedTake(ed, ModelContentCrc);
                 }
+                const int np = q + MODEL_MARK_LEN + MODEL_EDITED_LEN; // B216: the note's block, in a .MOD
+                if (SingleModelFlag && size >= np + 4)
+                {
+                    uint8_t nb[MNOTE_INLINE_MAX];
+                    const int avail = (size - np) < MNOTE_INLINE_MAX ? (size - np) : MNOTE_INLINE_MAX;
+                    for (int i = 0; i < avail; ++i)
+                        nb[i] = SDRead8BITS(np + i);
+                    char text[MNOTE_MAX + 1];
+                    if (MNoteInlineUnpack(nb, avail, ModelContentCrc, text)) // (the block of THIS mark's content: an older file's, left behind a newer mark, is not)
+                        MNoteKnown(text);
+                }
             }
         }
     }
@@ -1182,11 +1212,59 @@ FLASHMEM void ReadModelExtension()
         BanksFromFour(); // (four banks, or the block missing or unsound: banks 5 and 6 are bank 4's twins until set)
     DoingCheckSm = false;
 }
+#ifdef ELRS_TEST
+// AMS FOR ELRS (24 Nov 2026, stage 1 - elrs_tx23/AMS_ELRS_DESIGN.md): A MEMORY'S ELRS SETTING AND NUMBER, WITHOUT READING THE MEMORY INTO THIS
+// BOARD. The search must know which memories are ELRS ones and their numbers before it tries any (ElrsCrsf::amsCandidates); reading all
+// ninety with ReadOneModel would take seconds and change the model in memory ninety times. This looks at one byte's place in models.dat,
+// found by exactly ReadModelExtension's rules: the extension begins where the checked sequence ends (ElrsSeqLen: as the last ReadOneModel
+// of a models.dat slot measured it - every slot's sequence is the same length); then the curves' block when there is one; then the
+// six-banks header, sound, whose flags byte holds "ELRS" (bit 1) and the number (bits 2 to 7). False: the memory is not in use, or nothing
+// can be said (no sequence measured yet, a .MOD in hand, the file not open) - such a memory is not tried.
+FLASHMEM bool ElrsSlotPeek(uint32_t mnum, bool *isElrs, uint8_t *number)
+{
+    *isElrs = false;
+    *number = 0;
+    if (!ElrsSeqLen || SingleModelFlag || mnum < 1 || mnum >= MAXMODELNUMBER)
+        return false;
+    OpenModelsFile();
+    if (!ModelsFileOpen)
+        return false;
+    const bool was = DoingCheckSm;
+    DoingCheckSm = true; // (BuildCheckSum() skips: nothing of this is a model being read)
+    const int start = TXSIZE + (int)(mnum - 1) * MODELSIZE;
+    const int size = (int)ModelsFileNumber.size();
+    bool used = size > start && SDRead8BITS(start) == 42;
+    if (used)
+    {
+        const int a = start + ElrsSeqLen;
+        const bool first = size >= a + 2 && SDRead8BITS(a) == TX_EXT_MAGIC && SDRead8BITS(a + 1) == TX_EXT_MAGIC2;
+        int pos = a + 3;
+        if (first && size >= a + 5 && SDRead8BITS(a + 3) == TX_EXT_MAGIC && SDRead8BITS(a + 4) == TX_EXT_MAGIC4 && size >= a + 3 + MODEL_EXT2_LEN)
+            pos = a + 3 + MODEL_EXT2_LEN;
+        else if (first && size >= a + 5 && SDRead8BITS(a + 3) == TX_EXT_MAGIC && SDRead8BITS(a + 4) == TX_EXT_MAGIC3 && size >= a + 3 + MODEL_EXT2_LEN_B118)
+            pos = a + 3 + MODEL_EXT2_LEN_B118;
+        const bool sound = first && size >= pos + 4 && SDRead8BITS(pos) == TX_EXT_MAGIC && SDRead8BITS(pos + 1) == TX_EXT_MAGIC7 &&
+                           SDRead8BITS(pos + 3) == (uint8_t)(TX_EXT_MAGIC7 + SDRead8BITS(pos + 2));
+        const uint8_t elrsByte = sound ? SDRead8BITS(pos + 2) : 0;
+        const uint8_t n = (uint8_t)(elrsByte >> ELRS_MODEL_ID_SHIFT);
+        *isElrs = (elrsByte & ELRS_MODEL_FLAG) != 0;
+        *number = (*isElrs && n <= ELRS_MODEL_ID_MAX) ? n : 0;
+    }
+    DoingCheckSm = was;
+    return used;
+}
+#endif
 FLASHMEM void SaveModelExtension()
 {
     const int a = SDCardAddress; // (just past the checksum: at most the file's end, so the write is an append, never a seek beyond it)
-    const int size = (int)ModelsFileNumber.size();
+    int size = (int)ModelsFileNumber.size();
     bool curves = false, had2 = false;
+    if (SingleModelFlag)
+        MNoteLoad(); // B216 (ModelNote.h): a .MOD carries the model's note in-line - an owed one is fetched from its slot's file now (a backup, a send: never in the air)
+    if (SingleModelFlag && ModelNote[0] != 0 && size <= a)
+        size = a + 1; // ... and A NOTE IS A REASON FOR A .MOD'S EXTENSION, as a known edited time is: a bare file (nothing behind its checksum) is taken as
+                      // having something there, which is all "size > a" asks below. One byte more than there is: every look at what the file
+                      // holds behind the checksum asks for two bytes or more, and still finds none.
     for (int c = 0; c < CHANNELSUSED; ++c)
     {
         if (CurveN(c) != 5)
@@ -1217,6 +1295,11 @@ FLASHMEM void SaveModelExtension()
 #ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY: a model set to ELRS has that in its content (an LDRC model's CRC is as it always was)
         if (ElrsModel)
             ModelCrcByte(ELRS_MODEL_FLAG);
+        if (ElrsModel && ElrsModelId)
+        {   // (x19) ... and its number, when it has one (number 0: the CRC of an ELRS model from before there were numbers stands)
+            ModelCrcByte(0xE1);
+            ModelCrcByte(ElrsModelId);
+        }
 #endif
     }
     // B212: WHEN THE CONTENT LAST CHANGED (at MODEL_EDITED_LEN). The content CRC of this save is whole here. It is not the one this content had
@@ -1263,7 +1346,7 @@ FLASHMEM void SaveModelExtension()
 #ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY: the header's flags carry "ELRS receiver" in bit 1 (the #else is the transmitter as it was)
         if (SixBanks || hadC7 || ElrsModel)
         {
-            const uint8_t flags = (uint8_t)((SixBanks ? 1 : 0) | (ElrsModel ? ELRS_MODEL_FLAG : 0));
+            const uint8_t flags = (uint8_t)((SixBanks ? 1 : 0) | (ElrsModel ? (ELRS_MODEL_FLAG | ((ElrsModelId <= ELRS_MODEL_ID_MAX ? ElrsModelId : 0) << ELRS_MODEL_ID_SHIFT)) : 0)); // (x19: the number in bits 2 to 7)
 #else
         if (SixBanks || hadC7)
         {
@@ -1300,6 +1383,11 @@ FLASHMEM void SaveModelExtension()
             ModelBackupCrc = ModelContentCrc;
             ModelBackupEpoch = BackupEpochNow();
         }
+        else if (MNoteEdited && ModelBackupCrc != 0)
+            ModelBackupCrc = ((uint32_t)~ModelContentCrc) ? (uint32_t)~ModelContentCrc : 1; // B216 (ModelNote.h): the note typed is another than the backup's, and the note is no
+                                                                                             // part of the content CRC: the mark is made to say "changed since its backup" (the
+                                                                                             // Models page's orange) until the next backup or restore
+        MNoteEdited = false;
         uint8_t mk[MODEL_MARK_LEN];
         mk[0] = TX_EXT_MAGIC;
         mk[1] = TX_EXT_MAGIC9;
@@ -1317,7 +1405,24 @@ FLASHMEM void SaveModelExtension()
         ModelEditedBuild(ed, ModelContentCrc, ModelEditedEpoch);
         for (int i = 0; i < MODEL_EDITED_LEN; ++i)
             SDUpdate8BITS(end + MODEL_MARK_LEN + i, ed[i]);
+        // B216 (ModelNote.h): THE NOTE, in a .MOD, straight after the edited block. No note: nothing is written (exactly what B215 wrote) - unless a
+        // note's block stands at this place already (the file is written over an earlier backup of this name: "a file written over a longer one
+        // keeps the longer one's last bytes"), which is then replaced by an empty one, or a restore would bring the old note back.
+        if (SingleModelFlag)
+        {
+            const int np = end + MODEL_MARK_LEN + MODEL_EDITED_LEN;
+            const bool had = size >= np + 2 && SDRead8BITS(np) == MNOTE_MARK0 && SDRead8BITS(np + 1) == MNOTE_MARK1;
+            if (ModelNote[0] || had)
+            {
+                uint8_t nb[MNOTE_INLINE_MAX];
+                const int n = MNoteInlinePack(nb, ModelNote, ModelContentCrc);
+                for (int i = 0; i < n; ++i)
+                    SDUpdate8BITS(np + i, nb[i]);
+            }
+        }
     }
+    if (!SingleModelFlag)
+        MNoteSaveSlot(MNoteSlotNow, ModelName); // B216: into models.dat - the slot's own note file, touched only when the note, the name or the slot is another (ModelNote.h)
     if (ModelCrcOn)
     { // (nothing after the checksum: a bare .MOD) the CRC is still this save's
         ModelCrcOn = false;
@@ -1830,6 +1935,7 @@ FLASHMEM void SaveOneModel(uint32_t mnum)
     if (SingleModelFlag)
         SDCardAddress = 0;
     StartLocation = SDCardAddress;
+    MNoteSlotNow = SingleModelFlag ? 0 : (uint8_t)mnum; // B216 (ModelNote.h): the slot's own number, for its note's file
     ModelCrcAcc = 0xFFFFFFFF;
     ModelCrcOn = true; // B170: the content CRC, from here to the end of the extension
     ModelDefined = 42;

@@ -20,3 +20,4 @@ static void blePipeCommand(const std::string &) {}
 static void bleTxCommand(const std::string &) {}
 static void bleHttpCommand(const std::string &) {}
 static void openKeyboard(int key, int compId);                        // (1.11.198: the real one, cut out of main.cpp behind the rest - hmi/test_keyboard)
+static bool blePipeJoining() { return false; }                        // (13 Dec 2026: screen 1.11.199's third rule, "pipe" - the renderer joins nothing, so those buttons are live; without this the renderer did not link)

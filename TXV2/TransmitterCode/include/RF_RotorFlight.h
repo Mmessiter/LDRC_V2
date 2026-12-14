@@ -43,15 +43,30 @@ FLASHMEM void RotorFlightStart()
     {
         if (LedWasGreen)
             return; // B02: with the model flying the touch is ignored - a box that waits for OK would stop the switches being read
-        MsgBox(pRXSetupView, (char *)(MotorEnabled ? "The motor is ON.\r\nSwitch it off first." : "The safety is off.\r\nSafety on first.")); // (B45: which one, so a refusal explains itself)
+        // B216 (13 Dec 2026): asked on the front page (a tap on its rpm box) the box went back to the Model menu's page under the front page's view.
+        // There it goes back to the front page now, which is drawn again as that page is. (Asked on any other page: as before.)
+        const bool front = CurrentView == FRONTVIEW;
+        MsgBox(front ? pFrontView : pRXSetupView, (char *)(MotorEnabled ? "The motor is ON.\r\nSwitch it off first." : "The safety is off.\r\nSafety on first.")); // (B45: which one, so a refusal explains itself)
+        if (front && CurrentView == FRONTVIEW && !QuestionOvertaken)
+            GotoFrontView(); // (not over a page that came over the box)
         return;
     }
 
     UndoNewVisit();            // B196: a page's visit ends here - what Undo kept of its reads is let go (RF_Undo.h)
     if (RfHomeBack()) return;  // B196: a page opened from the guide or from Check my setup goes back there (RF_Tools.h)
+    ViewRfMenuOpens();         // B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): the menu opens - from the Model menu its OK goes back there (ViewReturn.h)
     SendCommand((char *)"page RFView");
     CurrentView = ROTORFLIGHTVIEW;
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x20): ... or an ELRS model's paired dongle. (The second review, B1 and S3: a pipe that is ANOTHER model's is let go
+                 // here and now - the pages behind this menu save through it - and the join is then PipeTick's, when the screen has had its time to let go.)
+    if (PipeStale())
+        PipeOff();
+    if (PipeCan() && PipeState == 0 && !PipeRested())
+        ; // (let go a moment ago: "No Bluetooth" for now - PipeTick joins)
+    else if (PipeCan())
+#else
     if (RxHasPipe()) // B47: only a receiver that can carry it (0.9.874+) is asked; a Version 1 receiver gets "By radio link" at once
+#endif
     {
         PipeOn(); // B41: the screen joins the model's receiver over Bluetooth; while it is joined the Rotorflight packets go that way
         if (PipeState != 2)
@@ -94,6 +109,9 @@ FLASHMEM void StartRFSettingsView()
 FLASHMEM void RotorFlightEnd() // OK on the menu: to the front page (B56: the fields are on the settings page; EndRFSettingsView reads them)
 {
     ZeroGapStats();          // clear the comms gaps: editing Rotorflight parameters may have created misleading ones (B155: the gaps only - the lost packets and the rest stay)
+    if (ViewRfMenuBack())
+        return;              // B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): opened from the Model menu - the pipe let go and the
+                             // telemetry enabled as the front page did it, and the Model menu is back (ViewReturn.h)
     GotoFrontView();
 }
 FLASHMEM bool RFSettingsGather() // B99: the settings page's fields read back and the model saved (its OK, and the way on to Model basics). true: taken and saved

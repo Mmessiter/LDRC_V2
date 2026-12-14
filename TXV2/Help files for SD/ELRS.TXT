@@ -1,0 +1,76 @@
+ELRS settings: the ExpressLRS module's settings, set here on the|
+transmitter. Other radios need the module's own script for this.||
+SET 'ONLY THIS NUMBER' TO ON FOR EVERY ELRS MODEL:|
+(ExpressLRS calls it Model Match.) While it is Off, the model's|
+receiver obeys EVERY model memory set to ELRS, at once, with that|
+memory's sticks. Nothing on the transmitter stops it.||
+THIS MODEL'S NUMBER:|
+Give every ELRS model its own number, 0 to 62. The module keeps|
+its settings once for each number, so each model has its own.|
+Change the number only with the model switched off.|
+A number never used before starts with the module's own|
+settings: set the four rows below again for it.||
+FOR A HELICOPTER:|
+Updates a second: 333Hz Full.|
+Channel detail: 16ch Rate/2.|
+Telemetry share: Std suits most models.|
+Most power: enough for the field you fly.||
+ONLY THIS NUMBER:|
+On: this model's receiver obeys this number only. Another model|
+memory, with another number, cannot fly it by mistake.|
+Set it with the model switched on and connected: only then can|
+the module tell the receiver its number.|
+WRONG MODEL NUMBER on the front page: the model is connected,|
+but its receiver obeys another number and takes no sticks.|
+Choose the model's own memory. Or, with it connected, set Only|
+this number to Off, or to On: the receiver then takes this|
+number.||
+ROTORFLIGHT DONGLE:|
+A helicopter flown by ELRS has no LDRC receiver. Its Rotorflight|
+pages reach the flight controller through a dongle: a receiver|
+board in dongle mode on the controller's spare port.|
+Pair it once for each model. Have ONLY this model switched on,|
+beside the transmitter, and the phone app closed. Tap the row:|
+the first board that answers is shown, with its name and the|
+end of its address. If it is this model's, tap the row again to|
+pair it. If not, wait: nothing is kept.|
+From then on Model setup and the Rotorflight pages join it by|
+Bluetooth, as they join an LDRC model's receiver.|
+To un-pair: Model setup, Model ID, Delete ID.||
+NO ELRS MODULE on the front page:|
+This model memory is set to ELRS, but no module answers.|
+Fit the module. Or, WITH THE SAFETY ON, choose another model|
+memory, or switch ELRS receiver off in Model options. Until the|
+safety is on the transmitter sends nothing by LDRC either.||
+TWO TRANSMITTERS:|
+Each transmitter's module keeps its own settings for a number.|
+Set the four rows, and Only this number, on each transmitter|
+that flies the model.||
+TO CHANGE A SETTING:|
+Tap its row, choose, then OK. The module takes the change, tells|
+the receiver and saves it. The row then shows what the module|
+says. 'The module kept what it had' means nothing changed.|
+Changes are made on the ground only, with the safety on.|
+The number, Updates a second and Channel detail change only with|
+the model switched off. The line under the rows says what stands|
+in the way of a change, if anything does.||
+WHY 333Hz FULL AND 16ch Rate/2:|
+This transmitter sends the throttle on channel 5. ExpressLRS|
+sends channel 5 smoothly only in '16ch Rate/2', and only the|
+'Full' rates offer that. In every other mode channel 5 is just|
+off or on: the motor would jump straight to full. So until the|
+module says '16ch Rate/2' for this model's number, the|
+transmitter holds the throttle at motor off. The front page then|
+says 'Throttle held', and the motor switch gives the warning|
+sound.|
+In '16ch Rate/2' all 16 channels go smoothly, each about 166|
+times a second: plenty for a helicopter.||
+TELEMETRY SHARE:|
+How much of the air time carries the model's replies: voltage,|
+RPM and more. 'Off' and 'Race' are not offered: with them the|
+transmitter could not hear the model in flight.||
+MOST POWER:|
+The most the module may send. More power reaches further. The|
+module offers only the powers it can use.||
+BEFORE THE FIRST FLIGHT:|
+A range check on the ground, blades off.|

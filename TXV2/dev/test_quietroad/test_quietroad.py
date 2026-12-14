@@ -86,6 +86,7 @@ new = r"""#define RXSETUPVIEW 30
 static uint8_t RfHome[2]; static uint8_t RfHomeN = 0; static bool RfOpening = false;
 static int guideTicks = 0, guideBacks = 0;
 static void RfShowHome(uint8_t v, bool cameBack) { ++guideBacks; if (cameBack) ++guideTicks; CurrentView = v; }   // (RF_Tools.h RfShowHome -> RF_Guide.h GuideShowAgain(tick): the step ticked, the card written)
+static bool RfSettingsBack() { fprintf(stderr, "FAIL: the Settings page's way back was asked - nothing here is opened from it\n"); abort(); }   // (B216, the second batch: RF_Tools.h; dev/test_viewreturn/test_viewreturn_rf.py runs the real one)
 """ + lift(TOOLS, 'FLASHMEM bool RfHomeBack()') + r"""
 static void RotorFlightStart() { homeNotReadAtMenu = RfHomeNotRead; RfLeaveAfterSave = false; if (menuShut) { if (menuSaysWhy) MsgBox((char *) "page RXSetupView", "The motor is ON.\r\nSwitch it off first."); return; } if (RfHomeBack()) return; ++rfStarts; CurrentView = ROTORFLIGHTVIEW; }   // (RF_RotorFlight.h RotorFlightStart: its refusal, then RfHomeBack, then the menu)
 """

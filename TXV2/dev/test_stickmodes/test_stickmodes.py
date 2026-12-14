@@ -37,7 +37,7 @@ assert TRIMPINS.count('#define') == 8
 a = mx.index('    const bool FileModeKnown'); b = mx.index('    CloseModelsFile();', a)
 IMPORT = 'static void ImportTrims()\n{\n' + mx[a:b] + '}\n'
 NOW = ''.join(lift(t, h) for t, h in (
-    (util, 'FLASHMEM void ConfigureStickMode()'), (main, 'int AnalogueReed(uint8_t InputChannel)'), (trims, 'void ResetAllTrims()'), (trims, 'FLASHMEM void SetATrimDefinition(int i)'),
+    (util, 'FLASHMEM void ConfigureStickMode()'), (main, 'int AnalogueReed(uint8_t InputChannel)'), (trims, 'FLASHMEM void ResetAllTrims()'), (trims, 'FLASHMEM void SetATrimDefinition(int i)'),
     (trims, 'int GetTrimAmount(uint8_t InputChannel)'), (trims, 'FLASHMEM static char *TrimMovesName(uint8_t slot)'), (trims, 'void UpdateTrimView()'), (trims, 'void MoveaTrim(uint8_t i)'),
     (trims, 'FLASHMEM static uint8_t TrimSlotOfChannel(uint8_t c)'), (trims, 'static void MoveLeverTrim(uint8_t lever, bool more)'),
     (trims, 'void RudderLeftTrim()'), (trims, 'void RudderRightTrim()'), (trims, 'void AileronRightTrim()'), (trims, 'void AileronLeftTrim()'),
@@ -370,7 +370,7 @@ take = lift(menu, 'FLASHMEM static bool TakeSticksMode(uint32_t gv)'); page = li
 check(take.index('if (SticksModeMustStay())\n        return true;') < take.index('SticksMode = wanted;\n    ResetAllTrims();') < take.index('ConfigureStickMode();\n    return false;'), 'a new stick mode: refused first; then the mode, the levers map and the pins with nothing between them')
 check('gv = GetValue(n0);  if (gv != 65535) SticksModeRefused = TakeSticksMode(gv);' in page and len(re.findall(r'SticksMode\s*=[^=]', page)) == 0 and len(re.findall(r'[^!=<>]=\s*SticksMode|SticksMode\s*=[^=]', menu.replace(take, ''))) == 0, 'the page changes the stick mode through that routine only')
 elrs = src('include/ElrsCrsf.h')
-check(stay.count('BoundFlag && ModelMatched') == 2 and '(BoundFlag && ModelMatched) || ElrsModelThere();' in stay and stay.index('#ifdef ELRS_TEST') < stay.index('ElrsModelThere()') < stay.index('#else') and 'ElrsFlies' not in stay.replace('not ElrsFlies()', '') and 'ElrsCarries' not in stay and 'FLASHMEM bool ElrsModelThere() { return ElrsState.green; }' in elrs, 'a model CONNECTED keeps the stick mode - LDRC has its model, or (a test build) the module has one on its link; an ELRS memory whose model is off does not (his bench of TEST 35)')
+check(stay.count('BoundFlag && ModelMatched') == 2 and '(BoundFlag && ModelMatched) || ElrsModelThere();' in stay and stay.index('#ifdef ELRS_TEST') < stay.index('ElrsModelThere()') < stay.index('#else') and 'ElrsFlies' not in stay.replace('it was ElrsFlies()', '') and 'ElrsCarries' not in stay and 'FLASHMEM bool ElrsModelThere() { return ElrsState.green; }' in elrs, 'a model CONNECTED keeps the stick mode - LDRC has its model, or (a test build) the module has one on its link; an ELRS memory whose model is off does not (his bench of TEST 35)')
 tail = page[page.index('if (SticksModeRefused)'):]
 check(tail.index('PlaySound(WHAHWHAHMSG);') < tail.index('if (!RadiosMustBeOff())\n            MsgBox(pTXSetupView,') and 'The stick mode was not changed.' in tail and page.index('SendCommand(pTXSetupView);') < page.index('if (SticksModeRefused)'), 'refused: the sound always; the box (it holds the switches) only when the model cannot be flying; after the page has gone back')
 reset = lift(main, 'void ResetTransmitterSettings()')

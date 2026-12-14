@@ -138,6 +138,7 @@
 
 #include "Utilities.h"
 #include "transceiver.h"
+#include "ViewReturn.h" // B216: a page's OK goes back to the page that opened it (before every page that says it is opened)
 #include "ZPong.h"
 #include "macros.h"
 #include "Trims.h"
@@ -145,11 +146,13 @@
 #include "Nextion.h"
 #include "ModelExchange.h"
 #include "BuddyWireless.h"
+#include "ModelNote.h" // B216: the model's note (before SDcard.h, which reads and saves it with the model)
 #include "SDcard.h"
 #include "Telemetry.h"
 #include "LogFiles.h"
 #include "DualRates.h"
 #include "Mixes.h"
+#include "TransmitterName.h" // B216: the transmitter's own name, kept in the Teensy (before the page that types it and the hello line that tells it)
 #include "MenuOptions.h"
 #include "LogFilesList.h"
 #include "Help.h"
@@ -330,6 +333,9 @@ void RedLedOn() // heer
             PlaySound(DISCONNECTEDMSG); // (not during a receiver update: the comings and goings are ours - RxUpdate.h)
         if (UseLog && !ReceiverUpdateBusy())
             LogDisConnection();
+#ifdef ELRS_TEST
+        ElrsFlightOver(); // (9 Dec 2026, the summary's review, M5) the connection is over whether its summary was written or not (the log off, a receiver update): the flag was left up for the next model to inherit - for up to a second
+#endif
         if (CurrentView == FRONTVIEW)
         {
             SendText((char *)"Connected", na);
@@ -1389,6 +1395,7 @@ FLASHMEM void setup()
     // ClaudeFix-8-12-2026 (SdHealth.h, SDFiles.h CheckSDCard): THE WATCHDOG RUNS BEFORE THE CARD IS STARTED. It was started behind the card's start-up,
     // the log folder's tidying and the firmware trial: a card that stopped answering there held this start for ever, with no power button.
     // Everything between here and its old place feeds it as it does in a session (MsgBox, TidyLogFolder, the trial's way back: LinkMode.h).
+    // (A start the watchdog ends in the card's start-up has not read the chip's reset record - ReadWhyOff, below: the start after it still finds the power-on in it.)
     WatchDogConfig.window = WATCHDOGMAXRATE;  //  = MINIMUM RATE in milli seconds, (32ms to 522.232s) must be MUCH smaller than timeout
     WatchDogConfig.timeout = WATCHDOGTIMEOUT; //  = MAX TIMEOUT in milli seconds, (32ms to 522.232s)
     WatchDogConfig.callback = WatchDogCallBack;
@@ -1403,7 +1410,11 @@ FLASHMEM void setup()
     KickTheDog();                  // (ClaudeFix-8-12-2026: fed here when a second has gone by since the last feed - never sooner: Utilities.h KickTheDog)
     BootMarkSet(BOOT_STAGE_CLEAN); // ClaudeFix-8-12-2026: the card's start-up is over (a restart from here on is not the card's doing - the trial's way back restarts on purpose)
     ReadWhyOff();  // V1B: why the transmitter went off last time, and what reset the chip (FlightGuard.h)
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY: the mark "barred" is asked while the chip's reset record still says what this start is (ElrsCrsf.h)
+    ElrsBarAtStart();
+#endif
     FwTrialAtBoot(); // V1B: firmware on trial that has not stayed up is replaced by the previous one, here (ClaudeFix-8-12-2026: the watchdog runs now, and is fed on that way)
+    ReadTransmitterName(); // B216 (TransmitterName.h): the transmitter's own name from the Teensy's EEPROM, before the start is logged
 
     DelayWithDog(WARMUPDELAY);
 
@@ -1565,7 +1576,14 @@ void GetFrameRate()
     else if (RecentGoodPacketsCount)
         PacketsPerSecond = RecentGoodPacketsCount;
     RecentGoodPacketsCount = 0;
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (TEST 33, 1 Dec 2026): an ELRS model's figure is the packets its RECEIVER got - the module's packet rate x the receiver's own count of its last 100 (ElrsCrsf.h ElrsPacketsGot) - as an LDRC model's is the acknowledgements that came
+    const bool elrs = LedWasGreen && ElrsCarries();
+    if (elrs)
+        PacketsPerSecond = ElrsPacketsGot();
+    if (LedWasGreen && !(elrs && !ElrsPacketsKnown())) // (TEST 34, 2 Dec 2026) ... and its average is of its HEARD seconds alone: a silent second is "not known", not "none got" (the figure shown is 0)
+#else
     if (LedWasGreen)
+#endif
     { // B157: the average is of the link's seconds alone
         TotalFrameRate += PacketsPerSecond;
         AverageFrameRate = TotalFrameRate / ++FrameRateCounter;
@@ -2114,6 +2132,7 @@ FLASHMEM void SetDefaultValues(bool Calibrating) // B16: the calibration branch 
     uint16_t i = 0;
     char empty[33] = "Not in use";
 
+    MNoteKnown(""); // B216 (ModelNote.h): these defaults are a model with no note
     ModelNotLoaded = Calibrating; // ClaudeFix-8-12-2026 (SdHealth.h): a calibration takes the pilot's model OUT of memory - what stands here until it is read back is never
                                   // saved into its slot (SDcard.h SaveOneModel). A new model, a model deleted, Reset transmitter: these defaults ARE the model, and are saved.
     CloseModelsFile();
@@ -2237,6 +2256,7 @@ FLASHMEM void SetDefaultValues(bool Calibrating) // B16: the calibration branch 
     SixBanks = false; // B130: four banks until Model options says six
 #ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY: a new model's receiver is LDRC until Model options says ELRS
     ElrsModel = false;
+    ElrsModelId = 0; // (x19)
 #endif
     for (int j = 0; j <= BANKS_USED; ++j)
     {
@@ -3055,6 +3075,9 @@ void ZeroDataScreen()
     TotalGoodPackets = 0;
     RecentPacketsLost = 0;
     TotalLostPackets = 0;
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x5): an ELRS model's lowest quality, weakest signal and link losses (ElrsCrsf.h)
+    ElrsDataViewClear();
+#endif
     ZeroGapStats();
     RXMAXModelAltitude = 0;
     MaxRateOfClimb = 0;
@@ -3336,16 +3359,27 @@ void PointSelect()
 
 /******************************************************************************************************************************/
 
-void GotoGPSView()
+FLASHMEM void GotoGPSView() // (B216: in flash, as the other pages' openers are)
 {
     char NoFixMsg[] = "Continue without GPS fix?";
 
     if (!GPS_RX_FIX)
     {
-        if (!GetConfirmation(pRXSetupView, NoFixMsg))
+        // B216 (13 Dec 2026): the question went back to the Model menu's page (pRXSetupView) under the view of Telemetry, which asked it: a "No" left
+        // the Model menu showing and Telemetry's numbers written onto it. It goes back to Telemetry now, drawn as that page's own button draws it.
+        // (Asked from any other view - a late press: the Model menu's page, as before.)
+        if (!GetConfirmation(CurrentView == DATAVIEW ? pDataView : pRXSetupView, NoFixMsg))
+        {
+            if (CurrentView == DATAVIEW)
+            {
+                LastShowTime = 0;
+                ForceDataRedisplay();
+            }
             return;
+        }
     }
     char GotoGPSView[] = "page GPSView";
+    ViewCallPush(GPSVIEW, CurrentView); // B216 (ViewReturn.h): its OK goes back to Telemetry, which opened it
     SendCommand(GotoGPSView);
     CurrentView = GPSVIEW;
 }
@@ -3732,7 +3766,7 @@ void EndRenameModel()
 
 // This new list can be huge - up to 24 BITS unsigned!  ( Use "NUMBER<<8" )
 #ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY: eight more, for the page "ELRS settings" (261-268, at the list's end). The #else is the transmitter as it was
-#define LASTFUNCTION1 269 // One more than final one
+#define LASTFUNCTION1 272 // One more than final one (x19: 269, 270 - the ELRS page's two new rows; x20: 271 - its dongle row; TEST 51: 272, Model options' "Find model ...", is gone - the screen's code 272 is past the list's end and does nothing)
 #else
 #define LASTFUNCTION1 261 // One more than final one
 #endif
@@ -4008,6 +4042,9 @@ void (*NumberedFunctions1[LASTFUNCTION1])(){
     ElrsRow3Tapped,              // 266 ... most power
     ElrsPickOk,                  // 267 the picker's OK
     ElrsPickCancel,              // 268 the picker's Cancel
+    ElrsRow4Tapped,              // 269 (x19) a row tapped: only this number (model match)
+    ElrsRow5Tapped,              // 270 (x19) ... this model's number
+    ElrsRow6Tapped,              // 271 (x20) ... the Rotorflight dongle: find, then pair
 #endif
 };
 
@@ -4033,8 +4070,8 @@ void (*NumberedFunctions[LASTFUNCTION])(){
     EndReverseView,           // 10
     StartBuddyView,           // 11
     EndBuddyView,             // 12
-    Blank,                    // 13  // spare
-    Blank,                    // 14  //spare
+    ModelNoteFromModelsPage,  // 13  B216: the Models page's note box was edited on the screen's keyboard (MenuOptions.h)
+    LogDetailToggle,          // 14  B216: the log page's "Show all" / "Show less" (LogFilesDisplay.h, LogDetail.h)
     BottomOfLogFileNEW,       // 15  // goto bottom of log file
     LogEND,                   // 16
     StartLogFilesListScreen,  // 17  // was DelLOG. not now though.
@@ -4068,7 +4105,7 @@ void (*NumberedFunctions[LASTFUNCTION])(){
     DualRatesStart,           // 45
     DualRatesEnd,             // 46
     DualRatesRefresh,         // 47
-    GotoFrontView,            // 48
+    FrontViewOrCaller,        // 48  (B216: the front page, as ever - but Pong's OK goes back to Transmitter setup, ViewReturn.h)
     GotoGPSView,              // 49
     StartModelSetup,          // 50
     EndModelSetup,            // 51
@@ -4188,6 +4225,7 @@ FLASHMEM void HelpWordCame()
         ReadRXOptionsView();
         snprintf(TextIn, 40, "HelpView:%s", helpName);
     }
+    ViewHelpAsked(); // B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): the page Help is asked on, kept where the "Files" list does not write (ViewReturn.h)
     SavedCurrentView = CurrentView;
     HelpTookRead = Reading_PIDS_Now || Reading_RATES_Now || Reading_RATES_Advanced_Now || Reading_PIDS_Advanced_Now || Reading_GOV_Now || Reading_GOV_Config_Now; // B19
     if (RfSaveHoldsBank())   // B211 (e101b; the twenty-second review, B): a bank page's save holds the bank switch and no read is open - a switch moved
@@ -4496,7 +4534,7 @@ FASTRUN void ButtonWasPressed()
         char invisb0[] = "vis b0,0";
         char visb1[] = "vis b1,1";
         char visb0[] = "vis b0,1";
-        char LOG[] = ".LOG";
+        // (B216: the word ".LOG" that stood here is asked in ViewReturn.h now - ViewViewerOk)
         char PromtBeforeSendingModelFile[100];
 
         // ************************* test many input words from Nextion *****************
@@ -4520,6 +4558,9 @@ FASTRUN void ButtonWasPressed()
         if (InStrng(SetupView, TextIn) > 0)
         { //  goto main TX setup screen
             ClearText();
+            if (ViewBatteriesBack())
+                return; // B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): Batteries opened from the Model menu - saved as below, and
+                        // back there (ViewReturn.h. Asked here, in front of the calibration's lines: asked behind them this routine grew by 740 bytes of the fast memory)
             bool abandoned = false;
             if (CurrentView == CALIBRATEVIEW && (CurrentMode == CALIBRATELIMITS || CurrentMode == CENTRESTICKS))
             { // 8 Dec 2026: OK waits for Finish (CalibrationOkShade)
@@ -4561,6 +4602,8 @@ FASTRUN void ButtonWasPressed()
 
         if (InStrng(DataEnd, TextIn) > 0)
         { //  Exit from Data screen
+            if (ViewGpsBack())
+                return; // B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): the GPS page's OK - Telemetry opened it (ViewReturn.h)
             SendCommand(pRXSetupView);
             CurrentView = RXSETUPVIEW;
             UpdateModelsNameEveryWhere();
@@ -4671,13 +4714,8 @@ FASTRUN void ButtonWasPressed()
             // Look(WhichPage);
             // Look(SavedCurrentView);
 
-            if (InStrng(LOG, TextFileName))
-            {
-                CurrentView = DATAVIEW;
-                SavedCurrentView = DATAVIEW;
-                strcpy(WhichPage, pDataView);
-                //  Look(WhichPage);
-            }
+            ViewViewerOk(WhichPage); // B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): (a log's three lines stood here: Telemetry) a log
+                                     // opened from the Model menu goes back there; Help goes back to the page that asked, after "Files" too (ViewReturn.h)
             // Get page name to which to return
 
             SendCommand(WhichPage); // this sends nextion back to last screen
@@ -4737,7 +4775,8 @@ FASTRUN void ButtonWasPressed()
 
             if (CurrentView == LOGVIEW)
             {
-                GotoFrontView(); // otherwise it goes round for ever ... might fix later
+                ViewViewerToItself(); // (it was GotoFrontView(): "otherwise it goes round for ever ... might fix later") B216: the front page still - but Help
+                                      // asked on a log shows that log again, once (ViewReturn.h)
             }
 
             if (CurrentView == CHOOSEIMAGEVIEW)
@@ -4748,8 +4787,8 @@ FASTRUN void ButtonWasPressed()
             }
             if (CurrentView == RXSETUPVIEW)
             {
-                SendCommand(pRXSetupView);
-                return;
+                ViewHelpBackModelMenu(WhichPage); // B216 (13 Dec 2026): (it was SendCommand(pRXSetupView)) the Model menu - but not over Batteries, which
+                return;                           // keeps the view of the page that opened it: Help on it came back to the Model menu (ViewReturn.h)
             }
             if (HelpTookRead)
             { // B19: a Rotorflight page was still reading when Help was tapped: what came went to a page not showing, and the
@@ -4775,6 +4814,14 @@ FASTRUN void ButtonWasPressed()
             // B43 (Malcolm, 6 Oct 2026: "on returning from help, it goes all the way back to the front screen, which it
             // should not do"): every other page stays where help was opened. The page has been sent back already, and the
             // screen gives it every value it had (the Rotorflight pages' included). Only an unknown view goes to the front.
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (16 Nov 2026: the page "ELRS settings" has a Help button): the page is kept, drawn again from what the module says
+            if (CurrentView == ELRSVIEW)
+            {
+                ElrsViewBack();
+                ClearText();
+                return;
+            }
+#endif
             if (CurrentView > 0 && CurrentView < 90)
             {
                 ClearText();
@@ -5170,39 +5217,7 @@ FASTRUN void ButtonWasPressed()
             strcpy(Prompt, overwr);
             strcat(Prompt, ModelName);
             strcat(Prompt, ques);
-            if (GetConfirmation(pModelsView, Prompt))
-            {
-                SendCommand(ProgressStart);
-                DelayWithDog(10);
-                SendValue(Progress, 5);
-                DelayWithDog(10);
-                if (InStrng(ModExt, SingleModelFile) == 0)
-                    strcat(SingleModelFile, ModExt);
-                SingleModelFlag = true;
-                SendValue(Progress, 10);
-                DelayWithDog(10);
-                CloseModelsFile();
-                ReadOneModel(1);
-                SendValue(Progress, 50);
-                DelayWithDog(10);
-                SingleModelFlag = false;
-                CloseModelsFile();
-                SendValue(Progress, 75);
-                DelayWithDog(10);
-                MarkBackedUp = true; // B170: restored = as its file: the mark follows
-                SaveAllParameters();
-                MarkBackedUp = false;
-                CloseModelsFile();
-                UpdateModelsNameEveryWhere();
-                SendValue(Progress, 100);
-                DelayWithDog(10);
-                SendCommand(ProgressEnd);
-                DisplayModelImage();
-                if (FileError)
-                    ShowFileErrorMsg();
-                DelayWithDog(150); // ClaudeFix-14-7-2026 let the display finish the image redraw before the big list command
-                LoadModelSelector();
-            }
+            RestoreFileIntoModel(Prompt); // (B216: the question and the work, word for word as they stood here - in a routine of their own, asked from the backups' list too)
             ClearText();
             // Look1("Importing model file: "); //here import.
             // Look(SingleModelFile);
@@ -5728,6 +5743,7 @@ FLASHMEM __attribute__((noinline)) void CalibrationAbandon()
 void GotoFrontView()
 {
     char FrontView_Connected[] = "Connected";
+    ViewCallClear(); // B216 (ViewReturn.h): the front page - no page is waiting to be gone back to
     if (CurrentView != FRONTVIEW && !FrontReasonLogged)
     { // B177/B178: EVERY front page from another page leaves a line (B172 names four ways, this the rest): the page left, the
       // screen's last three commands with their ages (f framed, u unframed), where the finger last lifted (the screen's
@@ -5816,6 +5832,219 @@ void GotoFrontView()
 }
 
 /************************************************************************************************************/
+// B216 (Malcolm, 14 Dec 2026: "as I select a model on the left, let's scroll the backups side so that the backup of the selected model is
+// automatically selected"). The Models page's right-hand list goes to the file whose name is the one a backup of this model is first given
+// (GetDefaultFilename's rule: the name's first eight characters over 32, in capitals, and ".MOD"). No such file (never backed up, or the
+// backup was given another name): the list stays where it is. Only the list's row and the file name's box are written: nothing is read from
+// the card, nothing loaded.
+FLASHMEM static void ShowBackupOfThisModel()
+{
+    char want[13];
+    uint8_t n = 0;
+    for (uint8_t j = 0; n < 8 && (uint8_t)ModelName[j] >= 32; ++j)
+        if ((uint8_t)ModelName[j] > 32)
+            want[n++] = toUpperCase(ModelName[j]);
+    if (!n)
+        return;
+    strcpy(want + n, ".MOD");
+    for (int f = 0; f < ExportedFileCounter && f < 150; ++f)
+    {
+        uint8_t k = 0;
+        while (k < 12 && want[k] && toUpperCase(TheFilesList[f][k]) == want[k])
+            ++k;
+        if (want[k] || (k < 12 && (uint8_t)TheFilesList[f][k] > 32))
+            continue; // not this one (or a longer name that begins the same)
+        if (f != FileNumberInView)
+        {
+            SendValue((char *)"Mfiles", f);
+            FileNumberInView = f;
+            ShowFileNumber();
+            LastFileInView = FileNumberInView;
+        }
+        return;
+    }
+}
+// B216: '< Restore <' - the question, and the chosen file (SingleModelFile) copied into the memory in use. The lines are the ones that stood in the
+// page's own word "Import" (ButtonWasPressed), moved here whole: the backups' list asks the same question for a backup of no memory (below).
+FLASHMEM void RestoreFileIntoModel(char *Prompt)
+{
+    char ModExt[] = ".MOD";
+    char ProgressStart[] = "vis Progress,1";
+    char ProgressEnd[] = "vis Progress,0";
+    char Progress[] = "Progress";
+    if (GetConfirmation(pModelsView, Prompt))
+    {
+        SendCommand(ProgressStart);
+        DelayWithDog(10);
+        SendValue(Progress, 5);
+        DelayWithDog(10);
+        if (InStrng(ModExt, SingleModelFile) == 0)
+            strcat(SingleModelFile, ModExt);
+        SingleModelFlag = true;
+        SendValue(Progress, 10);
+        DelayWithDog(10);
+        CloseModelsFile();
+        ReadOneModel(1);
+        SendValue(Progress, 50);
+        DelayWithDog(10);
+        SingleModelFlag = false;
+        CloseModelsFile();
+        SendValue(Progress, 75);
+        DelayWithDog(10);
+        MarkBackedUp = true; // B170: restored = as its file: the mark follows
+        SaveAllParameters();
+        MarkBackedUp = false;
+        CloseModelsFile();
+        UpdateModelsNameEveryWhere();
+        SendValue(Progress, 100);
+        DelayWithDog(10);
+        SendCommand(ProgressEnd);
+        DisplayModelImage();
+        if (FileError)
+            ShowFileErrorMsg();
+        DelayWithDog(150); // ClaudeFix-14-7-2026 let the display finish the image redraw before the big list command
+        LoadModelSelector();
+    }
+}
+// B216 (Malcolm, 14 Dec 2026: "Can we do it the other way round too? Scrolling backups on the right automatically scrolls the model selection on
+// the left to that model - if it exists. If none exists then no scroll on left but after 2 seconds a message"). THE OTHER WAY ROUND.
+//  - Each memory's file name (the same rule: eight characters, capitals) is noted while the page's list of models is built (LoadModelSelector reads
+//    every name for it anyway): nothing more is read from the card. A memory "Not in use" has none.
+//  - The pilot moves the right-hand list (its row differs from the last look's, half a second before; never the page's first look, never a row
+//    this board wrote itself): a memory of that name - the one chosen now if it has it, else the first - is chosen on the left, and loaded as a
+//    finger on the left list loads it, behind the same question (CheckModelName: is this still the screen the page was drawn on).
+//  - NOT WITH A MODEL CONNECTED (the page is then open only behind "Open Models anyway?"): looking through the backups must not change the model
+//    that flies. The left list stays, and nothing is said.
+//  - No memory of that name: two seconds on that file, and the page says so in a strip of its own over the model's name (bmsg; six seconds, or
+//    until a list moves). No box: nothing waits.
+DMAMEM static char ModelFileKey[MAXMODELNUMBER][9];
+static bool ModelFileKeysKnown = false;
+FLASHMEM static void FileKeyOfName(char *key, const char *name) // (as GetDefaultFilename and ShowBackupOfThisModel count the characters)
+{
+    uint8_t n = 0;
+    for (uint8_t j = 0; n < 8 && (uint8_t)name[j] >= 32; ++j)
+        if ((uint8_t)name[j] > 32)
+            key[n++] = toUpperCase(name[j]);
+    key[n] = 0;
+}
+FLASHMEM void NoteModelFileKey(int model, const char *name) // LoadModelSelector, for each memory it lists
+{
+    if (model < 1 || model >= MAXMODELNUMBER)
+        return;
+    if (strcmp(name, "Not in use") == 0)
+        ModelFileKey[model][0] = 0;
+    else
+        FileKeyOfName(ModelFileKey[model], name);
+    ModelFileKeysKnown = true;
+}
+// The memory whose backup the file in this row is: "now" if it is one of them, else the first; 0 when there is none (or the names are not known).
+FLASHMEM static int ModelOfBackupFile(int row, int now)
+{
+    char key[9];
+    uint8_t n = 0;
+    if (!ModelFileKeysKnown || row < 0 || row >= ExportedFileCounter || row >= 150)
+        return 0;
+    while (n < 8 && (uint8_t)TheFilesList[row][n] > 32 && TheFilesList[row][n] != '.')
+    {
+        key[n] = toUpperCase(TheFilesList[row][n]);
+        ++n;
+    }
+    key[n] = 0;
+    if (!n || TheFilesList[row][n] != '.')
+        return 0; // (a name of more than eight characters before its dot is no memory's)
+    if (now >= 1 && now < MAXMODELNUMBER && strcmp(ModelFileKey[now], key) == 0)
+        return now;
+    for (int m = 1; m < MAXMODELNUMBER; ++m)
+        if (strcmp(ModelFileKey[m], key) == 0)
+            return m;
+    return 0;
+}
+FLASHMEM static bool BackupMayChooseModel() { return !SticksModeMustStay(); } // (MenuOptions.h: a model is connected - by LDRC, or by the module)
+static uint32_t BkLookAt = 0, BkMsgDue = 0, BkMsgShown = 0; // (the last look at the lists; the message due / shown at: 0 = not)
+static int BkLookRow = -1, BkMsgRow = -1;
+// A LIST THE PILOT CHOSE BY HAND IS NOT MOVED BY THE OTHER FOR FIFTEEN SECONDS: or a backup could never be restored into ANOTHER memory (choose the
+// memory, and the files' list goes to its own backup; choose the file, and the memories' list goes to the file's own memory). Two choices made
+// one after the other - a file and a memory, in either order - both stand, and '< Restore <' copies that file into that memory.
+#define BK_HAND_HOLDS_MS 15000 // (Malcolm, 14 Dec 2026: "If left is scrolled within 15 seconds of right being scrolled, the auto scrolling of backups is inhibited")
+static uint32_t BkLeftHandAt = 0, BkRightHandAt = 0; // (when the pilot's finger last chose in each list: 0 = not since the page came up)
+FLASHMEM static bool BkHeld(uint32_t at, uint32_t now) { return at && (uint32_t)(now - at) < BK_HAND_HOLDS_MS; }
+FLASHMEM static void BackupMessageOff()
+{
+    BkMsgDue = 0;
+    if (!BkMsgShown)
+        return;
+    BkMsgShown = 0;
+    SendCommand((char *)"vis bmsg,0");
+}
+// B216 (Malcolm, the same evening: "on not found we might scroll to first 'not yet in use' place and offer 'restore now?'"). The backup of no
+// memory, two seconds chosen: the first memory "Not in use" is chosen on the left and loaded, as a finger there loads it, and the question is
+// asked - Yes restores the file into it ('< Restore <' itself, RestoreFileIntoModel), No leaves the empty memory chosen and the file chosen.
+// false, and the strip says it instead: no memory is free (or: a model is connected - no question waits then, and no memory is changed - though
+// with one connected the two seconds are never begun; the names are not known; the screen is not the one this page was drawn on).
+// (Malcolm, the same evening, on TEST 61: "it often offers to restore into a not in use location but occasionally issues a message ... I'm not
+// sure why both responses are possible". The strip was also said when he had chosen a memory by hand in the fifteen seconds before - "he means
+// that one". ONE ANSWER NOW: a backup of no memory always brings the offer. To put it over a memory in use: Cancel, choose that memory - the file
+// stays chosen, held afresh from the answer - and press '< Restore <'.)
+FLASHMEM static bool BackupOfferRestore(uint32_t now)
+{
+    char Prompt[60];
+    char name[13];
+    uint8_t n = 0;
+    int free = 0;
+    if (!ModelFileKeysKnown || !BackupMayChooseModel() || BkMsgRow < 0 || BkMsgRow >= ExportedFileCounter)
+        return false;
+    for (int m = 1; m < MAXMODELNUMBER && !free; ++m)
+        if (!ModelFileKey[m][0])
+            free = m;
+    if (!free)
+        return false;
+    while (n < 12 && (uint8_t)TheFilesList[BkMsgRow][n] > 32 && (uint8_t)TheFilesList[BkMsgRow][n] < 127)
+    {
+        name[n] = toUpperCase(TheFilesList[BkMsgRow][n]);
+        ++n;
+    }
+    name[n] = 0;
+    if (!n)
+        return false;
+    if (free != ModelNumber)
+    {
+        if (ScreenSessionCheck() != 0)
+            return false;
+        SendValue((char *)"MMems", free - 1);
+        ModelNumber = free;
+        ReadOneModel(ModelNumber);
+        SendText((char *)"modelname", ModelName);
+        LastModelLoaded = ModelNumber;
+        UpdateModelsNameEveryWhere();
+        DisplayModelImage();
+    }
+    if (strcmp(ModelName, "Not in use") != 0)
+        return false; // (the list is older than the card: that memory is in use after all - nothing is written over)
+    strcpy(SingleModelFile, name);
+    snprintf(Prompt, sizeof(Prompt), "Restore %s into memory %d now?", name, free);
+    RestoreFileIntoModel(Prompt);
+    BkLookAt = millis(); // (the question took its time: the looks go on from here, on the same row ...)
+    BkLookRow = BkMsgRow;
+    BkRightHandAt = BkLookAt | 1; // (... and the file stays the pilot's choice for fifteen seconds more: a memory chosen now does not move it)
+    BkLeftHandAt = 0;
+    return true;
+}
+FLASHMEM static void BackupMessageNow(uint32_t now)
+{
+    if (BkMsgDue && (int32_t)(now - BkMsgDue) >= 0)
+    {
+        BkMsgDue = 0;
+        if (FileNumberInView == BkMsgRow && !BackupOfferRestore(now))
+        {
+            SendText((char *)"bmsg", (char *)"No memory is free. Choose one to replace, then press Restore.");
+            SendCommand((char *)"vis bmsg,1");
+            BkMsgShown = now | 1;
+        }
+    }
+    else if (BkMsgShown && (uint32_t)(now - BkMsgShown) > 6000)
+        BackupMessageOff();
+}
+/************************************************************************************************************/
 bool CheckModelName()
 { // In ModelsView, this function checks correct name is displayed.
   // it returns true if it has changed
@@ -5832,19 +6061,53 @@ bool CheckModelName()
         return false; // (the eleventh review: nor while a page's marker is still awaited - the page is not known to be up)
 
     {
-        const uint32_t mm = GetValue(MMems), mf = GetValue(Mfiles);
+        uint32_t mm = GetValue(MMems);
+        const uint32_t mf = GetValue(Mfiles);
         if (mm == 65535 || mf == 65535)   // B156: a reply that never came is not a model number
             return false;
         if (ScreenPageId != 0xFF && ScreenPageId != SCREEN_MODELS_PAGE)
             return false; // B211 (the eleventh review): ... and the page's number is looked at AGAIN - it may have been learned only with these answers (the
                           // opening work overtaken by the front page: asked above while the number was not yet known, answered by the front page)
+        int follow = 0; // B216: the memory the right-hand list asks for
+        { // B216: THE OTHER WAY ROUND (above) - the pilot moved the right-hand list
+            const uint32_t now = millis();
+            const bool looked = BkLookRow >= 0 && (uint32_t)(now - BkLookAt) < 1500; // (the look before this one was the page's own, half a second ago)
+            const bool moved = looked && (int)mf != BkLookRow;
+            if (!looked || moved || mm + 1 != LastModelLoaded)
+                BackupMessageOff(); // (a page opened afresh, or a list moved: what was said, or was about to be, is of another moment)
+            if (!looked)
+                BkLeftHandAt = BkRightHandAt = 0; // (a page opened afresh)
+            if (moved)
+                BkRightHandAt = now | 1;
+            if (looked && mm + 1 != LastModelLoaded)
+                BkLeftHandAt = now | 1;
+            BkLookAt = now;
+            BkLookRow = (int)mf;
+            if (moved && mm + 1 == LastModelLoaded && BackupMayChooseModel())
+            {
+                const int m = ModelOfBackupFile((int)mf, (int)mm + 1);
+                if (m == 0)
+                {
+                    BkMsgDue = (now + 2000) | 1;
+                    BkMsgRow = (int)mf;
+                }
+                else if (m != (int)mm + 1 && !BkHeld(BkLeftHandAt, now)) // (a memory just chosen by hand stays: above)
+                {
+                    follow = m;
+                    mm = (uint32_t)(m - 1); // (the question below is asked for it, as for a row the pilot's finger chose)
+                }
+            }
+        }
         if (mm + 1 != LastModelLoaded && ScreenSessionCheck() != 0)
             return false; // B211 (the eighth review): ANOTHER ROW, and no button was pressed. Before another model is loaded for it, the screen must be the
                           // one this page was drawn on (Nextion.h ScreenSessionCheck): one that has started again unnoticed shows the page as the card
                           // has it - row 0 - and model 1 was loaded by itself
+        if (follow)
+            SendValue(MMems, follow - 1); // B216: the left list shows the memory that is about to be loaded
         ModelNumber = mm + 1;
         FileNumberInView = mf;
     }
+    BackupMessageNow(millis()); // B216
     if (FileNumberInView != LastFileInView)
     {
         ShowFileNumber();
@@ -5862,6 +6125,9 @@ bool CheckModelName()
         LastModelLoaded = ModelNumber;
         UpdateModelsNameEveryWhere();
         DisplayModelImage();
+        if (!BkHeld(BkRightHandAt, millis())) // (a file just chosen by hand stays: above)
+            ShowBackupOfThisModel(); // B216: the right-hand list follows the model
+        BkLookRow = FileNumberInView; // (... and that row is this board's own writing, not the pilot's finger)
         return true;
     }
     ClearText();
@@ -6296,6 +6562,9 @@ void FASTRUN ManageTransmitter()
     SubTrimPoll();     // B211: the Sub-trim page - a word not kept for want of room: the page written out again (Trims.h; no question, no wait)
     BankListenPoll();  // B211: "Listen" on the Bank names page - the names said one at a time, nothing waits
     ConnectedSayPoll(); // 4 Dec 2026: "Connected", owed behind "Model memory found" when the connection came inside a wait (above GreenLedOn)
+#ifdef ELRS_TEST
+    ElrsAmsPoll();     // (AMS for ELRS models, 24 Nov 2026) a receiver that obeys another number has been asked which: its memory is loaded here and nowhere else (ElrsCrsf.h)
+#endif
 
     if (RightNow - LastTimeRead >= 1000)
     { // Only once a second for these..
@@ -6312,6 +6581,9 @@ void FASTRUN ManageTransmitter()
         SdHealthTick(); // ClaudeFix-8-12-2026: the card's health looked at once a second, whoever used it; a fault said on the front page
         SdFaultBox();   // ... and once in a box, on the front page with nothing that may fly
         FlightStampTick(); // (11 Nov 2026) while flying, the stamp a restart in flight is known by (FlightGuard.h)
+#ifdef ELRS_TEST
+        ElrsFlightSecond(); // (7 Dec 2026) an ELRS model's end-of-flight summary: its figures, once a second (ElrsCrsf.h; in flash)
+#endif
 #ifdef ELRS_TEST
         if (!(BoundFlag && ModelMatched) && !RadiosMustBeOff() && !(!SafetyIsDefined() && ElrsFlies())) // (the seventeenth review: FlightGuard.h LogMustWait's own rule)
 #else

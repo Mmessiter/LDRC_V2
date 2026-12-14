@@ -1403,6 +1403,7 @@ ASKERS = {
     'RenameFile': "two questions of different things, each looked at by itself: the file's name on the list (no answer: nothing is done), then the new name typed into the question (GetBackupFilename: no answer is no name)",
     'BuddyChViewEnd': OLDER, 'EndAudioVisualView': OLDER, 'EndBuddyView': OLDER, 'EndReverseView': OLDER, 'OptionView2Start': OLDER,
     'OptionView3End': OLDER, 'ReadDualRatesFromScreen': OLDER, 'SystemPage1End': OLDER,
+    'ReadModelNoteBox': "B216, the model's note: the first box only says whether this page file HAS the second (1; an older page's answer, or none, is not 1: nothing is asked or taken); the note is taken only when its own box answered, and nothing else is written here",
 }
 def kl_loops(body):
     """the bodies of a routine's for and while loops: (from, to)"""

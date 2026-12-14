@@ -1,7 +1,8 @@
 Batteries: tell the transmitter which batteries you use.|
 It needs this for the percentage left and the voltage per cell.|
 Touch a choice: it is saved at once.|
-'OK' goes back to Transmitter setup.||
+'OK' goes back to the page that opened this one:|
+Transmitter setup or 'Model setup'.||
 'Model battery': 2S to 6S or 12S LiPo, for the model now loaded.|
 Its name is at the top left. Each model keeps its own.|
 'Transmitter battery': 2 cells, LiFePO4 or LiPo / Li-ion.|

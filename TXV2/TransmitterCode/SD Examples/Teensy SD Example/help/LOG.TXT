@@ -7,7 +7,11 @@ Drag the text up or down to scroll.|
 model connected it says 'Switch it off to see the files.'|
 No log yet today? Then it says so: a log begins when a model|
 connects. Press 'Files' to read another day.|
-'OK' goes to the 'Telemetry' page.||
+'OK' goes back to 'Model setup'.||
+SHOW ALL / SHOW LESS (top left):|
+The log shows the flight's own lines. 'Show all' adds the|
+workshop's lines, used to find faults. 'Show less' hides them|
+again. Nothing is removed from the file either way.||
 WHAT IT RECORDS:|
 Connections, disconnections and gaps in the radio link.|
 Which model memory was found, and bank and rate changes.|

@@ -1382,6 +1382,10 @@ FLASHMEM bool GetConfirmation(char *goback, char *Prompt) // (B211: the question
     const uint16_t mine = NextPageMark();
     SendCommand(GoPopupView);
     if (QuestionIsUp(mine))
+        SendText((char *)"b0", (char *)"OK"); // B216 (14 Dec 2026, Malcolm: "Save where it should say OK"): the screen keeps every text written to a page and shows it
+    if (QuestionIsUp(mine))                   // again at the page's next visit, so after one "Save them now?" every later box said Save / Discard until a restart
+        SendText((char *)"b1", (char *)"Cancel");
+    if (QuestionIsUp(mine))
         SendText(Dialog, Prompt);
     GetYesOrNo(mine);
     const bool yes = Confirmed[0] == 'Y', over = QuestionOvertaken, closed = QuestionClosedItself;
@@ -1444,6 +1448,8 @@ FLASHMEM void MsgBox(char *goback, char *Prompt)
     SendCommand(GoPopupView);
     if (QuestionIsUp(mine))
         SendCommand(NoCancel);
+    if (QuestionIsUp(mine))
+        SendText((char *)"b0", (char *)"OK"); // B216: (as GetConfirmation: not the "Save" a question before it left on the screen)
     if (QuestionIsUp(mine))
         SendText(Dialog, Prompt);
     GetYesOrNo(mine);

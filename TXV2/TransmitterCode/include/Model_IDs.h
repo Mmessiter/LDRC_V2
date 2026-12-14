@@ -21,6 +21,7 @@ FLASHMEM void CheckAllModelIds()
     uint8_t DuplicatesCount = 0, InUse = 0, Stored = 0;
     uint32_t SavedModelNumber = ModelNumber;
 
+    ViewCallPush(IDCHECKVIEW, CurrentView); // B216 (ViewReturn.h): the report's OK goes back to the page that asked for it (the Models page, or Model IDs)
     SendCommand(GoIDview);
     CurrentView = IDCHECKVIEW;
     for (ModelNumber = 1; ModelNumber < MAXMODELNUMBER - 1; ++ModelNumber)
@@ -196,6 +197,16 @@ FLASHMEM void DisplayTransmitterID()
 }
 FLASHMEM void StartModelIDView()
 {
+    // B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): this is the Model menu's "Model IDs" button AND the OK of the ID check
+    // report. The report asked for from the Models page goes back to the Models page (not opened - "Open Models anyway?" answered No: this page, as
+    // before). Opened from the Model menu, this page's own OK goes back there.
+    if (CurrentView == IDCHECKVIEW)
+    {
+        if (ViewReturnFrom(IDCHECKVIEW))
+            return;
+    }
+    else
+        ViewCallPush(MODELIDVIEW, CurrentView);
     SendCommand((char *)"page IDsStartView");
     CurrentView = MODELIDVIEW;
     SendText((char *)"t1", ModelName);
@@ -206,7 +217,8 @@ FLASHMEM void StartModelIDView()
 // *********************************************************************************************************************************/
 FLASHMEM void EndModelIDView()
 {
-    GotoFrontView();
+    if (!ViewReturnFrom(MODELIDVIEW)) // B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): the Model menu, when it opened this page
+        GotoFrontView();
 }
 
 #endif // MODEL_IDS_H

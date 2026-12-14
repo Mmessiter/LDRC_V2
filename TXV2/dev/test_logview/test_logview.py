@@ -59,11 +59,15 @@ void ShowLogFileNew(uint16_t LinesCounter); uint16_t ReadAFewLines(); void LogVI
 void SendOtherValue(char *nbox, int value); int GetIntFromTextIn(uint8_t offset); void SendText(char *tbox, char *NewWord);
 void SendText1(char *tbox, char *NewWord); void SendCommand(char *tbox); int InStrng(char *text1, char *text2);
 void DelayWithDog(uint32_t HowLong); File OpenTextFileForReading(); void KickTheDog(); void CloseLogFile(); void ClearFilesList(); void MakeTextFileName(); void NoteLogOpener(const char *what);
+struct FakeEeprom { uint8_t m[4284]; uint8_t read(int a) { return m[a]; } void write(int a, uint8_t v) { m[a] = v; } }; extern FakeEeprom EEPROM;   // (B216: LogDetail.h - the choice "Show all" is set here, so the viewer copies every line as it always did; the simple log has dev/test_logdetail)
+bool SticksModeMustStay(); bool LogMustWait();
+void ViewCallPush(uint8_t page, uint8_t caller);   // (B216, the second batch: ViewReturn.h - the log's opener noted for its OK; dev/test_viewreturn/test_viewreturn_rf.py runs the real one)
 '''
 
 PROG = r'''
 #include "1Definitions.h"
 #include "LogFilesDisplay.h"                            // the real one, copied beside this file
+FakeEeprom EEPROM = [] { FakeEeprom e; memset(e.m, 0xFF, sizeof e.m); e.m[4250] = 0xD7; return e; }(); bool SticksModeMustStay() { return false; } bool LogMustWait() { return false; }
 FakeFs fs; FakeSd SD; int Previous_Current_Y = 0, Max_Y = 666, CurrentView = 0; bool LogFileOpen = false, ReadingaFile = false;
 File LogFileNumber; char TextFileName[40] = ""; char pLogView[] = "page LogView";
 static int checks = 0, fails = 0;
@@ -94,6 +98,7 @@ void SendOtherValue(char *nbox, int value) {
 int GetIntFromTextIn(uint8_t offset) { return offset == 4 ? boxY : offset == 8 ? boxMax() : 0; }   // the release: val_y then maxval_y
 int InStrng(char *text1, char *text2) { return strstr(text2, text1) != nullptr; }
 void DelayWithDog(uint32_t) {} void KickTheDog() {} void ClearFilesList() {} void MakeTextFileName() {} void NoteLogOpener(const char *) {}   // (B163)
+void ViewCallPush(uint8_t, uint8_t) {}   // (B216, the second batch)
 File OpenTextFileForReading() { File f = SD.open("/log/SOURCE", FILE_READ); if (f) LogFileOpen = true; return f; }
 void CloseLogFile() { if (LogFileOpen) LogFileNumber.close(); LogFileOpen = false; }
 
@@ -217,6 +222,7 @@ with tempfile.TemporaryDirectory() as d:
     open(os.path.join(d, 'Arduino.h'), 'w').write('#pragma once\n#include <cstdint>\n#include <cstring>\n')
     open(os.path.join(d, '1Definitions.h'), 'w').write(FAKE_DEFS)
     open(os.path.join(d, 'LogFilesDisplay.h'), 'w').write(open(HDR, encoding='utf-8', errors='replace').read())
+    open(os.path.join(d, 'LogDetail.h'), 'w').write(open(os.path.join(os.path.dirname(HDR), 'LogDetail.h'), encoding='utf-8', errors='replace').read())   # B216
     open(os.path.join(d, 't.cpp'), 'w').write(PROG)
     r = subprocess.run(['clang++', '-std=c++17', '-O1', '-Wall', '-Wno-unused-function', '-Wno-format-truncation', '-I', d, '-o', os.path.join(d, 't'), os.path.join(d, 't.cpp')], capture_output=True, text=True)
     if r.returncode: sys.exit(r.stdout + r.stderr)

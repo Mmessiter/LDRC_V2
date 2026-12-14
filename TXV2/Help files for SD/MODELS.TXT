@@ -2,8 +2,9 @@ Choose a model to fly. Back up, restore, send and receive them.||
 TO CHOOSE A MODEL:|
 Touch it in 'Models loaded', then press 'OK'.|
 Its picture and name show in the middle.|
-'OK' goes to the front screen. If you chose another model, it|
-asks first: 'OK' takes the new one, 'Cancel' keeps the old one.||
+'OK' goes back to 'Model setup'. If you chose another model, it|
+asks first: 'OK' takes the new one and goes to the front screen,|
+'Cancel' keeps the old one.||
 MODELS LOADED (LEFT):|
 The 90 model memories. Each name ends with its number:|
 in round brackets, like (3), when its receiver ID is stored;|
@@ -39,6 +40,17 @@ model on two transmitters, the later time is the newer one.|
 (Each transmitter uses its own clock: keep both right.)|
 'File error!' flashes when a file could not be written or read,|
 or when a new file name is too long.||
+THE TWO LISTS FOLLOW EACH OTHER:|
+Choose a model on the left: the right list goes to its backup|
+file, if it has one of its own name. Choose a file on the|
+right: the left list goes to its model. (Not with a model|
+connected: then the left list stays.)|
+A file of no model memory: after two seconds the first|
+memory 'Not in use' is chosen, and you are asked whether to|
+restore the file into it now. 'Cancel' changes nothing.|
+To restore a file into ANOTHER memory: choose the file|
+('Cancel' if asked), then the memory, within 15 seconds.|
+Both choices then stay: press '< Restore <'.||
 Back up each model once it is set up well. It is the backup file|
 that is sent, so press '> Backup >' before you send a model.||
 TO SEND A MODEL TO ANOTHER TRANSMITTER:|

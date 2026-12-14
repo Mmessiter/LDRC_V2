@@ -67,6 +67,7 @@ FASTRUN bool CheckTXVolts()
 
 /*********************************************************************************************************************************/
 
+bool RadiosMustBeOff(); // (FlightGuard.h, below this file)
 FASTRUN bool CheckRXVolts()
 {
     static bool RXWarningFlag = false;
@@ -119,6 +120,13 @@ FASTRUN bool CheckRXVolts()
             SendText(FrontView_RXBV, (char *)" ");
             SendValue(JRX, 0);
         }
+        // B215: A "LOW" THAT NO READING STANDS BEHIND IS TAKEN DOWN - ON THE GROUND ONLY. The flag was written only behind a reading above
+        // 0 V, and so outlived its connection: a flight ended on a low pack, then a model with no pack at all (a flight controller on USB:
+        // its readings are 0 V) or the next connection's first look, and "Stop flying" was said of a pack that is not there. Here no
+        // reading stands (none has come in this connection, or the last one said 0 V). WHILE THE MODEL MAY FLY NOTHING CHANGES: the flag
+        // stays as it is, so a low pack is warned of through a fade of the link exactly as before - no warning is held back or made later.
+        if (!RadiosMustBeOff())
+            RXWarningFlag = false;
     }
     SimplePing();
     return RXWarningFlag;
@@ -134,6 +142,88 @@ char *Hours_Mins_Secs(uint32_t total_seconds, char *buffer, size_t buflen)
 }
 /*********************************************************************************************************************************/
 
+#ifdef ELRS_TEST
+// ---- (x26, 26 Nov 2026) TEST BUILDS ONLY: "STOP FLYING" THE MOMENT THE FLIGHT PACK IS PULLED -----------------------------------
+// The bench of TEST 28: the pack unplugged on the bench, and "Stop flying" was said at once. The model's last reading came as its
+// voltage fell (3.21 V a cell - one reading, then nothing), and the first low look warns at once of whatever reading was the last
+// to come: nothing is smoothed, for an LDRC model or an ELRS one.
+// THE RULE, ON THE GROUND ONLY (RadiosMustBeOff() not so: the safety on - or, with no safety switch, the motor switch off): the
+// first warning of a low model battery waits for a SECOND low look whose reading is a NEW one - one that has come since the first
+// look (RXVoltsReadings, counted where a reading comes in: transceiver.h, item 5). Two looks a second apart at the same stored
+// figure prove nothing. A pack that was pulled sends no second reading above 2 V a cell; one that is really low sends it within
+// the second, and is warned of one look later than before.
+// IN THE AIR NOTHING CHANGES FOR AN LDRC MODEL (26 Nov; taken away on 3 Dec; B215 after its review: so again - see RxLowBelieved): whenever
+// the radios must be off the look's word goes through as it is, in that pass - and a warning that waited on the ground is given at the
+// first look in the air. For a model flown by the ELRS module the rule holds in the air too (3 Dec). Once a low pack has been warned of nothing waits again until a
+// look finds it not low (or the model not connected: CheckBatteryStates then asks nothing). The transmitter's own battery is not
+// touched by any of this.
+struct RxLowWait
+{
+    bool waits = false;    // a first low look was made on the ground: its warning waits for a new reading
+    bool believed = false; // this low spell has been warned of, or was seen while the model may fly: nothing waits
+    uint16_t at = 0;       // how many readings had come by that first low look
+    // One look. low: what CheckRXVolts says; mayFly: RadiosMustBeOff(); readings: RXVoltsReadings. True: warn (as before x26).
+    bool look(bool low, bool mayFly, uint16_t readings)
+    {
+        if (!low)
+            return waits = believed = false;
+        if (mayFly || believed)
+        {
+            waits = false;
+            return believed = true;
+        }
+        if (!waits)
+        {
+            waits = true;
+            at = readings;
+            return false;
+        }
+        if (readings == at)
+            return false; // the same reading as at the first look: nothing new has come from the model
+        waits = false;
+        return believed = true;
+    }
+};
+static RxLowWait RxLowWaiting;
+bool RadiosMustBeOff(); // (FlightGuard.h, below this file)
+bool SafetyIsDefined();
+// One look, from CheckBatteryStates (once a second). In flash: nothing of it stands in the fast memory but its call.
+FLASHMEM __attribute__((noinline)) bool RxLowBelieved(bool low)
+{
+    const bool waited = RxLowWaiting.waits;
+    // 3 Dec 2026, Malcolm: "Low voltage warning only after second low reading in all cases." Until today the rule was the ground's alone: whenever
+    // the model may fly (RadiosMustBeOff) the first low look warned at once, and a warning that had waited on the ground was given at the first look
+    // in the air. NOW THE SAME EVERYWHERE, for an LDRC model and an ELRS one: the first warning of a low spell waits for a second low look whose
+    // reading is a NEW one. THE COST, told to him: in the air "Stop flying" comes one reading later - within the second for an LDRC model, some five
+    // seconds for an ELRS one (its telemetry's pace) - and a reading that is low once and not low at the next look is never warned of.
+    // (The rule's own word for "at once" - look()'s mayFly - is kept, and proved with it; nothing hands it "true" any more.)
+    // B215 (the independent review, S1): ... BUT AN LDRC MODEL IN THE AIR IS WARNED EXACTLY AS B214 WARNED IT - at the first low look. Every
+    // pilot of the public release flies LDRC, and against B214 the rule above cost him a second, and the whole warning of a pack that is low
+    // under load at one look and not at the next (how a pack first goes low). The rule's own reason is the ground's: a pack PULLED sends one
+    // falling reading (x26, 26 Nov). So look() is handed its "may fly" again - for LDRC's link, while the radios must be off (the safety off;
+    // with no safety switch the motor switch on). The second-reading rule stands on the ground for every model, and everywhere for a model
+    // flown by the ELRS module (ElrsCarries: its telemetry is the rule's own bench, and it has no B214 to be measured against).
+    const bool believed = RxLowWaiting.look(low, RadiosMustBeOff() && !ElrsCarries(), RXVoltsReadings);
+    if (low && !believed)
+    {
+        WarningSound = BATTERYISLOW; // (CheckRXVolts chose the model's sound: if the transmitter's own battery is low just now, its warning keeps its own)
+        // (TEST 51's review, M2) ... AND ONLY WITH A FIGURE THAT IS A READING OF THIS CONNECTION: the figure is emptied where a connection ends
+        // (ElrsCrsf.h ElrsFlightOver) and CheckRXVolts' own "low" can outlive that connection (its flag is written only behind a reading) - the
+        // first look of the next connection, before any reading, would have said "0.00 V a cell". Only the line is held back: the wait, the
+        // sound chosen and what is returned are as they were. (B215: CheckRXVolts now takes that stale "low" down itself on the ground; this
+        // stays as the second lock - with the safety off the flag is kept on purpose, and this line is not written there anyway.)
+        if (!waited && RXVoltsPerCell >= 2 && SafetyIsDefined() && !RadiosMustBeOff())
+        {   // FOR THE BENCH, once for each wait - and only where a safety switch says "ground" (3 Dec 2026: and IS on - a wait may now begin in the air): no line is added to a card that may be in the air
+            char line[120], v[12];
+            dtostrf(RXVoltsPerCell, 2, 2, v);
+            snprintf(line, sizeof(line), PSTR("Model battery read low once (%s V a cell), on the ground: no warning unless a NEW reading says so too"), v);
+            LogText(line, strlen(line), true);
+        }
+    }
+    return believed;
+}
+#endif
+
 void CheckBatteryStates()
 {
     CRUMB(CRUMB_BATTERY);
@@ -147,6 +237,9 @@ void CheckBatteryStates()
     bool rxLow = (ModelMatched && Connected) ? CheckRXVolts() : false; // (10 Nov 2026, the code review: it was skipped while the TRANSMITTER
                                                                        // was low - the flight pack's 'Stop flying!' then never sounded, and the
                                                                        // front page's model battery froze. Asked second: when both are low, its sound wins)
+#ifdef ELRS_TEST // (x26) its first warning waits for a second low look at a NEW reading - 3 Dec 2026: on the ground AND in the air
+    rxLow = RxLowBelieved(rxLow);
+#endif
     if (txLow || rxLow)
     {
         if (!WasLow || Now - WarnTimer > 5000)
@@ -176,7 +269,11 @@ void CheckBatteryStates()
     {
         WasLow = false;
         BatteryWarningShown = false;
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x16): ... nor while it shows the red "POWER 25mW" (for a model without Rotorflight it was hidden again every second)
+        if (CurrentView == FRONTVIEW && !(RotorFlight_V && LedWasGreen) && !ElrsLowPowerShown())
+#else
         if (CurrentView == FRONTVIEW && !(RotorFlight_V && LedWasGreen)) // V1B B24: not while the box shows the ESC temperature (it blinked off once a second)
+#endif
             SendCommand(WarnOff);
         WarnTimer = Now;
     }
@@ -370,6 +467,11 @@ void PopulateDataView()
     }
 
     BuildValue(DataView_pps, PacketsPerSecond);
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x5): an ELRS model's nine boxes and their labels are the module's (ElrsCrsf.h ElrsDataViewBuild) - LDRC's lines skipped
+    const bool elrsBoxes = ElrsDataViewBuild();
+    if (!elrsBoxes)
+    {
+#endif
     BuildValue(DataView_lps, TotalLostPackets);
     BuildValue(DataView_Ls, GapLongest);
     BuildValue(DataView_Ts, RadioSwaps);
@@ -380,15 +482,26 @@ void PopulateDataView()
     BuildText(DataView_Gc, tempbuf);
     Hours_Mins_Secs(RX3TotalTime, tempbuf, sizeof(tempbuf));
     BuildText(RX3Time, tempbuf);
+#ifdef ELRS_TEST
+    }
+#endif
     snprintf(Max_Rotor_RPM, sizeof(Max_Rotor_RPM), "%" PRIu32 " RPM", Max_RotorRPM); // B13: bounded prints (10-byte buffers)
     BuildText(DataView_Alt, Max_Rotor_RPM);
     snprintf(ESC_Temperature, sizeof(ESC_Temperature), "%.1f C", ESC_Temp);
     snprintf(MAX_ESC_Temperature, sizeof(MAX_ESC_Temperature), "%.1f C", Max_ESC_Temp);
     BuildText(DataView_MaxAlt, MAX_ESC_Temperature);
     BuildText(DataView_Temp, ESC_Temperature);
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x5): built above for an ELRS model
+    if (!elrsBoxes)
+    {
+#endif
     snprintf(Vbuf, 7, "%" PRIu32, RXSuccessfulPackets);
     BuildText(DataView_Rx, Vbuf);
     BuildText(Sbs, Rx_type[Receiver_type]);
+#ifdef ELRS_TEST
+        ElrsDataViewUnhide(); // (x5: a box an ELRS model hid on this very page, shown now that LDRC's figure is in it)
+    }
+#endif
 
     SimplePing();
     SendCommand(NextionCommand); // takes about 3 ms to send all at once
@@ -463,7 +576,11 @@ void PopulateFrontView()
         SendText(FrontView_Connected, MsgBuddying);
     }
 
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x16): ... and so has the red "POWER 25mW" (the safety off on a range-check power, ElrsCrsf.h)
+    if (RotorFlight_V && LedWasGreen && !BatteryWarningShown && !CurrentWarningShownAt && !SafetyOffWarning && !ElrsLowPowerShown())
+#else
     if (RotorFlight_V && LedWasGreen && !BatteryWarningShown && !CurrentWarningShownAt && !SafetyOffWarning) // V1B B24: a battery warning has the box (B02: so has the current warning, for six seconds)
+#endif
     {
         char ESC_Temp_Buf[20];
         SendCommand((char *)"vis Warning,1");

@@ -8,6 +8,13 @@
 // THE WAY BACK: a page opened from the guide or from Check my setup comes back there - every Rotorflight page's OK ends in
 // RotorFlightStart, whose first look (RfHomeBack) is the place it was opened from (two deep: the guide, then a check's row).
 // A refusal that kept the page from opening puts its opener back at once (RfOpenFrom).
+// B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): THE SETTINGS PAGE IS AN OPENER TOO. "Calibrate ..." and "First-time basics ..."
+// are its buttons, and their OK went to the Rotorflight menu. The Settings page is noted here as their way back (RfFromSettings, where the page is
+// about to open), on the same two places the guide and the check use, so that ONE way back serves all three and the pages' own OKs - their "Save
+// now?", their waits, RfMenuFromPage - are not touched. The Settings page reads nothing from the flight controller: it is drawn from memory, by
+// the routine the menu's own button draws it with. Only Calibrate and the Basics pages go back to it: a note found under any other page is let
+// go, and that page's OK does what it did before. (The pages that READ the flight controller as they are drawn - the Governor, the PIDs, the
+// Rates - are no way back here: a read begun behind another page's save, with no pilot's tap between them, is a step of its own.)
 #include <Arduino.h>
 #include "1Definitions.h"
 #ifndef RF_TOOLS_H
@@ -52,11 +59,32 @@ FLASHMEM static void RfShowHome(uint8_t v, bool cameBack) // cameBack: from the 
     else if (v == CHECKVIEW) CheckShowAgain(cameBack);
     else ToolsShowAgain();
 }
+FLASHMEM void RfFromSettings() // B216: Calibrate or First-time basics is about to open (every refusal is behind it): from the Settings page? Then its OK goes back there
+{
+    if (CurrentView == RFSETUPVIEW && !RfOpening && RfHomeN < 2) RfHome[RfHomeN++] = RFSETUPVIEW;
+}
+FLASHMEM static bool RfSettingsBack() // B216: RfHomeBack, the Settings page on top. true: it is back. false: the note was not this page's - let go, nothing done
+{
+    --RfHomeN;
+    if (CurrentView != LEVELVIEW && CurrentView != BASICSVIEW && CurrentView != BASICS2VIEW && CurrentView != PORTSVIEW && CurrentView != ESCCALVIEW) return false;
+    const uint8_t page = (uint8_t)CurrentView;
+    StartRFSettingsView();   // (from memory, as the menu's button draws it: whoever left it for one of these pages took and saved its boxes first)
+    static const char w[] PROGMEM = "OK page %u: back to Settings B216";
+    char l[40];
+    snprintf(l, sizeof(l), w, (unsigned)page);
+    ViewLog(l);
+    return true;
+}
 FLASHMEM bool RfHomeBack() // RotorFlightStart's first look: true = a page opened from the guide or the check went back there
 {
     if (RfOpening) return true;   // (a page refusing as it opens: its opener puts itself back - RfOpenFrom - nothing ticked)
     if (!RfHomeN) return false;
     if (CurrentView == RXSETUPVIEW || CurrentView == FRONTVIEW || CurrentView == ROTORFLIGHTVIEW || CurrentView == TOOLSVIEW) { RfHomeN = 0; return false; }   // (a fresh way in: the menu)
+    if (RfHome[RfHomeN - 1] == RFSETUPVIEW)
+    { // B216: Calibrate or First-time basics, opened from the Settings page
+        if (RfSettingsBack()) return true;
+        if (!RfHomeN) return false;   // (a note left under another page: the menu, as before)
+    }
     RfShowHome(RfHome[--RfHomeN], !RfHomeNotRead); // (the sixteenth review: a page that could not be READ did not "come back" - the guide ticked its step, and wrote the card)
     return true;
 }

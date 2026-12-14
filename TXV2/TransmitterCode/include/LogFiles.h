@@ -301,12 +301,17 @@ FASTRUN void LogMinGap()
     LogText(buf, strlen(buf), false);
 }
 // ************************************************************************
+// (27 Nov 2026) THE NAME OF THE MODEL THAT CONNECTED, kept for its "Disconnected from" line: another memory loaded while a model is still
+// connected put the NEW memory's name on the old model's disconnection ("Disconnected from RAW420 Mehul" for B Thundr1). The log only.
+static char LoggedModelName[sizeof(ModelName)] = "";
 FASTRUN void LogConnection()
 {
     char TheText[] = "Connected to ";
     char buf[64] = " "; // (10 Nov 2026: was 40 - "Connected to " and a 30-character name ran past it, at every connection)
     snprintf(buf, sizeof(buf), "%s%s", TheText, ModelName);
     LogText(buf, strlen(buf), true);
+    strncpy(LoggedModelName, ModelName, sizeof(LoggedModelName) - 1);
+    LoggedModelName[sizeof(LoggedModelName) - 1] = 0;
     LogMinGap();
     LogRXVoltsPerCell();
     LogTXVoltsPerCell();
@@ -908,6 +913,39 @@ void LogRx_type()
     LogText(buf, strlen(buf), false);
 }
 // ************************************************************************
+#ifdef ELRS_TEST
+// (7 Dec 2026, his word "Yes do 1-5") THE SUMMARY OF AN ELRS MODEL'S CONNECTION, in LDRC's order: the receiver by its name; LDRC's link lines
+// (RX swaps, both receivers' times, the gaps, the unacknowledged packets - all 0 under ELRS) left out; the ELRS link's own figures in their
+// place; the volts per cell as last kept and the lowest kept (ElrsCrsf.h: the end's falling reading is not kept).
+__attribute__((noinline)) FLASHMEM static void LogElrsLine(uint8_t which)
+{
+    char buf[90];
+    if (ElrsSummaryText(which, buf, sizeof(buf)))
+        LogText(buf, strlen(buf), false);
+}
+__attribute__((noinline)) FLASHMEM static void LogElrsSummary()
+{
+    LogConnectedDuration();
+    LogMotorOnDuration();
+    LogElrsLine(ELRS_SUM_RECEIVER);
+    LogMaxAmpsUsed();
+    LogMaxESC_Temp();
+    LogMaxRPM();
+    LogTotalMahUsed();
+    if (RXMAXModelAltitude > 0)
+        Log_RXMAXModelAltitude();
+    if (GPS_RX_FIX)
+        LogAllGPSMaxs();
+    LogElrsLine(ELRS_SUM_PACKETS);
+    LogElrsLine(ELRS_SUM_QUALITY);
+    LogElrsLine(ELRS_SUM_POWER);
+    LogElrsLine(ELRS_SUM_VOLTS);
+    LogTXVoltsPerCell();
+    LogTimeSinceBoot();
+    LogEndLine();
+}
+#endif
+// ************************************************************************
 /**
  * @brief Logs the disconnection event.
  *
@@ -918,8 +956,16 @@ FASTRUN void LogDisConnection()
     FlushDeferredLog(); // B47: any motor lines not yet written
     char buf[64] = " "; // (10 Nov 2026: was 40 - "Disconnected from " and a 22-character name ran past it, at every loss)
     char TheText[] = "Disconnected from ";
-    snprintf(buf, sizeof(buf), "%s%s", TheText, ModelName);
+    snprintf(buf, sizeof(buf), "%s%s", TheText, LoggedModelName[0] ? LoggedModelName : ModelName); // (27 Nov 2026: the model that connected, not the memory loaded since)
     LogText(buf, strlen(buf), true);
+    LoggedModelName[0] = 0;
+#ifdef ELRS_TEST
+    if (ElrsSummaryTake())
+    {
+        LogElrsSummary(); // (7 Dec 2026) an ELRS model's connection: its own summary, none of LDRC's link lines
+        return;
+    }
+#endif
 
     LogConnectedDuration();
     LogMotorOnDuration();

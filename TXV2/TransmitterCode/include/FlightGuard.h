@@ -45,7 +45,7 @@
 //    and cleared. The chip's own record of what reset it (SRC_SRSR: power-on, watchdog, software) is read too.
 //    Both go out with the hello (off=, rst=): "off=0 rst=0x1" after an unexplained switch-off means that NONE of
 //    the firmware's ways out was taken - the power itself went.
-#define OFF_REASON_ADDR 4200 // (the transmitter uses no other EEPROM; the Teensy 4.1 has 4284 bytes)
+#define OFF_REASON_ADDR 4200 // (the Teensy 4.1 has 4284 bytes; one other byte is kept there, 4201, by a test build's module driver)
 // (the reasons OFF_... and the prototype of NoteWhyOff() are in 1Definitions.h: transceiver.h needs them before this file)
 uint8_t LastOffReason = OFF_NONE;
 uint32_t LastResetCause = 0;
@@ -113,6 +113,11 @@ FLASHMEM void LogRestartCause()
     snprintf(line, sizeof(line), "Started: %s (rst=0x%lX off=%u); before it: page %lu, crumb %u, %lu s after that start B173",
              how, (unsigned long)LastResetCause, (unsigned)LastOffReason, (unsigned long)LastCrumbView, (unsigned)LastCrumb, (unsigned long)(LastCrumbUpMs / 1000));
     LogText(line, strlen(line), true);
+    if (TransmitterName[0]) // B216: which transmitter this log is of (TransmitterName.h)
+    {
+        snprintf(line, sizeof(line), "Transmitter: %s", TransmitterName);
+        LogText(line, strlen(line), true);
+    }
 }
 
 #define CONTROL_FINGERPRINT_VERSION 1
@@ -396,9 +401,9 @@ bool LinkPageAllows()
 // "mfp=1.89ABCDEF;st=8;off=0;rst=0x1": what the Teensy adds when it says who it is (LinkServer::hello).
 const char *LinkHelloExtra()
 {
-    static char text[176];
-    snprintf(text, sizeof(text), "%s;st=%u;off=%u;rst=0x%lX;crumb=%u;crumbup=%lu;crumbview=%lu;snvs=%lu;%s", ControlFingerprintText(), (unsigned)ScreenStatusNow(), (unsigned)LastOffReason, (unsigned long)LastResetCause,
-             (unsigned)LastCrumb, (unsigned long)(LastCrumbUpMs / 1000), (unsigned long)LastCrumbView, (unsigned long)(SnvsWriteCycles / (F_CPU_ACTUAL / 1000000u)), PerfHelloText());
+    static char text[208]; // (B216: 176, and the name behind everything else - the hello line has 236 in all, and what is cut off its end is then the name's)
+    snprintf(text, sizeof(text), "%s;st=%u;off=%u;rst=0x%lX;crumb=%u;crumbup=%lu;crumbview=%lu;snvs=%lu;%s%s", ControlFingerprintText(), (unsigned)ScreenStatusNow(), (unsigned)LastOffReason, (unsigned long)LastResetCause,
+             (unsigned)LastCrumb, (unsigned long)(LastCrumbUpMs / 1000), (unsigned long)LastCrumbView, (unsigned long)(SnvsWriteCycles / (F_CPU_ACTUAL / 1000000u)), PerfHelloText(), TransmitterNameHello());
     return text;
 }
 
@@ -459,6 +464,7 @@ void TellScreen(bool evenIfUnchanged)
 bool FlightRestart = false;
 #ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY: the stamp said that the ELRS module had said the switch mode that carries channel 5 (ElrsCrsf.h)
 bool FlightRestartElrsCarried = false;
+uint8_t FlightRestartElrsId = 0; // (x19) ... and the ELRS link's model number plus one (0: none), bits 2 to 7 of the same byte
 #endif
 static bool FlightRestartArmed = false;  // (the stamp's: the model was armed)
 static uint32_t FlightRestartAt = 0, FlightRestartQuiet = 0;
@@ -504,6 +510,7 @@ FLASHMEM void FlightRestartCheck() // setup(): after ReadWhyOff and CheckTheCloc
     FlightRestartArmed = (b[5] & 1) != 0;
 #ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY: ... and whether the ELRS module had said the switch mode that carries channel 5 (ElrsCrsf.h ElrsBegin: such a model flies on)
     FlightRestartElrsCarried = (b[5] & 2) != 0;
+    FlightRestartElrsId = (uint8_t)(b[5] >> 2); // (x19: the number the flying link had, plus one - the module is told that one again, ElrsBegin)
 #endif
     FlightRestartAt = millis();
     FlightRestartQuiet = now - stamp;
@@ -550,6 +557,7 @@ void FlightStampTick() // the once-a-second round
 #ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY: the stamp's second bit - an ELRS model is flying and its module has said the switch mode that carries channel 5 (ElrsCrsf.h)
         if (ElrsModuleCarries())
             b[5] |= 2;
+        b[5] |= (uint8_t)(ElrsStampNumber() << 2); // (x19: the ELRS link's model number plus one, 1 to 63; 0 with no ELRS link)
 #endif
         if (ClockRam(FLIGHT_STAMP_REG, b, 6, true))
         {

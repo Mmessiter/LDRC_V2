@@ -114,6 +114,33 @@ def teensy_package_is_the_sources(version, pkg, built_now):
     if newer: sys.exit(f'REFUSING --no-build: the Teensy package {pkg} is OLDER than the Teensy\'s source ({len(newer)} file(s) were changed since it was built, the last of them '
                        f'TransmitterCode/{newer[-1][1]}): build it (leave out --no-build)')
 
+TEENSY_RAM1 = '.ram1'            # dev/out/TXFW.BIN.ram1: what the build said of the Teensy's fast memory (RAM1), and of which package - ram1_checked
+RAM1_PADDING_LEAST = 1024        # B215 (its review, M5): the code in fast memory is rounded up to 32 kB steps. The bytes left to the next step ("padding") were 12056 in B214
+RAM1_FREE_LEAST = 80000          # and are 2888 in B215: a build that crosses the step loses 32 kB of RAM1 at once (free for local variables: 94240 -> about 61000) and still
+                                 # runs - nobody would be told. So: refused under RAM1_PADDING_LEAST (the step is near: move code to FLASHMEM first), and refused under
+                                 # RAM1_FREE_LEAST (the step was crossed in one go).
+def ram1_said(build_output):
+    """-> (padding, free) as the build's teensy_size line says them, or None"""
+    m = re.search(r'RAM1:\s*variables:\s*\d+,\s*code:\s*\d+,\s*padding:\s*(\d+)\s+free for local variables:\s*(\d+)', build_output or '')
+    return (int(m.group(1)), int(m.group(2))) if m else None
+def ram1_noted(pkg, b, build_output):
+    said = ram1_said(build_output)
+    if said: open(pkg + TEENSY_RAM1, 'w').write(f'package={package_hash(b)}\npadding={said[0]}\nfree={said[1]}\n')
+def ram1_checked(pkg, b):
+    """The package is this build's, and the build left room in the Teensy's fast memory. No word, another package's word, too little room: refused."""
+    p = pkg + TEENSY_RAM1
+    said = dict(l.split('=', 1) for l in open(p, encoding='utf-8', errors='replace').read().splitlines() if '=' in l) if os.path.isfile(p) else {}
+    if said.get('package') != package_hash(b) or not said.get('padding', '').isdigit() or not said.get('free', '').isdigit():
+        sys.exit(f'REFUSING TO PUBLISH: nothing says how much of the Teensy\'s fast memory (RAM1) the build of {pkg} left ({os.path.basename(p)} is not there, is another package\'s, or the build\'s '
+                 f'"teensy_size" line was not found): build it (leave out --no-build)')
+    padding, free = int(said['padding']), int(said['free'])
+    if padding < RAM1_PADDING_LEAST:
+        sys.exit(f'REFUSING TO PUBLISH: the code in the Teensy\'s fast memory is {padding} bytes from its next 32 kB step (RAM1 padding; at least {RAM1_PADDING_LEAST} wanted): the next small change would '
+                 f'take 32 kB of RAM1 at once. Move code that does not fly the model to FLASHMEM first.')
+    if free < RAM1_FREE_LEAST:
+        sys.exit(f'REFUSING TO PUBLISH: the Teensy has {free} bytes of RAM1 free for local variables (at least {RAM1_FREE_LEAST} wanted; B215 has 94240): the code in fast memory has crossed a 32 kB step. '
+                 f'Move code that does not fly the model to FLASHMEM.')
+    return padding, free
 TEENSY_BUILT_FROM = '.source'    # dev/out/TXFW.BIN.source: what THIS script's build says of the package beside it - teensy_package_is_the_builds
 def package_hash(b):
     import hashlib
@@ -146,17 +173,21 @@ def teensy_package(build):
     pkg = os.path.join(HERE, 'out', 'TXFW.BIN')
     if build:
         print('Building the Teensy firmware ...')
-        if os.path.exists(pkg + TEENSY_BUILT_FROM): os.remove(pkg + TEENSY_BUILT_FROM)   # (what an earlier build said is not said of this one, whatever becomes of it)
+        for word in (TEENSY_BUILT_FROM, TEENSY_RAM1):
+            if os.path.exists(pkg + word): os.remove(pkg + word)   # (what an earlier build said is not said of this one, whatever becomes of it)
         source = teensy_source_hash()                                                    # B211 (the fifteenth review): what it is built from - teensy_package_is_the_builds
-        run([PIO, 'run', '-e', 'teensy41'], TEENSY)
+        built_said = run([PIO, 'run', '-e', 'teensy41'], TEENSY)
+        if not ram1_said(built_said):   # (nothing to link: PlatformIO says no sizes of a build that was up to date - asked of the build's own ELF)
+            built_said = run([os.path.expanduser('~/.platformio/packages/tool-teensy/teensy_size'), os.path.join(TEENSY, '.pio', 'build', 'teensy41', 'firmware.elf')], TEENSY)
         print(run([sys.executable, os.path.join(HERE, 'make_fw_package.py')], ROOT).strip())
         if teensy_source_hash() != source: sys.exit('REFUSING TO PUBLISH: the Teensy\'s source was CHANGED WHILE its firmware was being built: which of the two the package holds is not known - build it again')
     else: source = teensy_source_hash()
     if not os.path.isfile(pkg): sys.exit(f'the Teensy firmware has not been built yet ({pkg}): leave out --no-build')
     b, version = checked_teensy_package(open(pkg, 'rb').read(), pkg)
     teensy_package_is_the_sources(version, pkg, build)
-    if build: teensy_build_noted(pkg, b, source)
+    if build: teensy_build_noted(pkg, b, source); ram1_noted(pkg, b, built_said)
     else: teensy_package_is_the_builds(b, pkg, source)
+    ram1_checked(pkg, b)   # (B215, M5: built now or kept - the build's own word of the fast memory, of THIS package)
     return b, version, source
 
 def teensy_version_checked(version, package, name, source, said_unchanged=False):
@@ -188,8 +219,19 @@ def teensy_version_checked(version, package, name, source, said_unchanged=False)
                          f'(a release of the screen alone, built again - the build\'s time is in the image): say --teensy-source-unchanged. (That release was made before the releases recorded their source.)')
             print(f'  (the Teensy firmware has the version of the release "{r["name"]}"{own}, made before the releases recorded their source: taken as unchanged since, as said)')
 
-TEST_BUILD_MARKS = (b'ELRS test', b'LDRC TEST BUILD')    # what only a TEST build of the Teensy's firmware holds (ElrsCrsf.h: every line the ELRS driver says begins "ELRS test" - a release holds no "ELRS" at all;
-                                                         # main.cpp: the build that falls over on purpose, -DLDRC_TEST_FALL_OVER, holds "LDRC TEST BUILD: falls over")
+TEST_BUILD_MARKS = (b'ELRS test', b'LDRC TEST BUILD')    # what only a TEST build of the Teensy's firmware holds (ElrsCrsf.h: a test build's line at each switch-on of the module ends "(ELRS test build ...)" - today the
+                                                         # chatty build's, -DELRS_TEST_CHATTY; main.cpp: the build that falls over on purpose, -DLDRC_TEST_FALL_OVER, holds "LDRC TEST BUILD: falls over")
+# B215 (Malcolm, 3 Dec 2026: "Please include ELRS into the released version"): THE OTHER WAY ROUND FOR THE DRIVER ITSELF. Until B214 a release held no ELRS driver, and a
+# package that held one was refused. Now a release MUST hold it: the Teensy's platformio.ini turns it on (build_flags = -DELRS_TEST), and a package built without it - an
+# older platformio.ini, a build by hand - would take ELRS away from every transmitter that flies an ELRS model. The driver is known by the line it says at each switch-on of
+# the module, "ELRS: module power ON ..." (in flash, in every build that has the driver; no other file of the source holds these words: dev/test_release_gate.py).
+RELEASE_HOLDS = (b'ELRS: module power',)
+# B215 (its independent review, S3): A QUIET TEST BUILD HAS NO WORDS OF ITS OWN ANY MORE. Since the driver is in every build, a numbered test build made the quiet way
+# (TEST 49, 51 ...) differs from a release in ONE thing: its version text says "TEST nn dd/mm/yy" where a release says "Bnnn dd/mm/yy" (1Definitions.h TXVERSION_EXTRA -
+# in the package's header, and in the image itself: the power-on line and the About box are made of it). The reviewer's source named "TEST 52 11/12/26" passed. So:
+# a release's version text has ONE shape, and an image that holds a test's version text is a test build whatever its header says.
+RELEASE_VERSION = re.compile(r'\d+\.\d+\.\d+ B\d+ \d\d/\d\d/\d\d')
+TEST_VERSION_IN_IMAGE = re.compile(rb'TEST ?\d+[A-Za-z]? \d\d/\d\d/\d\d')
 def checked_teensy_package(b, pkg):
     """The Teensy's update package, looked at before it is staged - built just now, or kept from before (--no-build).
        (The thirteenth review: nothing looked INTO it for what it was built with. A package built with -DELRS_TEST - by a variable left in the shell, or a
@@ -199,8 +241,16 @@ def checked_teensy_package(b, pkg):
     if size != len(b) - 64 or c != crc(b[64:]): sys.exit(f'{pkg} is damaged')
     if b[48:64].split(b'\0')[0] != b'fw_teensy41': sys.exit(f'{pkg} is not for the Teensy 4.1')
     for mark in TEST_BUILD_MARKS:
-        if mark in b[64:]: sys.exit(f'REFUSING TO PUBLISH: {pkg} is a TEST build of the Teensy firmware (it holds "{mark.decode()}"): a release is built without -DELRS_TEST and without -DLDRC_TEST_FALL_OVER - build it (leave out --no-build)')
-    return b, b[16:48].split(b'\0')[0].decode()
+        if mark in b[64:]: sys.exit(f'REFUSING TO PUBLISH: {pkg} is a TEST build of the Teensy firmware (it holds "{mark.decode()}"): a release is built from its platformio.ini alone, without -DELRS_TEST_CHATTY and without -DLDRC_TEST_FALL_OVER - build it (leave out --no-build)')
+    for mark in RELEASE_HOLDS:
+        if mark not in b[64:]: sys.exit(f'REFUSING TO PUBLISH: {pkg} was built WITHOUT the ELRS driver (it does not hold "{mark.decode()}"): since B215 a release carries it (TransmitterCode/platformio.ini: build_flags = -DELRS_TEST) - '
+                                        f'a release without it would take ELRS away from a transmitter that flies an ELRS model. Build it from the tree as it is (leave out --no-build)')
+    version = b[16:48].split(b'\0')[0].decode('latin1')
+    if not RELEASE_VERSION.fullmatch(version):
+        sys.exit(f'REFUSING TO PUBLISH: {pkg} says its version is "{version}": not a release\'s (a release is "n.n.n Bnnn dd/mm/yy" - TXVERSION_EXTRA in 1Definitions.h; a TEST build says "TEST nn ...")')
+    m = TEST_VERSION_IN_IMAGE.search(b[64:])
+    if m: sys.exit(f'REFUSING TO PUBLISH: {pkg} is a TEST build of the Teensy firmware (its image holds the version text "{m.group(0).decode()}", whatever its header says): build it from the release\'s tree (leave out --no-build)')
+    return b, version
 
 TEENSY_HEX = 'ldrc-v2-teensy41.hex'      # its name on the website: one name, always the latest release's firmware
 def teensy_hex(package):
@@ -752,7 +802,10 @@ TEST_SWITCHES = (   # EVERY VARIABLE A TEST READS FROM THE ENVIRONMENT - ONE LIS
     'TXV1B_TC', 'V2_SCREEN',                              # test_banks, test_curve_marker, test_curve_points, test_curve_type, test_models_file: ANOTHER tree is tested
     'NO_SSD',                                             # test_tools: a made-up backup in place of the real one that lies beside it
     'ELRS_SIM_KEEP', 'RC_SCENARIO', 'RC_DOTS', 'WORDS',   # test_elrs, test_rates, test_tools: a file is written where the variable says
-    'A16_TELL', 'ETA_TRACE')                              # test_wholepage (scene_subtrim_door_storm), the screen project's hmi/test_update: more is printed
+    'A16_TELL', 'ETA_TRACE',                              # test_wholepage (scene_subtrim_door_storm), the screen project's hmi/test_update: more is printed
+    # B215 (the ELRS driver's tests, as they came from the bench trees with it): test_elrs's own switches - more is printed, a scene is left out or played another way
+    'AMSDBG', 'BENCH', 'ELRS_OPEN_OK', 'ELRS_PERIOD_US', 'ELRS_PLAY_MAXPOWER', 'ELRS_PLAY_POWER', 'LOGDUMP', 'NOAMSPLAY', 'NOAMSPOLL', 'NOX24PLAY', 'NOX25PLAY',
+    'RESTON', 'WDBG', 'WIREDUMP', 'WORDOFF', 'WORDON', 'X16DBG', 'X19TRACE', 'X21DBG', 'XDBG', 'XDBG12', 'XTRACE')
 
 def test_env():
     """B211 (the sixteenth review, reviewer A's finding 3): A VARIABLE LEFT IN THE SHELL SWITCHED THE GATE'S CHECKS OFF WITHOUT A WORD. The tests have

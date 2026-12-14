@@ -28,7 +28,7 @@
 #define TXVERSION_MAJOR 2                  // first three *must* match RX but _EXTRA can be different
 #define TXVERSION_MINOR 5
 #define TXVERSION_MINIMUS 6
-#define TXVERSION_EXTRA "B214 08/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
+#define TXVERSION_EXTRA "B216 14/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
 
 // *************************************************************************************
 //          DEBUG OPTIONS (Uncomment any of these for that bit of debug info)          *
@@ -834,7 +834,14 @@ inline void CrumbKick() // from KickTheDog
     SNVS_LPGPR1 = now;          // when (two seconds into it)
     SNVS_LPGPR2 = CrumbViewNow; // the page showing
 }
-inline void CrumbClear() { SNVS_LPGPR0 = CRUMB_NONE; } // a clean power-off: nothing hung
+inline void CrumbClear() // a clean power-off: nothing hung
+{
+    SNVS_LPGPR0 = CRUMB_NONE;
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (TEST 31 and 32, 1 Dec 2026): "the module's power is on" (ElrsCrsf.h: the note a restart reads - two words of memory the start does not clear) ends with a clean power-off: memory can keep its charge for seconds
+    void ElrsPowerNoteClear(); // (ElrsCrsf.h, which stands behind this file)
+    ElrsPowerNoteClear();
+#endif
+}
 inline void CrumbView(uint32_t view) { CrumbViewNow = view; } // once a second
 void PerfNoteSend();        // Perf.h: a packet is about to go
 void PerfSilent();          // Perf.h: silent on purpose - the next gap is not a late packet
@@ -1111,6 +1118,7 @@ void ChangesPutBack(); void ChangesAgain(); void EndChangesView(); void ChangesP
 void GuideStepTapped(); void GuideNextTapped(); void GuidePageTapped(); void GuideRestart(); void EndGuideView();
 void ToolsPoll();                              // B196: the tools' pages, every pass
 bool RfHomeBack();                             // B196: RotorFlightStart's first look: back to the guide or the check a page was opened from
+void RfFromSettings();                         // B216: RF_Tools.h - Calibrate or First-time basics opens from the Settings page: its OK goes back there
 void UndoPreSave(uint8_t fn, int bank, void (*then)(), const char *page);   // B196: RF_Undo.h - a word save's block read first, for Undo (16 MB screens)
 void RfToolsRedraw(); void RfBackHome(); void RfOpenFrom(uint8_t from, uint8_t id);   // B196: RF_Tools.h - the tools' pages and the way back
 void CheckShowAgain(bool again); void GuideShowAgain(bool tick); void GuideStart(); void CheckStart(); void DirStart();
@@ -1291,6 +1299,9 @@ uint16_t ReadAFewLines();
 void LogVIEWNew();
 File OpenTextFileForReading();
 void StartLogFileView();
+FLASHMEM void NoteModelFileKey(int model, const char *name); // B216: main.cpp - a memory's backup file name, noted as the Models page lists it
+FLASHMEM void RestoreFileIntoModel(char *Prompt);                  // B216: main.cpp - "< Restore <": the question, and the chosen file into the memory in use
+void LogDetailToggle(); // B216: LogFilesDisplay.h - the log page's "Show all" / "Show less"
 extern bool TextInWasStashed;          // B163: Nextion.h - TextIn came from PendingEvent
 void NoteLogOpener(const char *what); // B163: LogFiles.h - today's log asked for by a frame: which, from which page, as the log's own last line
 void LogTotalRXGoodPackets();
@@ -1330,7 +1341,16 @@ void SafetyHoldUpdate();
 #ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (ElrsCrsf.h has it all; these are the names the other files use, each inside its own #ifdef ELRS_TEST)
 bool ElrsModel = false; // this model's receiver is an ExpressLRS one, flown through the module (Model options; kept in the model's record: SDcard.h)
 #define ELRS_MODEL_FLAG 2 // ... as bit 1 of its six-banks header's flags byte (bit 0 is "six banks")
+uint8_t ElrsModelId = 0; // (x19) this model's NUMBER for the ELRS module, 0 to 62 ("model id": the module keeps its settings once for each, and a receiver can be told to obey one only) ...
+uint16_t ElrsSeqLen = 0; // (AMS for ELRS, 24 Nov 2026) where a models.dat record's extension begins, as the last read of a slot measured it (SDcard.h ElrsSlotPeek; 0: not yet)
+bool ElrsSlotPeek(uint32_t mnum, bool *isElrs, uint8_t *number);
+void ElrsAmsPoll();      // (AMS for ELRS models: ElrsCrsf.h) the look that loads the memory a receiver said is its own - the main loop's chores only, never a wait
+#define ELRS_MODEL_ID_SHIFT 2 // ... as bits 2 to 7 of the same byte (an ELRS model only; 0 as it was before there were numbers)
+#define ELRS_MODEL_ID_MAX 62  // (63 is not offered: ElrsCrsf.h, THE MODEL'S NUMBER)
+uint8_t ElrsStampNumber();    // (x19) for the stamp of a model that is flying (FlightGuard.h): the link's model number plus one, 0 with no ELRS link
+extern uint8_t FlightRestartElrsId; // ... and as the stamp said it, at a restart in flight
 bool ElrsCarries();     // the module is this model's link just now, and LDRC's radio says nothing
+bool ElrsLowPowerShown(); // (x16) the front page's red box says "POWER 25mW": the safety is off on a range-check power
 bool ElrsFlies();       // ... and a wait may fly the model through it (not before setup() is over)
 bool ElrsModelThere(); // ... and a model is on the module's link now (connected: heard, or silent and not yet given up)
 void ElrsSetupOver();   // setup()'s last line
@@ -1339,11 +1359,33 @@ bool ElrsModuleCarries(); // the ELRS module has said the switch mode that carri
 extern bool FlightRestartElrsCarried; // FlightGuard.h: this start is a restart in flight, and the stamp says so
 bool ElrsLink();        // SendData's part for such a model (true: the module has the link)
 uint16_t ElrsQuality(); // the front page's quality bar for it: the module's own figure
+uint16_t ElrsPacketsGot(); // (TEST 33) ... and its "packets per second": the packets the receiver got (the module's rate x that figure / 100)
+bool ElrsPacketsKnown();   // (TEST 34) ... known only while the model is heard: GetFrameRate's average leaves a silent second out
 void ElrsOptionShow();  // Model options: its switch shown and set ...
 void ElrsOptionSet(uint32_t v);  // ... and taken (its box's answer)
 #define ELRSVIEW 90     // the page "ELRS settings" (the module's own settings: ElrsCrsf.h) ...
 #define ELRSPICKVIEW 91 // ... and its picker of one setting's choices
 void StartElrsView(); void EndElrsView(); void ElrsRow0Tapped(); void ElrsRow1Tapped(); void ElrsRow2Tapped(); void ElrsRow3Tapped(); void ElrsPickOk(); void ElrsPickCancel();   // codes 261-268
+void ElrsRow4Tapped(); void ElrsRow5Tapped();   // (x19) codes 269, 270: "Only this number" (model match) and "This model's number"
+void ElrsRow6Tapped();                          // (x20) code 271: "Rotorflight dongle" - find it, then pair it
+bool PipeCan();                                 // (x20) Parameters.h: the connected model can carry the Rotorflight pipe - an LDRC receiver that says so, or an ELRS model whose dongle is paired
+bool PipeDonglePaired();                        // (x20) ... the model in memory has a dongle paired (its stored ID carries the pairing's mark)
+bool PipeRested();                              // (x20) ... the screen has had its time since it was last told to let a bridge go
+bool PipeStale();                               // (x20) ... the pipe that is up was asked for another model
+bool ElrsDongleLooking();                       // (x20) ElrsCrsf.h: the page's look for a dongle is in hand (the bridge joined is not yet anybody's)
+void ElrsFlightSecond();   // (7 Dec 2026) the end-of-flight summary's figures, looked at once a second (ElrsCrsf.h)
+void ElrsFlightOver();     // (TEST 50) ... and the connection over: the flag down, the volts per cell emptied (RedLedOn)
+bool ElrsSummaryTake();    // ... true once: the connection ending now was an ELRS model's - its summary is ELRS's (LogFiles.h LogDisConnection)
+// (7 Dec 2026) the ELRS end-of-flight summary's lines (ElrsCrsf.h ElrsSummaryText; LogFiles.h writes them) - the same five here and in ElrsCrsf.h (a macro said twice the same is allowed)
+#define ELRS_SUM_RECEIVER 0
+#define ELRS_SUM_PACKETS 1
+#define ELRS_SUM_QUALITY 2
+#define ELRS_SUM_POWER 3
+#define ELRS_SUM_VOLTS 4
+bool ElrsSummaryText(uint8_t which, char *buf, size_t room); // ... one of its lines as text (false: nothing true to say); LogFiles.h writes it
+bool ElrsDataViewBuild();  // x5: the Telemetry page's nine boxes for an ELRS model (true: built - LDRC's lines are skipped)
+void ElrsDataViewUnhide(); // x5: ... for an LDRC model, a box hidden for an ELRS model shown again
+void ElrsDataViewClear();  // x5: ... its Clear
 #endif
 bool ReceiverUpdateBusy(); // RxUpdate.h
 void NoteConnectionLost();

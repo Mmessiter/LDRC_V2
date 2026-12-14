@@ -123,7 +123,7 @@ m = src('src/main.cpp'); norm = re.sub(r'//[^\n]*', '', m); sdc = src('include/S
 setup = norm[norm.index('FLASHMEM void setup()'):]
 check(setup.index('BootMarkAtStart();') < setup.index('TeensyWatchDog.begin(WatchDogConfig);') < setup.index('CheckSDCard();') < setup.index('ReadWhyOff();') < setup.index('FwTrialAtBoot();') < setup.index('LoadAllParameters()'),
       'setup: the mark read first; the watchdog started BEFORE the card; then the card, why-off, the trial, the models file')
-check(re.search(r'TidyLogFolder\(\);\s*KickTheDog\(\);\s*BootMarkSet\(BOOT_STAGE_CLEAN\);\s*ReadWhyOff\(\);\s*FwTrialAtBoot\(\);', setup) is not None, "the mark is clean before the firmware trial (its way back restarts on purpose)")
+check(re.search(r'TidyLogFolder\(\);\s*KickTheDog\(\);\s*BootMarkSet\(BOOT_STAGE_CLEAN\);\s*ReadWhyOff\(\);\s*(?:#ifdef ELRS_TEST\s*ElrsBarAtStart\(\);\s*#endif\s*)?FwTrialAtBoot\(\);', setup) is not None, "the mark is clean before the firmware trial (its way back restarts on purpose)")
 check(re.search(r'if \(SD_Card_Exists\)\s*BootMarkSet\(BOOT_STAGE_SD\);\s*if \(CheckFileExists\(ModelsFile\)\)', setup) is not None and re.search(r'ErrorState = MODELSFILENOTFOUND;[^}]*\}\s*BootMarkSet\(BOOT_STAGE_CLEAN\);\s*if \(SdCardBad\(\)\)', setup) is not None,
       'the first read of the models file stands under the mark too, and the mark is clean behind it')
 check('MsgBox' not in setup[:setup.index('\n}\n')].replace('MsgBox(pFrontView, (char *)"The motor', ''), 'setup itself puts up no box of this work (a restart in flight)')

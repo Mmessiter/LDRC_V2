@@ -29,6 +29,7 @@ void StartPong()
         GotoFrontView();
         return;
     }
+    ViewCallPush(PONGVIEW, CurrentView); // B216 (ViewReturn.h): its OK goes back to Transmitter setup, which opened it (main.cpp's function 48)
     SendCommand(pPongView);
     SetDefaultValues();
     CurrentView = PONGVIEW;

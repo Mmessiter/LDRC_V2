@@ -46,7 +46,7 @@ void DefineTrimsEnd()
     UpdateModelsNameEveryWhere();
 }
 /******************************************************************************************************************************/
-void ResetAllTrims()
+FLASHMEM void ResetAllTrims() // (in flash: power-up, the Options page, Set trim directions - RAM1 keeps its room for the model match's new lines)
 { // (3 Dec 2026, modes 3 and 4.) Buttons 0,1 are the aileron's, 2,3 the elevator's, 4,5 the throttle's, 6,7 the rudder's (MoveaTrim's cases): each input's
   // pair is the lever beside the stick axis it is read from - lever 1 (TRIM1A, TRIM1B) at axis 0 ... lever 4 at axis 3; STICK MODES 1 TO 4, 1Definitions.h.
   // Mode 1: levers 1, 2, 3, 4; mode 2: 1, 3, 2, 4 - as they were. (A stick mode that is none of 1 to 4 left the map alone; it is now mode 1's.)

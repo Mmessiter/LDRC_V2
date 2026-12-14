@@ -1447,6 +1447,11 @@ static void BlockItemSeen(uint8_t item)
     else if (Reading_RATES_Now) { HideRATESMsg(); RATES_Loaded = true; }   // B211
     else if (Reading_RATES_Advanced_Now) { Hide_Advanced_Rates_Msg(); RATES_ADV_Loaded = true; }   // B211
 }
+#ifdef ELRS_TEST
+// (x26, TEST BUILDS ONLY) HOW MANY READINGS OF THE MODEL'S VOLTAGE HAVE COME: one more for every item 5 handed in - an LDRC receiver's ack payload, or an ELRS
+// model's battery frame (ElrsCrsf.h hands that in only when a new one has come). A voltage that is merely kept counts nothing. Telemetry.h asks it (RxLowWait).
+uint16_t RXVoltsReadings = 0;
+#endif
 FASTRUN void ParseTelemetryItem()
 {
     BlockMaskTick();
@@ -1470,6 +1475,9 @@ FASTRUN void ParseTelemetryItem()
         break;
     case 5:
         RXModelVolts = GetFloatFromAckPayload();
+#ifdef ELRS_TEST
+        ++RXVoltsReadings; // (x26: a NEW reading has come)
+#endif
         RXVoltsDetected = false;
         if (RXModelVolts > 0)
         {

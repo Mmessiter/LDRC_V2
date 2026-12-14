@@ -17,16 +17,91 @@ void SendParameterByPipe(uint8_t id)
         n += snprintf(b + n, sizeof(b) - n, ",%u", (unsigned)(Parameters.word[i] & 0xFFF));
     SendCommand(b);
 }
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x20, 21 Nov 2026. Malcolm: "I'd like to see the transmitter use ELRS to fly and also edit the Rotorflight
+// details when a dongle is connected.") AN ELRS MODEL'S PIPE IS ITS DONGLE: a receiver board in dongle mode on the flight controller's spare port, with
+// the same Bluetooth bridge an LDRC receiver has. It never speaks on LDRC's radio, so its board id cannot come by the acks: it is PAIRED once (the page
+// "ELRS settings", its row "Rotorflight dongle") and kept where an LDRC model keeps its receiver's id - the model's stored Model ID.
+// PipeCan: the connected model has something that can carry the pipe. (These three live in flash: the fast memory's code is within a few hundred
+// bytes of its next 32 kB step, and none of them is called more than once a second.)
+// (the second review of x20, S2) A PAIRING HAS ITS MARK: the stored ID's eighth byte is PIPE_DONGLE_MARK, written by the pairing and by nothing else.
+// A memory that was an LDRC model once (or was copied from one) has that receiver's id stored - it is no dongle of this model's.
+#define PIPE_DONGLE_MARK 0xD0
+FLASHMEM bool PipeDonglePaired() { return ModelsMacUnionSaved.Val8[7] == PIPE_DONGLE_MARK && (ModelsMacUnionSaved.Val64 & 0x0000FFFFFFFFFFFFULL) != 0; }
+FLASHMEM bool PipeCan()
+{
+    if (ElrsCarries())
+        return PipeDonglePaired() && BoundFlag && ModelMatched; // (an ELRS model: its dongle is paired - AND THE MODEL IS CONNECTED. Malcolm, 21 Nov 2026,
+                                                                // back from PIDs read from the backup file with the model off: "it started trying to connect
+                                                                // on Bluetooth, which I suggest it should not even try" - the dongle has its power from the
+                                                                // model. An LDRC receiver's word below is a connected one's by itself: it is 5 s old at most.)
+    return RxHasPipe();
+}
+// (the second review of x20, S3) LET GO, THEN JOIN - NOT IN ONE BREATH: the screen answers an "on" that comes while it is still letting a bridge go with
+// "joined" (the old one's) and the "on" is lost. So the moment of every letting-go is kept (PipeOff), and nothing is asked to join within PIPE_REST_MS of it.
+uint32_t PipeOffAtMs = 0;
+static const uint32_t PIPE_REST_MS = 3000;
+FLASHMEM bool PipeRested() { return !PipeOffAtMs || (uint32_t)(millis() - PipeOffAtMs) >= PIPE_REST_MS; }
+// Whose id the screen is given to join: an ELRS model's paired dongle (true), or the receiver's as the acks carried it
+FLASHMEM static bool PipeIds(uint32_t &a, uint32_t &c)
+{
+    const bool dongle = ElrsCarries();
+    a = dongle ? ModelsMacUnionSaved.Val32[0] : ModelsMacUnion.Val32[0];
+    c = dongle ? ModelsMacUnionSaved.Val32[1] : ModelsMacUnion.Val32[1];
+    return dongle;
+}
+// (the second review of x20, B1) WHOSE BRIDGE THE SCREEN WAS ASKED TO JOIN - and "it is not this model's any more": another model memory chosen while the
+// pipe was up (Model setup -> Models -> back: the front page, where the pipe is let go, is not passed). The screen, already joined, answers a new "on"
+// with "joined" and stays where it was - and the pages of the model now in memory would read and SAVE into the other helicopter. Asked for an ELRS
+// model's dongle, or now wanted for one, and the ids differ: stale. (Two LDRC models: as the transmitter always was - their id comes by the radio.)
+static uint32_t PipeAskedA = 0, PipeAskedC = 0;
+static bool PipeAskedDongle = false;
+FLASHMEM bool PipeStale()
+{
+    if (!PipeState || ElrsDongleLooking())
+        return false; // (no pipe; or the page's own look for a dongle, which asked for no address)
+    uint32_t a, c;
+    const bool dongle = PipeIds(a, c);
+    if (dongle != PipeAskedDongle)
+        return true;
+    return dongle && (a != PipeAskedA || (c & 0xFFFF) != (PipeAskedC & 0xFFFF));
+}
+// What an ELRS model's Rotorflight page is missing when it has no pipe: its dongle - not paired yet, or not joined (false: not an ELRS model)
+FLASHMEM static bool PipeDongleWhy(char *why, size_t n)
+{
+    if (!ElrsCarries())
+        return false;
+    if (!PipeDonglePaired())
+        snprintf(why, n, "No dongle is paired for this model.\r\nModel options, ELRS ...:\r\ntap 'Rotorflight dongle' (model on).");
+    else
+        snprintf(why, n, "No Bluetooth link to the dongle.\r\nModel on? Phone app closed?\r\nIt is tried again.");
+    return true;
+}
+#endif
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x20): in flash - the fast memory's code stands a few bytes from its next 32 kB step, and this is called once a second at most
+FLASHMEM
+#endif
 void PipeOn()
 { // the model's receiver, by the board id it gave at binding (the two halves as the acks carried them)
     char b[40];
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x20): an ELRS model's dongle, by the id it was paired with (the #else is the transmitter as it was)
+    uint32_t a, c;
+    const bool dongle = PipeIds(a, c);
+    PipeAskedA = a; // (B1 of the second review: whose bridge is asked for - PipeStale)
+    PipeAskedC = c;
+    PipeAskedDongle = dongle;
+#else
     const uint32_t a = ModelsMacUnion.Val32[0], c = ModelsMacUnion.Val32[1];
+#endif
     // B44: the receiver shuts its Bluetooth 30 s after it hears us at its power-on (and keeps it shut while a model with
     // no arming channel is connected): so it is ASKED to open it, over the radio link, while this menu is open and we
     // are on the ground by our own rule. The screen's scan runs on for a while, to give the receiver time to come up.
     PipeWanted = true;
     PipeAskedMs = millis();
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x20): a dongle is not asked over LDRC's radio - it has none, and its Bluetooth is open whenever its flight controller is disarmed
+    if (!RadiosMustBeOff() && !dongle)
+#else
     if (!RadiosMustBeOff())
+#endif
         AddParameterstoQueue(BLUETOOTH_WANTED);
     snprintf(b, sizeof(b), "ldrcpipe on %02X%02X%02X%02X%02X%02X", (unsigned)(a & 0xFF), (unsigned)((a >> 8) & 0xFF), (unsigned)((a >> 16) & 0xFF), (unsigned)((a >> 24) & 0xFF), (unsigned)(c & 0xFF), (unsigned)((c >> 8) & 0xFF));
     SendCommand(b);
@@ -80,6 +155,9 @@ bool PipePageShowing()
     }
 }
 void BakOfferTick();   // RF_Backup.h (B71)
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x20): in flash - the fast memory's code stands a few bytes from its next 32 kB step, and this is called once a second at most
+FLASHMEM
+#endif
 void PipeTick() // B44: once a second from the main loop: the ask is renewed every five seconds while the menu is open (the receiver forgets it after twenty)
 {
     static uint32_t PipeFailedAt = 0;
@@ -91,7 +169,17 @@ void PipeTick() // B44: once a second from the main loop: the ask is renewed eve
             PipeOff();
         return;
     }
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x20): PipeCan - an ELRS model's paired dongle too; and (the second review) a pipe that is another model's is let go
+    // first, and nothing is asked to join until the screen has had its time to let go
+    if (PipeStale())
+    {
+        PipeOff();
+        return;
+    }
+    if (PipePageShowing() && BoundFlag && ModelMatched && PipeCan() && (PipeState != 0 || PipeRested()))
+#else
     if (PipePageShowing() && BoundFlag && ModelMatched && RxHasPipe()) // B49: the join begins on Model setup, and is tried again after a failure
+#endif
     {
         if (PipeState == 0)
         {
@@ -128,6 +216,9 @@ void ShowPipeState() // B42: on the Rotorflight menu, which way the values trave
     if (!(BoundFlag && ModelMatched) && BakHaveFile()) { SendText((char *)"pipe", (char *)"From the backup file"); return; }   // B70
     SendText((char *)"pipe", (char *)words[PipeState <= 3 ? PipeState : 0]);
 }
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x20): in flash - the fast memory's code stands a few bytes from its next 32 kB step, and this is called once a second at most
+FLASHMEM
+#endif
 void PipeOff()
 {
     if (PipeWanted)
@@ -135,6 +226,10 @@ void PipeOff()
         PipeWanted = false;
         AddParameterstoQueue(BLUETOOTH_WANTED); // B44: ... and the receiver may shut it again (word 2 = 0)
     }
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x20, S3 of the second review): when the screen was told to let go
+    if (PipeState)
+        PipeOffAtMs = millis() ? millis() : 1;
+#endif
     if (PipeState)
         SendCommand((char *)"ldrcpipe off");
     PipeState = 0;
@@ -195,6 +290,10 @@ bool RfPipeBlocked(char *why, size_t n)
         return true;
     if (PipeState == 2)
         return false;
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x20): what an ELRS model is missing is its dongle - not paired yet, or not joined
+    if (PipeDongleWhy(why, n))
+        return true;
+#endif
     snprintf(why, n, "No Bluetooth link to the receiver.\r\nRotorflight needs a Version 2 receiver\r\n(0.9.874 or later), in reach.");
     return true;
 }

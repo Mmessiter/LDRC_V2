@@ -7,7 +7,8 @@ Empty model memories are left out.|
 The line below the list sums it up.|
 'All 7 stored IDs are different.' is what you want.|
 '2 of 7 IDs are shared' means two models have the same ID.|
-'OK' goes to the 'Model IDs' page, to store or delete an ID.||
+'OK' goes back to the page that opened this list: 'Models',|
+or the 'Model IDs' page, to store or delete an ID.||
 WHAT THE ID IS:|
 Each receiver has its own ID: the 6-byte (48-bit) number of its|
 processor chip (its MAC address), shown as 12 characters.|

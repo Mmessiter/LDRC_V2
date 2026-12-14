@@ -35,6 +35,12 @@ bool LoadCorrectModel(uint64_t ModelID)
     {
         ++ModelNumber;
         ReadOneModel(ModelNumber);
+#ifdef ELRS_TEST
+        if (ElrsModel)
+            continue; // (3 Dec 2026) a memory set to ELRS is no LDRC model's - as the model match has it (ModelMatch.h): the PUPIL'S transmitter took such
+                      // a memory for the master's model, its module began a link of its own and LDRC's radio - the pupil's way to the master - fell
+                      // silent. Passed over; if no other memory holds the ID, "not found" as for any model the pupil does not know.
+#endif
         if ((ModelID == ModelsMacUnionSaved.Val64))
         {
             ModelMatched = true; //  Found it!

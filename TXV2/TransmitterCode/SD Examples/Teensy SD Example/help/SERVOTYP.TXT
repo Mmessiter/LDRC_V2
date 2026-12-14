@@ -4,7 +4,7 @@ Check the servo's instructions for the right values.||
 Touch a box to type a new value.|
 'Defaults' sets 50 Hz and 1500 us on every channel.|
 'OK' saves the values, sends them to the receiver|
-and goes to the Front screen.|
+and goes back to 'Model options'.|
 They are sent again each time the model connects.||
 These are for the servo outputs of a Version 1 receiver.|
 A Version 2 receiver ignores them.||

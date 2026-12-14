@@ -57,6 +57,7 @@ static bool RfHomeNotRead = false; static bool rfMayFlyNow = false; static int q
 static bool RfMayFly() { return rfMayFlyNow; } static void RfSayQuietly(const char *) { ++quietSaid; }
 static void RfBoxOrQuiet(const char *page, const char *msg) { if (RfMayFly()) { RfSayQuietly(msg); return; } MsgBox((char *)page, (char *)msg); }
 static bool RFSettingsGather() { ++gathers; return true; }   // (B104: Calibrate opened from the settings page keeps its edits first)
+static int fromSettingsAsked = 0; static void RfFromSettings() { ++fromSettingsAsked; }   // (B216, the second batch: RF_Tools.h - the Settings page noted as the way back of Calibrate and First-time basics; dev/test_viewreturn/test_viewreturn_rf.py runs the real one)
 static bool GetConfirmation(char *page, char *prompt) { ++asked; lastBox = prompt; return confirmAnswer; }
 static void PlaySound(int) { ++sounds; }
 static void RotorFlightStart() { ++rfStarts; CurrentView = 47; }

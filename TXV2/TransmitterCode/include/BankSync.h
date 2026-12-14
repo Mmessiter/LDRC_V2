@@ -64,7 +64,12 @@ FLASHMEM static void BsWarnNow()
 }
 void BankSyncTick() // every 50 ms (ManageTransmitter)
 {
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (x20, B2 of the second review): NOTHING IS TOLD TO A BOARD THAT IS ONLY BEING LOOKED AT - the page's look for a dongle
+                 // has joined whatever answered first, and it is nobody's until its row is tapped again
+    if (PipeState != 2 || !(BoundFlag && ModelMatched) || ElrsDongleLooking())
+#else
     if (PipeState != 2 || !(BoundFlag && ModelMatched))
+#endif
     { // (no pipe: a new pipe session tells afresh)
         BsTold = 0; BsToldFollow = false; BsReq = 0; BsTries = 0; BsNextAt = 0;
         return;

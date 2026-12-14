@@ -237,7 +237,7 @@ void RerouteOutputs(); uint8_t SourceOfOutput(uint8_t out); int CheckRange(int v
 static void MaxRangeShow() {} // (B113: the Channels page's max range, tested in dev/test_channel_us)
 static void SubTrimPageOut() {} // (B211: the Sub-trim page's slider and boxes, Trims.h - tested in dev/test_wholepage scene_subtrim)
 uint8_t GetSwitchPosition(uint8_t ThisSwitchNumber); void ReadAutoAndMotorSwitch(); void ReadSafetySwitch(); void ReadDualRateSwitch();
-static bool SixBanks = false; static uint8_t UpperBank() { return 4; } static void SixBanksSet(bool on) { SixBanks = on; }   // (B130: four banks here; the six-bank mapping is test_banks')
+static bool SixBanks = false; static uint8_t UpperBank() { return 4; } static void SixBanksSet(bool on) { SixBanks = on; } static void ReadModelNoteBox() {}   // (B130: four banks here; the six-bank mapping is test_banks')
 void ShowMotorTimer(); void ShowMotor(); void MotorEnabledHasChanged(); void TrimsToSubtrim(); int GetTrimAmount(uint8_t InputChannel); void ResetAllTrims();
 void MixInputs(); void ReadDualRatesValues(); void CheckServoSpeeds(); void CheckServoType(); void ReadMixValues(); void ReceiveLotsofData();
 static uint8_t PreviousMacroNumber = 200; static int channelNames = 0; static void ShowChannelName() { ++channelNames; }
@@ -249,7 +249,7 @@ A_LIFT = [
     ('include/Utilities.h', 'void swap(uint8_t *a, uint8_t *b)'),
     ('include/Switches.h', 'uint8_t GetSwitchPosition(uint8_t ThisSwitchNumber)'), ('include/Switches.h', 'void ReadAutoAndMotorSwitch()'), ('include/Switches.h', 'void ReadSafetySwitch()'), ('include/Switches.h', 'void ReadDualRateSwitch()'),
     ('include/Motor_sign.h', 'FASTRUN void ShowMotorTimer()'), ('include/Motor_sign.h', 'void ShowMotor()'), ('include/Motor_sign.h', 'void MotorEnabledHasChanged()'),
-    ('include/Trims.h', 'FLASHMEM static uint8_t TrimSlotOfChannel(uint8_t c)'), ('include/Trims.h', 'FLASHMEM static bool TrimsIntoSubtrims(int *over)'), ('include/Trims.h', 'void TrimsToSubtrim()'), ('include/Trims.h', 'int GetTrimAmount(uint8_t InputChannel)'), ('include/Trims.h', 'void ResetAllTrims()'),
+    ('include/Trims.h', 'FLASHMEM static uint8_t TrimSlotOfChannel(uint8_t c)'), ('include/Trims.h', 'FLASHMEM static bool TrimsIntoSubtrims(int *over)'), ('include/Trims.h', 'void TrimsToSubtrim()'), ('include/Trims.h', 'int GetTrimAmount(uint8_t InputChannel)'), ('include/Trims.h', 'FLASHMEM void ResetAllTrims()'),
     ('include/Mixes.h', 'FASTRUN void MixInputs()'), ('include/DualRates.h', 'void ReadDualRatesValues()'),
     ('include/SDcard.h', 'void CheckServoSpeeds()'), ('include/SDcard.h', 'void CheckServoType()'),
     ('include/MenuOptions.h', 'void ReadMixValues()'), ('include/MenuOptions.h', 'void ReceiveLotsofData()'), ('include/MenuOptions.h', 'static uint8_t MacroValue('),

@@ -175,19 +175,53 @@ os.environ.clear(); os.environ.update(keptEnv)
 check(len(_re.findall(r'subprocess\.(?:run|Popen|call|check_call|check_output)\(', live_rel)) == len(_re.findall(r'subprocess\.run\(', live_rel)) and
       all('env=build_env()' in l or 'pio' not in l.lower() for l in live_rel.split('\n') if 'subprocess.run(' in l) and "run([PIO, 'run', '-e', 'teensy41'], TEENSY)" in live_rel and live_rel.count('[PIO,') == 2,
       'both builds - the Teensy\'s and the screen\'s - are started through run(), which takes the PLATFORMIO_* variables out')
+SIZES = 'teensy_size:    RAM1: variables:167904, code:259256, padding:%d   free for local variables:%d\n'   # (B215, M5: the build's own line of the Teensy's fast memory)
 def a_package(image, version=b'2.5.7 B211 15/11/26'):
     return b'LDRCFW01' + struct.pack('<II', len(image), zlib.crc32(image) & 0xFFFFFFFF) + version.ljust(32, b'\0') + b'fw_teensy41'.ljust(16, b'\0') + image
-plain = bytes(range(256)) * 64 + b'fw_teensy41\0' + b'2.5.7 B211 15/11/26\0' + b'Motor On\0' * 40
-try: back = rel.checked_teensy_package(a_package(plain), 'a package'); check(back[1] == '2.5.7 B211 15/11/26', 'a release build of the Teensy firmware is taken, with its version')
+bare = bytes(range(256)) * 64 + b'fw_teensy41\0' + b'2.5.7 B211 15/11/26\0' + b'Motor On\0' * 40       # (a build with no ELRS driver in it: a release's until B214)
+DRIVER_LINE = b'ELRS: module power ON (pin 10 high); the serial line starts in 0.3 s\0'                 # (what the driver says at each switch-on of the module, as a release's build holds it)
+plain = bare + DRIVER_LINE                                                                               # (B215: a release build holds the ELRS driver)
+try: back = rel.checked_teensy_package(a_package(plain), 'a package'); check(back[1] == '2.5.7 B211 15/11/26', 'a release build of the Teensy firmware - the ELRS driver in it - is taken, with its version')
 except SystemExit as e: check(False, 'a release build was refused: ' + str(e))
-for what, text in (('one line of the ELRS driver', b'ELRS test: module power ON (pin 10 high); the serial line starts in 0.3 s\0'), ('the mark at the image\'s very end', b'ELRS test')):
+for what, text in (('the chatty test build\'s line', b'ELRS: module power ON (pin 10 high); the serial line starts in 0.3 s - chatty log (ELRS test build)\0'), ('a numbered test build\'s line, as TEST 51 said it', b'ELRS: module power ON (pin 10 high); the serial line starts in 0.3 s - quiet log (ELRS test build 51)\0'), ('the mark at the image\'s very end', b'ELRS test')):
     try: rel.checked_teensy_package(a_package(plain + text), 'a package'); stopped = ''
     except SystemExit as e: stopped = str(e)
     check('REFUSING TO PUBLISH' in stopped and 'TEST build' in stopped, 'a Teensy package that holds a TEST build\'s text is refused (' + what + ')')
+# B215 (Malcolm, 3 Dec 2026: "Please include ELRS into the released version"): the other way round for the driver itself - a package WITHOUT it is refused
+for what, image in (('no line of the ELRS driver', bare), ('a line that only names ELRS is not the driver', bare + b'ELRS receiver (off: LDRC)\0This model memory is set to ELRS.\0'), ('half the line', bare + b'ELRS: module powe\0'), ('the line as B211\'s test builds said it', bare + b'ELRS test: module power ON\0')):
+    try: rel.checked_teensy_package(a_package(image), 'a package'); stopped = ''
+    except SystemExit as e: stopped = str(e)
+    check('REFUSING TO PUBLISH' in stopped and ('WITHOUT the ELRS driver' in stopped and 'build_flags = -DELRS_TEST' in stopped or what.startswith('the line as B211') and 'TEST build' in stopped), 'a Teensy package built without the ELRS driver is refused (' + what + ')')
+# B215 (its independent review, S3): A QUIET TEST BUILD - the driver in it as in a release, no chatty line - IS KNOWN BY ITS VERSION TEXT, in the header and in the image
+for what, image, version, want in (
+        ('the reviewer\'s case: a tree named "TEST 52 11/12/26", built from platformio.ini alone', plain + b'TEST 52 11/12/26\0', b'2.5.6 TEST 52 11/12/26', 'not a release'),
+        ('a test build\'s image under a release\'s header (written by hand)', plain + b'2.5.6 TEST 52 11/12/26\0', b'2.5.6 B215 10/12/26', 'TEST build'),
+        ('"TEST51" with no space', plain + b'TEST51 09/12/26\0', b'2.5.6 B215 10/12/26', 'TEST build'),
+        ('a version with no build number', plain, b'2.5.6 10/12/26', 'not a release'), ('a version with words behind it', plain, b'2.5.6 B215 10/12/26 test', 'not a release'),
+        ('a lower-case b', plain, b'2.5.6 b215 10/12/26', 'not a release'), ('no version at all', plain, b'', 'not a release'), ('"B215 candidate"', plain, b'2.5.6 B215 candidate', 'not a release')):
+    try: rel.checked_teensy_package(a_package(image, version), 'a package'); stopped = ''
+    except SystemExit as e: stopped = str(e)
+    check('REFUSING TO PUBLISH' in stopped and want in stopped, '(B215, S3) a Teensy package of a quiet TEST build is refused by its version text (' + what + ')')
+for version in (b'2.5.6 B215 10/12/26', b'2.5.6 B214 08/12/26', b'12.0.10 B1000 01/01/27'):
+    try: rel.checked_teensy_package(a_package(plain + b'CONTEST 12 entries\0TEST 5\0', version), 'a package'); stopped = ''
+    except SystemExit as e: stopped = str(e)
+    check(stopped == '', '... and a release\'s version text is taken (%s): %s' % (version.decode(), stopped[:60]))
+try: rel.checked_teensy_package(a_package(bare + b'ELRS: module power'), 'a package'); stopped = ''
+except SystemExit as e: stopped = str(e)
+check(stopped == '', 'the driver\'s line at the image\'s very end is found')
+try: rel.checked_teensy_package(a_package(plain + b'LDRC TEST BUILD: falls over\0'), 'a package'); stopped = ''
+except SystemExit as e: stopped = str(e)
+check('REFUSING TO PUBLISH' in stopped and 'TEST build' in stopped, 'a Teensy package that holds the falling-over test build\'s text is refused, ELRS driver or not')
 elrs = open(os.path.join(HERE, '..', 'TransmitterCode', 'include', 'ElrsCrsf.h'), encoding='utf-8', errors='replace').read()
-check(len(_re.findall(r'"ELRS test', elrs)) >= 10 and _re.search(r'ElrsSay\(PSTR\("ELRS test: module power ON', elrs) is not None, 'the mark is what the ELRS driver says (ElrsCrsf.h): a test build holds it')
+_on = _re.findall(r'ElrsSay\(PSTR\("(ELRS: module power ON \(pin 10 high\); the serial line starts in 0\.3 s[^"]*)"\)\);', elrs)
+check(len(_re.findall(r'"ELRS: ', elrs)) >= 10 and sorted(_on) == ['ELRS: module power ON (pin 10 high); the serial line starts in 0.3 s', 'ELRS: module power ON (pin 10 high); the serial line starts in 0.3 s - chatty log (ELRS test build)']
+      and len(_re.findall(r'ELRS: module power ON', _re.sub(r'//[^\n]*', '', elrs))) == 2 and _re.sub(r'//[^\n]*', '', elrs).count('ELRS test') == 1,
+      'what the ELRS driver says at each switch-on of the module (ElrsCrsf.h): the release\'s line holds what a release must hold and no test build\'s mark; the chatty build\'s line holds the mark, and nothing else of the driver does')
+_onAt = elrs.index('ElrsSay(PSTR("ELRS: module power ON (pin 10 high); the serial line starts in 0.3 s - chatty log'); _blk = elrs[elrs.rindex('#ifdef ELRS_TEST_CHATTY', 0, _onAt):elrs.index('#endif', _onAt)]
+check(_re.sub(r'//[^\n]*', '', _blk).count('ElrsSay(') == 2 and _blk.index('chatty log (ELRS test build)') < _blk.index('#else') < _blk.index('starts in 0.3 s"));'), 'the two lines are the two sides of one #ifdef ELRS_TEST_CHATTY: a build says one of them')
+check(all(m in DRIVER_LINE for m in rel.RELEASE_HOLDS) and not any(m in DRIVER_LINE for m in rel.TEST_BUILD_MARKS), '(this test\'s own make-believe line is a release\'s)')
 src_all = ''.join(open(os.path.join(d, f), encoding='utf-8', errors='replace').read() for top in ('include', 'src') for d, _, fs in os.walk(os.path.join(HERE, '..', 'TransmitterCode', top)) for f in sorted(fs) if f.endswith(('.h', '.cpp')) and f != 'ElrsCrsf.h')
-check('ELRS test' not in src_all, 'no other file of the Teensy\'s source holds the mark: a release build cannot hold it')
+check('ELRS test' not in src_all and 'ELRS: module power' not in src_all, 'no other file of the Teensy\'s source holds the test build\'s mark, or the driver\'s line: a build without the driver cannot hold what a release must hold')
 with tempfile.TemporaryDirectory() as tmp5:
     keptClean = rel.CLEAN; rel.CLEAN = tmp5
     for env in ('ota', 'ota_full'): os.makedirs(os.path.join(tmp5, '.pio', 'build', env)); open(os.path.join(tmp5, '.pio', 'build', env, 'firmware.bin'), 'wb').write(b'\xE9image')
@@ -373,7 +407,7 @@ with tempfile.TemporaryDirectory() as tmp7:
     check(rel.source_version() == '2.5.6 B211 16/11/26', 'the source\'s version text is read as the package maker reads it: ' + rel.source_version())
     def _put(version, more=b'', age=0):
         b = a_package(plain + more, version); open(pkgp, 'wb').write(b); when = _time.time() + age; os.utime(pkgp, (when, when))
-        rel.teensy_build_noted(pkgp, b, rel.teensy_source_hash())            # (... and beside it what THIS script's build leaves there: the source it was built from, the package it made - the fifteenth review)
+        rel.teensy_build_noted(pkgp, b, rel.teensy_source_hash()); rel.ram1_noted(pkgp, b, SIZES % (2888, 94240))   # (... and beside it what THIS script's build leaves there: the source it was built from, the package it made - the fifteenth review)
         return b
     for f in rel.teensy_source_files().values(): os.utime(f, (_time.time() - 600, _time.time() - 600))                 # (the source: ten minutes old)
     _put(b'2.5.6 B211 16/11/26'); check(_stops(rel.teensy_package, False) == '' and rel.teensy_package(False)[1] == '2.5.6 B211 16/11/26', '--no-build, a package of the source\'s version, newer than the source: taken')
@@ -384,7 +418,18 @@ with tempfile.TemporaryDirectory() as tmp7:
     check(_stops(rel.teensy_package_is_the_sources, '2.5.6 B211 16/11/26', pkgp, True) == '', '(a package built just now is not held against the files\' times)')
     os.utime(os.path.join(tc, 'lib', 'LdrcLink', 'LdrcLink.h'), (_time.time() - 600, _time.time() - 600))
     _put(b'2.5.6 B211 16/11/26', more=b'LDRC TEST BUILD: falls over\0'); s = _stops(rel.teensy_package, False); check('TEST build' in s and 'LDRC TEST BUILD' in s, 'a package of the build that falls over on purpose (-DLDRC_TEST_FALL_OVER) is refused')
-    _put(b'2.5.6 B211 16/11/26', more=b'ELRS test: module power ON\0'); check('TEST build' in _stops(rel.teensy_package, False), '... and an ELRS test build, as before')
+    _put(b'2.5.6 B211 16/11/26', more=b'ELRS: module power ON - chatty log (ELRS test build)\0'); check('TEST build' in _stops(rel.teensy_package, False), '... and an ELRS test build, as before')
+    _bare = a_package(bare, b'2.5.6 B211 16/11/26'); open(pkgp, 'wb').write(_bare); rel.teensy_build_noted(pkgp, _bare, rel.teensy_source_hash()); rel.ram1_noted(pkgp, _bare, SIZES % (2888, 94240))
+    check('WITHOUT the ELRS driver' in _stops(rel.teensy_package, False), '... and (B215) a package of a build WITHOUT the ELRS driver')
+    # B215 (its review, M5): THE TEENSY'S FAST MEMORY (RAM1) - the build's own line, kept beside the package; too near the 32 kB step, across it, or not said: refused
+    check(rel.ram1_said(SIZES % (2888, 94240)) == (2888, 94240) and rel.ram1_said('made') is None and rel.RAM1_PADDING_LEAST == 1024 and rel.RAM1_FREE_LEAST == 80000, '(M5) the build\'s line of the fast memory is read (padding, free); no line: nothing')
+    _b5 = _put(b'2.5.6 B211 16/11/26'); check(_stops(rel.teensy_package, False) == '', '(M5) padding 2888, free 94240 (B215 as it is): taken')
+    for pad, free, want in ((1023, 92375, 'from its next 32 kB step'), (0, 91352, 'from its next 32 kB step'), (32760, 61480, 'has crossed a 32 kB step'), (1024, 79999, 'has crossed a 32 kB step')):
+        rel.ram1_noted(pkgp, _b5, SIZES % (pad, free)); s = _stops(rel.teensy_package, False); check('REFUSING TO PUBLISH' in s and want in s, '(M5) padding %d, free %d: refused (%s)' % (pad, free, s[21:80]))
+    rel.ram1_noted(pkgp, _b5, SIZES % (1024, 80000)); check(_stops(rel.teensy_package, False) == '', '(M5) padding 1024, free 80000 (the least): taken')
+    os.remove(pkgp + rel.TEENSY_RAM1); check('nothing says how much' in _stops(rel.teensy_package, False), '(M5) no word of the fast memory beside the package: refused')
+    rel.ram1_noted(pkgp, a_package(plain + b'another\0', b'2.5.6 B211 16/11/26'), SIZES % (2888, 94240)); check('nothing says how much' in _stops(rel.teensy_package, False), '(M5) ANOTHER package\'s word beside it: refused')
+    rel.ram1_noted(pkgp, _b5, SIZES % (2888, 94240))
     os.remove(pkgp); check('has not been built yet' in _stops(rel.teensy_package, False), '--no-build with no package at all: said')
     # the source's hash: every file of src, include, lib and platformio.ini counts
     h0 = rel.teensy_source_hash(); seen = 0
@@ -431,7 +476,7 @@ with tempfile.TemporaryDirectory() as tmp7:
             if ran[-1] == 'package': open(pkgp, 'wb').write(a_package(plain + b'built just now\0', V))
             elif fails: sys.exit('FAILED: the compiler')
             elif saved_meanwhile: _source(saved_meanwhile, 0)                                                         # (somebody saves a source file while it compiles)
-            return 'made'
+            return 'made\n' + SIZES % (2888, 94240)
         rel.run = stand_in
         try:
             with _ctx.redirect_stdout(_io.StringIO()): said = _stops(rel.teensy_package, True)
@@ -657,7 +702,7 @@ check(_re.search(r'tp, tv, tsource = teensy_package\(build\)', src_stage) is not
 check(_re.search(r'release_folder_checked\(name\)[^\n]*\n\s*teensy_version_checked\(tv, tp, name, tsource, teensy_unchanged\)', src_stage) is not None and src_stage.index('release_folder_checked(') < src_stage.index('put_blob('),
       'stage() asks whose folder the name has before anything is put into the staging folder')
 check('source' not in rel.release_text({'name': 'n', 'date': 'd', 'notes': 'x', 'base': 'b', 'teensy': {'version': 'v', 'file': 'f', 'size': 1, 'crc': 'c', 'source': 'hhhh'}}), 'the hash is not in release.txt (what the screen reads names its own keys)')
-check(rel.TEST_BUILD_MARKS == (b'ELRS test', b'LDRC TEST BUILD'), 'the two test builds\' marks')
+check(rel.TEST_BUILD_MARKS == (b'ELRS test', b'LDRC TEST BUILD') and rel.RELEASE_HOLDS == (b'ELRS: module power',), 'the two test builds\' marks, and (B215) what a release must hold: the ELRS driver\'s line')
 main_cpp = open(os.path.join(HERE, '..', 'TransmitterCode', 'src', 'main.cpp'), encoding='utf-8', errors='replace').read()
 check(_re.search(r'#ifdef LDRC_TEST_FALL_OVER\s*if \(millis\(\) > 8000\)[^\n]*\n\s*\{\s*static const char mark\[\] = "LDRC TEST BUILD: falls over";[^\n]*\n[^\n]*\n\s*volatile const char \*keep = mark;', main_cpp) is not None and src_all.count('LDRC TEST BUILD') == 4 and all(_re.search(r'#ifdef %s\b[^#]*"LDRC TEST BUILD: %s"' % (d, w), src_all) for d, w in (('LDRC_TEST_SD_DIES', 'SD dies'), ('LDRC_TEST_SD_HANG', 'SD start hangs'), ('LDRC_TEST_RELOAD_FAILS', 'reload fails'))),   # sdfix 8 Dec 2026: three more test builds, each mark inside its own #ifdef
       'the build that falls over on purpose holds its mark (main.cpp, inside its #ifdef), and no other line of the source holds it')
@@ -668,7 +713,8 @@ check(len(deps) >= 6 and all(_re.fullmatch(r'[\w.-]+/[\w .-]+ @ \d+\.\d+\.\d+', 
       'every library is named with ONE version, or with the commit of its git repository: ' + repr([d for d in deps if '@' not in d and '#' not in d])[:160])
 check(_re.search(r'^platform = teensy @ \d+\.\d+\.\d+$', ini_live, _re.M) is not None and _re.search(r'^platform_packages =\s*\n\s+framework-arduinoteensy @ \d+\.\d+\.\d+\s*\n\s+toolchain-gccarmnoneeabi-teensy @ \d+\.\d+\.\d+\s*$', ini_live, _re.M) is not None,
       'the platform, its framework and its compiler have a version each')
-check(ini_live.count('[env:') == 1 and 'build_flags' not in ini_live and 'extra_scripts' not in ini_live, 'one build, no flags and no scripts of its own (a test build\'s flag comes from outside, and the release takes none: build_env)')
+check(ini_live.count('[env:') == 1 and _re.findall(r'^[ \t]*build_flags\s*=\s*(.*)$', ini_live, _re.M) == ['-DELRS_TEST'] and _re.sub(r'^;.*$', '', ini_live, flags=_re.M).count('build_flags') == 1 and 'build_unflags' not in ini_live and 'build_src_flags' not in ini_live and 'extra_scripts' not in ini_live,
+      'one build, ONE flag - the ELRS driver\'s (B215: the release carries it) - and no scripts of its own (nothing comes from outside: build_env)')
 
 print('- a test that did NOT RUN has not passed; the gate runs this script too (the fifteenth review)')
 check(rel.test_passed(0, 'test_wholepage: 44 scene files, 3900 checks, 0 failed\nALL GOOD\n') and not rel.test_passed(1, 'ALL GOOD\n'), 'a test passes by its return code')

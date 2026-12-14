@@ -1,7 +1,7 @@
 This model's trims, motor switch, timer and warnings.|
 Touch a box to type a new value.|
 Touch a switch to turn it on or off.|
-'OK' keeps the changes and goes to the Front screen.||
+'OK' keeps the changes and goes back to 'Model setup'.||
 TRIMS:|
 Trim multiplier (0 = off): how far each trim step moves.|
 5 is a very good default. Use 0 on a flybarless helicopter.|

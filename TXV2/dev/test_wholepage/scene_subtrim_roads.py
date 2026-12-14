@@ -27,6 +27,12 @@ EXTRA = base.EXTRA + '\n// ---- what the two lifted roads call besides this page
     + ''.join('#define %s rr_%s\n' % (s, s) for s in STUBS) + ''.join('#define %s rr_%s\n' % (v, v) for v, _ in VARS) \
     + ('static bool RfVerifyPending() { return false; }   // (e99e, 18 Nov 2026: HideScreenAgain also waits for a save\'s read-back - none in these scenes)\n' if 'RfVerifyPending()' in HIDE else '') \
     + '// Utilities.h, as it stands:\n' + SOR + SHOW + HIDE \
+    + '// B216 (ViewReturn.h, as it stands): the Model menu\'s page behind Help\'s way back - but not over Batteries (it was SendCommand(pRXSetupView) in the lines below)\n#ifndef PROGMEM\n#define PROGMEM\n#endif\n' \
+    + m.lift(m.release(m.src('include/ViewReturn.h')), 'void ViewHelpBackModelMenu(const char *page)') \
+    + '// B216, the second batch (ViewReturn.h, as it stands): the viewer\'s OK - a log\'s three lines stood in the lines below; Help goes back to the page that asked\n' \
+    + 'static uint8_t ViewHelpCaller = 255; static bool ViewHelpOnLog = false; static char ViewHelpLogName[40]; static const char ViewLogWord[] = ".LOG";\n#define VIEW_NO_CALLER 255\nstatic char pLogView[] = "page LogView";\n' \
+    + 'static uint8_t ViewCallPop(uint8_t, uint8_t fallback) { return fallback; }   // (nobody is on the stack in these scenes)\nstatic void ViewLog(char *) {}\n' \
+    + m.lift(m.release(m.src('include/ViewReturn.h')), 'void ViewViewerOk(char *page)') + m.lift(m.release(m.src('include/ViewReturn.h')), 'void ViewViewerToItself()') \
     + r'''static void rrGotoWord()   // src/main.cpp ButtonWasPressed: its own lines for the help page's word "GOTO:<page>", as they stand
 {
     int i = 0; char GOTO[] = "GOTO:"; char WhichPage[] = "page                                 "; char LOG[] = ".LOG"; char CopyToAllBanks[] = "callfm"; char ModelsView_ModelNumber[] = "ModelNumber"; char MixesView_MixNumber[] = "MixNumber";

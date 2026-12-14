@@ -52,9 +52,9 @@
    "t": "text",
    "g": "l",
    "x": 64,
-   "y": 114,
+   "y": 64,
    "w": 672,
-   "h": 310,
+   "h": 410,
    "font": 6,
    "sta": 1,
    "c": {
@@ -143,14 +143,14 @@
    }
   },
   {
-   "n": "ltn0",
+   "n": "ltn5",
    "i": 6,
    "t": "text",
    "g": "g",
    "x": 80,
-   "y": 130,
+   "y": 80,
    "w": 372,
-   "h": 36,
+   "h": 34,
    "font": 2,
    "sta": 1,
    "c": {
@@ -158,7 +158,69 @@
     "borderc": 0,
     "bco": 65497
    },
-   "txt": "Stick updates a second (packet rate)",
+   "txt": "This model's number (model ID)",
+   "a": {
+    "style": 0,
+    "key": 255,
+    "borderw": 2,
+    "xcen": 1,
+    "ycen": 1,
+    "pw": 0,
+    "txt_maxl": 40,
+    "isbr": 0
+   },
+   "ev": {
+    "p": "click tn5,1\nclick tn5,0"
+   }
+  },
+  {
+   "n": "tn5",
+   "i": 7,
+   "t": "text",
+   "g": "g",
+   "x": 460,
+   "y": 80,
+   "w": 260,
+   "h": 34,
+   "font": 2,
+   "sta": 1,
+   "c": {
+    "pco": 0,
+    "borderc": 0,
+    "bco": 65535
+   },
+   "txt": "",
+   "a": {
+    "style": 2,
+    "key": 255,
+    "borderw": 2,
+    "xcen": 1,
+    "ycen": 1,
+    "pw": 0,
+    "txt_maxl": 40,
+    "isbr": 0
+   },
+   "ev": {
+    "r": "va0.val=270<<8\nprint va0.val"
+   }
+  },
+  {
+   "n": "ltn0",
+   "i": 8,
+   "t": "text",
+   "g": "g",
+   "x": 80,
+   "y": 120,
+   "w": 372,
+   "h": 34,
+   "font": 2,
+   "sta": 1,
+   "c": {
+    "pco": 0,
+    "borderc": 0,
+    "bco": 65497
+   },
+   "txt": "Updates a second (packet rate)",
    "a": {
     "style": 0,
     "key": 255,
@@ -175,13 +237,13 @@
   },
   {
    "n": "tn0",
-   "i": 7,
+   "i": 9,
    "t": "text",
    "g": "g",
    "x": 460,
-   "y": 130,
+   "y": 120,
    "w": 260,
-   "h": 36,
+   "h": 34,
    "font": 2,
    "sta": 1,
    "c": {
@@ -206,13 +268,13 @@
   },
   {
    "n": "ltn1",
-   "i": 8,
+   "i": 10,
    "t": "text",
    "g": "g",
    "x": 80,
-   "y": 176,
+   "y": 160,
    "w": 372,
-   "h": 36,
+   "h": 34,
    "font": 2,
    "sta": 1,
    "c": {
@@ -237,13 +299,13 @@
   },
   {
    "n": "tn1",
-   "i": 9,
+   "i": 11,
    "t": "text",
    "g": "g",
    "x": 460,
-   "y": 176,
+   "y": 160,
    "w": 260,
-   "h": 36,
+   "h": 34,
    "font": 2,
    "sta": 1,
    "c": {
@@ -268,13 +330,13 @@
   },
   {
    "n": "ltn2",
-   "i": 10,
+   "i": 12,
    "t": "text",
    "g": "g",
    "x": 80,
-   "y": 222,
+   "y": 200,
    "w": 372,
-   "h": 36,
+   "h": 34,
    "font": 2,
    "sta": 1,
    "c": {
@@ -299,13 +361,13 @@
   },
   {
    "n": "tn2",
-   "i": 11,
+   "i": 13,
    "t": "text",
    "g": "g",
    "x": 460,
-   "y": 222,
+   "y": 200,
    "w": 260,
-   "h": 36,
+   "h": 34,
    "font": 2,
    "sta": 1,
    "c": {
@@ -330,13 +392,13 @@
   },
   {
    "n": "ltn3",
-   "i": 12,
+   "i": 14,
    "t": "text",
    "g": "g",
    "x": 80,
-   "y": 268,
+   "y": 240,
    "w": 372,
-   "h": 36,
+   "h": 34,
    "font": 2,
    "sta": 1,
    "c": {
@@ -361,13 +423,13 @@
   },
   {
    "n": "tn3",
-   "i": 13,
+   "i": 15,
    "t": "text",
    "g": "g",
    "x": 460,
-   "y": 268,
+   "y": 240,
    "w": 260,
-   "h": 36,
+   "h": 34,
    "font": 2,
    "sta": 1,
    "c": {
@@ -391,12 +453,136 @@
    }
   },
   {
-   "n": "hint",
-   "i": 14,
+   "n": "ltn4",
+   "i": 16,
    "t": "text",
    "g": "g",
    "x": 80,
-   "y": 314,
+   "y": 280,
+   "w": 372,
+   "h": 34,
+   "font": 2,
+   "sta": 1,
+   "c": {
+    "pco": 0,
+    "borderc": 0,
+    "bco": 65497
+   },
+   "txt": "Only this number (model match)",
+   "a": {
+    "style": 0,
+    "key": 255,
+    "borderw": 2,
+    "xcen": 1,
+    "ycen": 1,
+    "pw": 0,
+    "txt_maxl": 40,
+    "isbr": 0
+   },
+   "ev": {
+    "p": "click tn4,1\nclick tn4,0"
+   }
+  },
+  {
+   "n": "tn4",
+   "i": 17,
+   "t": "text",
+   "g": "g",
+   "x": 460,
+   "y": 280,
+   "w": 260,
+   "h": 34,
+   "font": 2,
+   "sta": 1,
+   "c": {
+    "pco": 0,
+    "borderc": 0,
+    "bco": 65535
+   },
+   "txt": "",
+   "a": {
+    "style": 2,
+    "key": 255,
+    "borderw": 2,
+    "xcen": 1,
+    "ycen": 1,
+    "pw": 0,
+    "txt_maxl": 40,
+    "isbr": 0
+   },
+   "ev": {
+    "r": "va0.val=269<<8\nprint va0.val"
+   }
+  },
+  {
+   "n": "ltn6",
+   "i": 18,
+   "t": "text",
+   "g": "g",
+   "x": 80,
+   "y": 320,
+   "w": 372,
+   "h": 34,
+   "font": 2,
+   "sta": 1,
+   "c": {
+    "pco": 0,
+    "borderc": 0,
+    "bco": 65497
+   },
+   "txt": "Rotorflight dongle (Bluetooth)",
+   "a": {
+    "style": 0,
+    "key": 255,
+    "borderw": 2,
+    "xcen": 1,
+    "ycen": 1,
+    "pw": 0,
+    "txt_maxl": 40,
+    "isbr": 0
+   },
+   "ev": {
+    "p": "click tn6,1\nclick tn6,0"
+   }
+  },
+  {
+   "n": "tn6",
+   "i": 19,
+   "t": "text",
+   "g": "g",
+   "x": 460,
+   "y": 320,
+   "w": 260,
+   "h": 34,
+   "font": 2,
+   "sta": 1,
+   "c": {
+    "pco": 0,
+    "borderc": 0,
+    "bco": 65535
+   },
+   "txt": "",
+   "a": {
+    "style": 2,
+    "key": 255,
+    "borderw": 2,
+    "xcen": 1,
+    "ycen": 1,
+    "pw": 0,
+    "txt_maxl": 40,
+    "isbr": 0
+   },
+   "ev": {
+    "r": "va0.val=271<<8\nprint va0.val"
+   }
+  },
+  {
+   "n": "hint",
+   "i": 20,
+   "t": "text",
+   "g": "g",
+   "x": 80,
+   "y": 364,
    "w": 640,
    "h": 30,
    "font": 2,
@@ -420,11 +606,11 @@
   },
   {
    "n": "b1",
-   "i": 15,
+   "i": 21,
    "t": "button",
    "g": "l",
    "x": 560,
-   "y": 358,
+   "y": 408,
    "w": 160,
    "h": 50,
    "font": 6,
@@ -448,6 +634,66 @@
    },
    "ev": {
     "r": "va0.val=262<<8\nprint va0.val"
+   }
+  },
+  {
+   "n": "b0",
+   "i": 22,
+   "t": "button",
+   "g": "l",
+   "x": 620,
+   "y": 4,
+   "w": 170,
+   "h": 50,
+   "font": 6,
+   "sta": 1,
+   "c": {
+    "bco2": 54938,
+    "pco": 0,
+    "borderc": 0,
+    "bco": 54938,
+    "pco2": 65535
+   },
+   "txt": "Help",
+   "val": 0,
+   "a": {
+    "style": 4,
+    "borderw": 2,
+    "xcen": 1,
+    "ycen": 1,
+    "txt_maxl": 10,
+    "isbr": 0
+   },
+   "ev": {
+    "r": "print \"HelpView:ELRS.TXT\"\nLogView.t0.txt=\"ELRS help\"\nLogView.return.txt=\"ElrsView\""
+   }
+  },
+  {
+   "n": "ver",
+   "i": 23,
+   "t": "text",
+   "g": "g",
+   "x": 80,
+   "y": 418,
+   "w": 472,
+   "h": 30,
+   "font": 2,
+   "sta": 1,
+   "c": {
+    "pco": 50712,
+    "borderc": 4426,
+    "bco": 4426
+   },
+   "txt": "",
+   "a": {
+    "style": 0,
+    "key": 255,
+    "borderw": 0,
+    "xcen": 1,
+    "ycen": 1,
+    "pw": 0,
+    "txt_maxl": 40,
+    "isbr": 0
    }
   }
  ]

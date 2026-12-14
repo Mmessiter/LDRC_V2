@@ -14,6 +14,8 @@ button alignment (the right-hand column's words start at the left).
 import glob, json, os, re, subprocess, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TC = os.path.join(ROOT, 'TransmitterCode')
+MNOTE_C = '\nbool MNoteCardRead(uint8_t, uint8_t *) { return false; }\nbool MNoteCardWrite(uint8_t, const uint8_t *) { return true; }\nbool MNoteCardRemove(uint8_t) { return true; }\nstatic char ModelName[40] = "Model";\n#include "' + os.path.join(TC, 'include', 'ModelNote.h') + '"\n'   # B216: the model's note (the real routines; no card)
+
 def src(rel): return open(os.path.join(TC, rel), encoding='utf-8', errors='replace').read()
 EDITED_SRC = (lambda t: '\n'.join(l.split('//')[0].rstrip() for l in t.split('\n') if l.startswith(('#define TX_EXT_MAGIC10 ', '#define MODEL_EDITED_LEN '))) + '\n' + ''.join((lambda h: (lambda ls, i: '\n'.join(ls[i:ls.index('}', i) + 1]) + '\n')(t.split('\n'), next(k for k, l in enumerate(t.split('\n')) if l.startswith(h))))(h) for h in ('static void ModelEditedBuild(', 'static uint32_t ModelEditedTake(')))(open(os.path.join(TC, 'include', 'SDcard.h'), encoding='utf-8', errors='replace').read())   # B212: the edited-time block's two numbers and two routines, as SDcard.h has them
 def lift(rel, head):
@@ -66,6 +68,7 @@ static bool SixBanks = false, SingleModelFlag = false;
 static uint8_t BanksSlot() { return 1; }
 static bool BanksFileRead(uint8_t, uint8_t *, int) { return false; }
 static bool BanksFileWrite(uint8_t, const uint8_t *, int) { return true; }
+''' + MNOTE_C + r'''
 static int BanksBlockBuild(uint8_t *blk) { memset(blk, 0, BANKS_BLOCK_LEN); return BANKS_BLOCK_LEN; }
 static bool BanksBlockTake(const uint8_t *, bool) { return false; }
 static void BanksFromFour() {}

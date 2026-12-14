@@ -24,6 +24,8 @@ convert that switch in selecting banks 4, 5, 6" - and "using six or four banks c
 import json, os, re, subprocess, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TC = os.environ.get('TXV1B_TC', os.path.join(ROOT, 'TransmitterCode'))
+MNOTE_C = '\nstatic std::map<int, std::vector<uint8_t>> noteFiles; static int noteReads = 0, noteWrites = 0;\nbool MNoteCardRead(uint8_t slot, uint8_t *blk) { ++noteReads; auto it = noteFiles.find(slot); if (it == noteFiles.end() || it->second.size() != 195) return false; memcpy(blk, it->second.data(), 195); return true; }\nbool MNoteCardWrite(uint8_t slot, const uint8_t *blk) { ++noteWrites; noteFiles[slot] = std::vector<uint8_t>(blk, blk + 195); return true; }\nbool MNoteCardRemove(uint8_t slot) { ++noteWrites; noteFiles.erase(slot); return true; }\n#include "' + os.path.join(TC, 'include', 'ModelNote.h') + '"\n'   # B216: the model's note (the real routines, over a fake card's /notes)
+
 SCREEN = os.path.join(ROOT, '..', 'ESP32-board2', 'board4', 'nextion-emulator')
 checks = fails = 0
 def check(c, what):
@@ -50,8 +52,14 @@ def one_liner(text, head):
     for l in text.split('\n'):
         if l.startswith(head): return l + '\n'
     raise SystemExit('cannot find ' + head)
+def old_ref():   # B216: "the firmware before" is the one before the model's note (the commit before ModelNote.h came) - the note's own scenarios need a
+    # firmware that knows nothing of it; with the note not yet committed that is HEAD, as it always was
+    r = subprocess.run(['git', 'log', '--diff-filter=A', '--format=%H', '--', 'TransmitterCode/include/ModelNote.h'], cwd=ROOT, capture_output=True, text=True)
+    sha = r.stdout.split()
+    return sha[-1] + '^' if sha else 'HEAD'
+OLD_REF = old_ref()
 def old_source(rel):
-    r = subprocess.run(['git', 'show', 'HEAD:TransmitterCode/' + rel], cwd=ROOT, capture_output=True, text=True)
+    r = subprocess.run(['git', 'show', OLD_REF + ':TransmitterCode/' + rel], cwd=ROOT, capture_output=True, text=True)
     if r.returncode: raise SystemExit('git show failed: ' + r.stderr)
     return r.stdout
 def build_run(name, prog, defines=()):
@@ -109,6 +117,7 @@ static void SDUpdate8BITS(int a, uint8_t v) { if (!cardSeek((size_t) a)) ++seekW
 static std::map<int, std::vector<uint8_t>> bankFiles; static int bankWrites = 0, bankReads = 0;
 bool BanksFileRead(uint8_t slot, uint8_t *blk, int n) { ++bankReads; auto it = bankFiles.find(slot); if (it == bankFiles.end() || (int) it->second.size() != n) return false; memcpy(blk, it->second.data(), n); return true; }
 bool BanksFileWrite(uint8_t slot, const uint8_t *blk, int n) { ++bankWrites; bankFiles[slot] = std::vector<uint8_t>(blk, blk + n); return true; }
+''' + MNOTE_C + r'''
 static bool CurveCountOk(uint8_t n) { return n == 3 || n == 5 || n == 7 || n == 9; }
 ''' + lift('include/Utilities.h', 'uint8_t CurveN(uint8_t ch)') + 'uint8_t CurveMid(uint8_t n) { return (n - 1) / 2; }\n' \
    + lift('include/Utilities.h', 'uint8_t CurveStorePos(uint8_t n, uint8_t k)') + lift('include/Utilities.h', 'void CurveStoreSync(uint8_t b, uint8_t ch)') + lift('include/Utilities.h', 'void CurveStoreClear(uint8_t b, uint8_t ch)') \
@@ -358,6 +367,72 @@ int main()
         CHECK(inFile(theFile) == T0 + 50);                                                           // B's box for the file: A's edit, not B's card's date
         fakeNow = T0 + days3 + 60; save(21); CHECK(ModelEditedEpoch == T0 + days3 + 60);             // edited on B: now B's is the later one
         freshMod(); fakeNow = T0 + days3 + 600; for (int i = 0; i < 4; ++i) save(21); CHECK(inFile(card) == T0 + days3 + 60);
+        {   // B216 (ModelNote.h): THE MODEL'S NOTE. In models.dat it is the slot's own small file and the record is byte for byte what it was; a .MOD
+            // carries it in-line behind the edited block, and a .MOD of a model with no note is byte for byte what B215 wrote.
+            noteFiles.clear(); plain(); MaxRangeNarrow = 1; strcpy(ModelName, "Noted"); MNoteKnown("");
+            SingleModelFlag = false; const uint32_t sRec = seed; record(TXSIZE + MAXMODELNUMBER * MODELSIZE, TXSIZE + 2 * MODELSIZE); MNoteSlotNow = 3;
+            ModelContentCrc = ModelBackupCrc = ModelBackupEpoch = ModelEditedEpoch = 0; fakeNow = T0; save(30); const std::vector<uint8_t> recPlain = card; const uint32_t c30 = ModelContentCrc;
+            CHECK(noteFiles.empty());
+            CHECK(MNoteSet("flew well 17 Nov")); save(30); CHECK(card == recPlain); CHECK(ModelContentCrc == c30);        // the record and the content CRC: untouched by a note
+            CHECK(noteFiles.count(3) == 1);
+            noteWrites = 0; for (int i = 0; i < 20; ++i) save(30); CHECK(noteWrites == 0);                                // saved again and again: the file is left alone
+            noteReads = 0; strcpy(ModelNote, "junk"); read(); CHECK(MNotePending && noteReads == 0 && ModelContentCrc == c30); // read: the note is owed, the card not asked
+            noteWrites = 0; for (int i = 0; i < 20; ++i) save(30); CHECK(noteWrites == 0 && noteReads == 0 && card == recPlain); // ... and every save in the air touches nothing
+            const uint32_t sMod = seed; freshMod(); for (int i = 0; i < 4; ++i) save(30);                                  // '> Backup >': the owed note fetched (one read), in the file
+            const std::vector<uint8_t> modNote = card; CHECK(noteReads == 1 && !MNotePending);
+            MNoteKnown(""); seed = sMod; freshMod(); for (int i = 0; i < 4; ++i) save(30); const std::vector<uint8_t> modPlain = card;
+            seed = sMod; freshMod(); for (int i = 0; i < 4; ++i) { SDCardAddress = SEQ; ModelCrcOn = true; ModelCrcAcc = 0xFFFFFFFFu ^ 30; SaveModelExtensionOld(); }
+            CHECK(card == modPlain);                                                                                       // NO NOTE: exactly the file the firmware before wrote
+            CHECK(modNote.size() == modPlain.size() + 4 + strlen("flew well 17 Nov") && std::equal(modPlain.begin(), modPlain.end(), modNote.begin()));   // a note: the same file, and the block behind it
+            CHECK(inFile(modNote) == inFile(modPlain));                                                                    // (the Models page's box for the file finds its mark as before)
+            card = modNote; SingleModelFlag = true; StartLocation = 0; strcpy(ModelNote, "junk"); read();                  // another transmitter: the file read ...
+            CHECK(!MNotePending && !strcmp(ModelNote, "flew well 17 Nov") && ModelContentCrc == c30);
+            SingleModelFlag = false; record(TXSIZE + MAXMODELNUMBER * MODELSIZE, TXSIZE + 7 * MODELSIZE); MNoteSlotNow = 8; save(30);         // ... and saved into its memory 8
+            CHECK(noteFiles.count(8) == 1); strcpy(ModelNote, "junk"); read(); CHECK(MNotePending); MNoteLoad(); CHECK(!strcmp(ModelNote, "flew well 17 Nov"));
+            card = modPlain; SingleModelFlag = true; StartLocation = 0; strcpy(ModelNote, "junk"); read(); CHECK(!MNotePending && !ModelNote[0]);   // a file with no note
+            { std::vector<uint8_t> bad = modNote; bad[bad.size() - 3] ^= 1; card = bad; StartLocation = 0; strcpy(ModelNote, "junk"); read(); CHECK(!ModelNote[0] && ModelContentCrc == c30); }   // its block spoilt: no note, the model as it is
+            { std::vector<uint8_t> cut = modNote; cut.resize(cut.size() - 5); card = cut; StartLocation = 0; strcpy(ModelNote, "junk"); read(); CHECK(!ModelNote[0] && ModelContentCrc == c30); }  // the file ends inside it
+            { MaxRangeNarrow = 0; card = modNote; StartLocation = 0; SDCardAddress = SEQ; ReadModelExtensionOld(); CHECK(MaxRangeNarrow == 1); MaxRangeNarrow = 1; }   // the firmware before reads the file with a note as it read the other
+            // the note emptied, and the backup written again OVER the earlier file of that name: the old note must not come back with a restore
+            card = modNote; SingleModelFlag = true; StartLocation = 0; read(); CHECK(MNoteSet("")); for (int i = 0; i < 4; ++i) save(30);
+            CHECK(card.size() == modNote.size()); strcpy(ModelNote, "junk"); read(); CHECK(!MNotePending && !ModelNote[0]);
+            // ... and a longer note over a shorter, a shorter over a longer
+            const char *longN = "This version flew very well on Thursday the 17th Nov., but perhaps has a bit too much exponential on the elevator.";
+            CHECK(MNoteSet(longN)); for (int i = 0; i < 4; ++i) save(30); read(); CHECK(!strcmp(ModelNote, longN));
+            CHECK(MNoteSet("short")); for (int i = 0; i < 4; ++i) save(30); read(); CHECK(!strcmp(ModelNote, "short"));
+            // a restore of a model with no note into a memory that had another model's note: its file goes
+            card = modPlain; SingleModelFlag = true; StartLocation = 0; read();
+            SingleModelFlag = false; record(TXSIZE + MAXMODELNUMBER * MODELSIZE, TXSIZE + 7 * MODELSIZE); MNoteSlotNow = 8; save(30); CHECK(noteFiles.count(8) == 0);
+            // A BARE .MOD (nothing but the checked sequence: no range, no curves, no edited time known): without a note it stays bare, as the firmware
+            // before wrote it; with one it gets its extension, and the note comes back from it
+            plain(); MaxRangeNarrow = 0; MNoteKnown(""); ModelContentCrc = ModelBackupCrc = ModelBackupEpoch = ModelEditedEpoch = 0; fakeNow = 0;
+            const uint32_t sBare = seed; freshMod(); for (int i = 0; i < 4; ++i) { ModelContentCrc = ModelEditedEpoch = 0; save(40); } CHECK((int) card.size() == SEQ);
+            seed = sBare; freshMod(); ModelContentCrc = ModelEditedEpoch = 0; CHECK(MNoteSet("a note on a bare file")); for (int i = 0; i < 4; ++i) { ModelEditedEpoch = 0; save(40); }
+            CHECK((int) card.size() > SEQ); strcpy(ModelNote, "junk"); read(); CHECK(!strcmp(ModelNote, "a note on a bare file") && MaxRangeNarrow == 0);
+            fakeNow = T0;
+            // A NOTE TYPED ANEW ON A MODEL BACKED UP BEFORE: the mark says "changed since its backup" (the note is no part of the content CRC), until it is backed up again
+            plain(); MaxRangeNarrow = 1; MNoteKnown(""); SingleModelFlag = false; record(TXSIZE + MAXMODELNUMBER * MODELSIZE, TXSIZE + 4 * MODELSIZE); MNoteSlotNow = 5;
+            ModelContentCrc = ModelBackupCrc = ModelBackupEpoch = ModelEditedEpoch = 0; save(50); CHECK(ModelBackupCrc == 0);
+            CHECK(MNoteSet("never backed up")); save(50); CHECK(ModelBackupCrc == 0);                              // never backed up: nothing to be behind
+            MarkBackedUp = true; save(50); MarkBackedUp = false; CHECK(ModelBackupCrc == ModelContentCrc && ModelBackupCrc != 0);
+            save(50); CHECK(ModelBackupCrc == ModelContentCrc);                                                     // saved as it is: still level with its backup
+            CHECK(MNoteSet("typed after the backup")); save(50); CHECK(ModelBackupCrc != 0 && ModelBackupCrc != ModelContentCrc);
+            read(); CHECK(ModelBackupCrc != 0 && ModelBackupCrc != ModelContentCrc);                                // ... and the record says so
+            save(50); CHECK(ModelBackupCrc != ModelContentCrc);
+            CHECK(MNoteSet("and again")); MarkBackedUp = true; save(50); MarkBackedUp = false; CHECK(ModelBackupCrc == ModelContentCrc); save(50); CHECK(ModelBackupCrc == ModelContentCrc);   // backed up with it: level
+            // A FIRMWARE BEFORE B216 WRITES A CHANGED MODEL OVER A FILE THAT HAS A NOTE: its own mark, and the old note's block still behind it. That
+            // block is the OLD content's: a restore must not bring it back
+            plain(); MaxRangeNarrow = 1; MNoteKnown(""); ModelContentCrc = ModelBackupCrc = ModelBackupEpoch = ModelEditedEpoch = 0;
+            freshMod(); CHECK(MNoteSet("the old model's note")); for (int i = 0; i < 4; ++i) save(60);
+            strcpy(ModelNote, "junk"); read(); CHECK(!strcmp(ModelNote, "the old model's note"));
+            { const size_t len = card.size(); for (int i = 0; i < 4; ++i) { SDCardAddress = SEQ; ModelCrcOn = true; ModelCrcAcc = 0xFFFFFFFFu ^ 61; SaveModelExtensionOld(); } CHECK(card.size() == len); }
+            strcpy(ModelNote, "junk"); read(); CHECK(!MNotePending && !ModelNote[0]);
+            // a high slot is a slot of its own
+            plain(); MaxRangeNarrow = 1; SingleModelFlag = false; record(TXSIZE + MAXMODELNUMBER * MODELSIZE, TXSIZE + 39 * MODELSIZE); MNoteSlotNow = 40;
+            ModelContentCrc = ModelBackupCrc = ModelBackupEpoch = ModelEditedEpoch = 0; MNoteKnown(""); CHECK(MNoteSet("slot forty")); noteFiles.clear(); save(70);
+            CHECK(noteFiles.size() == 1 && noteFiles.count(40) == 1);
+            (void)sRec; MNoteKnown(""); noteFiles.clear(); MNoteSlotNow = 0;
+        }
         // THE FILE'S BOX looks along the file for the file's own mark (nothing of the model in memory is read or changed by it)
         {
             const uint32_t eWas = ModelEditedEpoch, cWas = ModelContentCrc; const std::vector<uint8_t> fileB = card;

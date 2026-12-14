@@ -16,6 +16,8 @@ allow the user to choose 3 points, 5 points, 7 points, or 9 points?").
 import os, re, subprocess, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TC = os.environ.get('TXV1B_TC', os.path.join(ROOT, 'TransmitterCode'))
+MNOTE_C = '\nbool MNoteCardRead(uint8_t, uint8_t *) { return false; }\nbool MNoteCardWrite(uint8_t, const uint8_t *) { return true; }\nbool MNoteCardRemove(uint8_t) { return true; }\nstatic char ModelName[40] = "Model";\n#include "' + os.path.join(TC, 'include', 'ModelNote.h') + '"\n'   # B216: the model's note (the real routines; no card)
+
 OLD_COMMIT = 'fcafc5e'   # B117 + its tests: the last five-point-only firmware
 checks = fails = 0
 def check(c, what):
@@ -167,6 +169,7 @@ static bool ModelCrcOn = false, MarkBackedUp = false; static uint32_t ModelCrcAc
 static uint8_t BanksSlot() { return 1; }
 static bool BanksFileRead(uint8_t, uint8_t *, int) { return false; }
 static bool BanksFileWrite(uint8_t, const uint8_t *, int) { return true; }
+''' + MNOTE_C + r'''
 static int BanksBlockBuild(uint8_t *blk) { memset(blk, 0, BANKS_BLOCK_LEN); return BANKS_BLOCK_LEN; }
 static bool BanksBlockTake(const uint8_t *, bool) { return false; }
 static void BanksFromFour() {}

@@ -63,8 +63,21 @@ FLASHMEM uint16_t GetThisImageNumber()
 }
 
 // *************************************************************************************************************************/
+// B216 (Malcolm, 13 Dec 2026: "when selecting a new photo, OK returns to the wrong screen"): THE CHOOSER GOES BACK TO THE PAGE IT WAS OPENED FROM.
+// A tap on the picture of the Models page opens it too (function 44), and its end always drew Model options. (Called again while its own page
+// shows - main.cpp, the page asked for afresh - the answer stays as it was.)
+// (TEST 56: the page it was opened from is kept, not only "from the Models page": the front page's picture opens it too, and went to Model options.
+//  Each opening and each end leaves a line in the log, with the page's number.)
+// (The same day: the page is kept on the stack every page's opener is kept on now - ViewReturn.h - and no longer in a variable of this file's.)
 FLASHMEM void StartChooseImage()
 {
+    if (CurrentView != CHOOSEIMAGEVIEW)
+    {
+        ViewCallPush(CHOOSEIMAGEVIEW, CurrentView);
+        char l[64];
+        snprintf(l, sizeof(l), "Picture chooser opened from page %u B216", (unsigned)CurrentView);
+        LogText(l, strlen(l), true);
+    }
     if (CurrentView == RXSETUPVIEW1)
     { // B23: what was typed on Model options goes with us (EndChooseImage draws the page afresh)
         ReadRXOptionsView();
@@ -86,6 +99,13 @@ FLASHMEM void StartChooseImage()
 FLASHMEM void EndChooseImage()
 {
     SaveOneModel(ModelNumber);
+    const uint8_t caller = (CurrentView == CHOOSEIMAGEVIEW) ? ViewCallPop(CHOOSEIMAGEVIEW, RXSETUPVIEW1) : (uint8_t)RXSETUPVIEW1; // only as the chooser's own end
+    char l[64];
+    snprintf(l, sizeof(l), "Picture chooser ends (page %u): back to page %u B216", (unsigned)CurrentView, (unsigned)caller);
+    LogText(l, strlen(l), true);
+    if ((caller == MODELSVIEW || caller == FRONTVIEW) && ViewReturnTo(caller))
+        return; // (the Models page as after a new name: the page's own return to itself. Not opened - a connected model, and "Open Models anyway?"
+                //  answered No: Model options, as before)
     RXOptionsViewStart();
 }
 // *********************************************************************************************************************************/

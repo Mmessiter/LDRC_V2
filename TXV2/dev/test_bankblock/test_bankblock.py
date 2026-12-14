@@ -231,6 +231,7 @@ static void mspWorld() { if (mspPendingId && (int32_t)(millis() - mspAnswerAt) >
         char *q = PipeRepBody; for (int i = 0; i < 30; ++i) q += sprintf(q, "%02x", b[i]); PipeRepCode = 200; PipeRepId = mspPendingId; mspPendingId = 0; } }
 static void ShowServoPos() {}
 static uint32_t SilenceMsgUntil = 0; static int SilenceMsgView = -1; static char pRXSetupView[] = "page RXSetupView"; static void GotoFrontView();
+static char pFrontView[] = "page FrontView"; static void ViewRfMenuOpens(); static bool ViewRfMenuBack();   // (B216, the second batch: ViewReturn.h - stood in for below, beside GotoFrontView)
 union { uint32_t Val32[2]; } ModelsMacUnion;
 void AddParameterstoQueue(uint8_t ID); void PipeOff(); void ShowPipeState();
 static const uint8_t PIPE_STACK_MAX = 8; static uint8_t PipeStack[PIPE_STACK_MAX]; static uint8_t PipeStackN = 0; static bool PipeReadRefused = false;
@@ -290,6 +291,17 @@ static bool RescueHoldsBanks() { return false; }
 ''' + sw_parts + r'''
 // ---- main.cpp GotoFrontView: its lines that touch what is looked at here (the pipe let go, the telemetry asked for again, the mode, the page)
 static void GotoFrontView() { ++frontPages; PipeOff(); AddParameterstoQueue(MSP_ENABLE_TELEMETRY); if (CurrentMode != LISTENMODE) CurrentMode = NORMAL; SendCommand((char *)"page FrontView"); CurrentView = FRONTVIEW; }
+// ---- B216 (the second batch of "OK goes back to the page that called"): ViewReturn.h ViewRfMenuOpens / ViewRfMenuBack, their lines that touch what is
+// looked at here. The menu opened from the Model menu (as every scene here opens it): its OK lets the pipe go and asks for the telemetry as the front
+// page does, in that order, and the MODEL MENU is back - a pipe page, where PipeTick joins again by itself. "--menu-from-front": the menu as it is
+// opened from the front page's rpm box - its OK is the front page, as it was. (The real routines: dev/test_viewreturn/test_viewreturn_rf.py.)
+static const bool MENU_FROM_FRONT = __MENU_FROM_FRONT__; static bool menuFromModel = false; static int modelMenus = 0;
+static void ViewRfMenuOpens() { if (CurrentView == FRONTVIEW) menuFromModel = false; else if (CurrentView == RXSETUPVIEW) menuFromModel = !MENU_FROM_FRONT; }   // (drawn again from a page of its own: the note stands)
+static bool ViewRfMenuBack() { if (CurrentView != ROTORFLIGHTVIEW || !menuFromModel) return false; menuFromModel = false;
+    if (BlockBankChanges || RfSaveHoldsBank() || RfVerifyPending() || Reading_PIDS_Now || Reading_PIDS_Advanced_Now || Reading_RATES_Now || Reading_RATES_Advanced_Now || Reading_GOV_Now || Reading_GOV_Config_Now) return false;   // (the front page, as it was)
+    ++modelMenus; PipeOff(); AddParameterstoQueue(MSP_ENABLE_TELEMETRY);
+    if (CurrentMode != LISTENMODE) CurrentMode = NORMAL; SendCommand(pRXSetupView); CurrentView = RXSETUPVIEW; return true; }
+static void ViewHelpAsked() {}   // (ViewReturn.h: the page Help is asked on, noted - nothing of it is looked at here)
 // ---- ManageTransmitter's other callers (none of them looked at here): empty, but for the cost of the two rounds
 namespace FHSS_data { uint8_t PaceMaker = PACEMAKER; }
 static bool ScreenRestartSeen = false, ScreenAnswerOwed = false, ScreenSaidSession = true, VersionMismatch = false; static int ScreenPageId = -1; static uint32_t ScreenSessionNextMs = 0, LastPacketSentTime = 0, LastTimeRead = 0, ThisGap = 0, VolumeRestoreAt = 0;
@@ -623,6 +635,25 @@ int main(int argc, char **argv) {   // (suite) the parts, the trials a row, the 
         for (int k = 0; k < N; ++k) { fresh(); openPage(PG_PID); runMs((uint32_t) rr(100, 250)); okPage(PG_PID); if (CurrentView != ROTORFLIGHTVIEW) continue; runMs((uint32_t) rr(600, 1500)); RotorFlightEnd(); ++n2; s2.add(untilFree(30000)); }
         printf("   PIDs, OK before its set, OK on the menu 0.6 to 1.5 s later: on the FRONT PAGE %s\n", s2.str(30000).c_str());
         MUST(n2 > N / 2 && s2.never == 0 && MOST(s2) <= 300, "d. PIDs left before its set, then the front page: the bank switch is not dead there");
+        // B216 (the second batch of "OK goes back to the page that called"): WHERE THE MENU'S OK LANDS, and what stands there. Two roads, the menu's OK
+        // 0.1 to 3 s behind the page's: PIDs left before its set; PIDs, an edit, Save, OK 0.15 to 0.7 s later (the save's check of the bank still out,
+        // or its read-back). NOTHING HOLDING THE BANK SWITCH at the menu's OK: the Model menu, that opened it - a pipe page: the pipe joined again by
+        // itself. ANYTHING HOLDING IT (a flag up, a save checked or read back, the block): the front page, as it was - the five-second net of Switches.h
+        // lets a stale block go there, and never on a page that keeps the pipe (found here, 13 Dec 2026: the bank switch dead on the Model menu for
+        // good). 6.5 s on: the bank switch free and followed on both, no flag up, no box. ("--menu-from-front": the front page always, as it was.)
+        { int nL = 0, onModel = 0, onFront = 0, wrongPlace = 0, heldThere = 0, flagsUp = 0, pipeWrong = 0, notFollowed = 0, boxed = 0, heldOnModelAtOnce = 0, flagsUpModel = 0;
+          for (int road = 0; road < 2; ++road) for (int k = 0; k < N; ++k) { fresh(); openPage(PG_PID);
+              if (road == 0) runMs((uint32_t) rr(100, 250)); else { runMs(3200); edit(PG_PID); savePage(PG_PID); runMs((uint32_t) rr(150, 700)); }
+              okPage(PG_PID); if (CurrentView != ROTORFLIGHTVIEW) continue;
+              runMs((uint32_t) rr(100, 3000)); const bool held = BlockBankChanges || RfSaveHoldsBank() || RfVerifyPending() || anyFlag(); const int b0 = boxes; RotorFlightEnd(); ++nL;
+              const bool model = CurrentView == RXSETUPVIEW; onModel += model; onFront += CurrentView == FRONTVIEW; wrongPlace += CurrentView != ((MENU_FROM_FRONT || held) ? FRONTVIEW : RXSETUPVIEW);
+              heldOnModelAtOnce += model && BlockBankChanges; runMs(NET_BOUND_MS);
+              heldThere += BlockBankChanges; flagsUp += anyFlag(); flagsUpModel += model && anyFlag(); pipeWrong += PipeState != (model ? 2 : 0); boxed += boxes != b0;
+              if (Bank == 1) { pos[4] = 2; runMs(300); notFollowed += Bank != 2; } }
+          printf("   B216: the menu's OK 0.1 to 3 s behind the page's (%d): on the MODEL MENU %d, on the FRONT PAGE %d (not where the rule says: %d); the bank switch held on arriving at the Model menu %d;\n"
+                 "         6.5 s on - the bank switch still held %d, not followed %d, a read's flag up %d (on the Model menu %d; on the front page as before B216: a page left inside its read), the pipe not as the page has it %d, a box %d\n", nL, onModel, onFront, wrongPlace, heldOnModelAtOnce, heldThere, notFollowed, flagsUp, flagsUpModel, pipeWrong, boxed);
+          MUST(nL > N && onModel + onFront == nL && wrongPlace == 0 && heldOnModelAtOnce == 0 && heldThere == 0 && notFollowed == 0 && flagsUpModel == 0 && pipeWrong == 0 && boxed == 0 && onFront > 0 && (MENU_FROM_FRONT ? onModel == 0 : onModel > N / 4),
+               "d. B216: the menu's OK - the Model menu with nothing holding the bank switch, the front page with anything holding it; the bank switch free and followed 6.5 s on, no flag up on the Model menu, no box; the pipe joined on the Model menu, let go on the front page"); }
         // ... and the everyday one: an edit, Save, OK while 'Sent: reading back ...' stands, OK on the menu 0.6 to 3 s later
         for (int pg : {PG_PID, PG_GOV}) { Stat s3; int n3 = 0;
             for (int k = 0; k < N; ++k) { fresh(); openPage(pg); runMs(3200); edit(pg); savePage(pg); runMs((uint32_t) rr(150, 700)); if (!RfVerifyPending()) continue; okPage(pg); if (CurrentView != ROTORFLIGHTVIEW) continue;
@@ -1641,6 +1672,7 @@ prog = prog.replace('SAVE_MS_OF_TREE', 'VfArmMs' if 'VfArmMs' in src('include/RF
 prog = prog.replace('AFRESH_READING', '(VfAfresh != VK_NONE && VfReading(VfAfresh))' if 'VfAfresh' in src('include/RF_Verify.h') else 'false')   # (round 27: part M)
 prog = prog.replace('HAS_AFRESH_NOTE', 'VfAfresh != VK_NONE' if 'VfAfresh' in src('include/RF_Verify.h') else 'false')   # (round 26: part X in trees before e99e)
 prog = prog.replace('G5_E99E', '1' if 'VfArmMs' in src('include/RF_Verify.h') else '0').replace('BLANK_GATE_COND', BLANK_GATE)
+prog = prog.replace('__MENU_FROM_FRONT__', 'true' if '--menu-from-front' in sys.argv else 'false')   # (B216, the second batch: the menu's OK - the Model menu, or the front page as it was)
 prog = prog.replace('NTRIALS', str(N)).replace('SEEDVAL', str(SEED)).replace('HKVAL', str(HK)).replace('PARTS', '"%s"' % PART).replace('SHOWIT', '1' if SHOW else '0').replace('OTHER_READS_OVER_LINE', OTHER_READS_OVER).replace('ASSERT_ON', '1' if ASSERT else '0').replace('HAS_RULE', '1' if OTHER_READS_OVER else '0').replace('E99_OPEN_KNOWN', '1' if E99_OPEN else '0').replace('E23_OPEN_KNOWN', '1' if E23_OPEN else '0').replace('E24_OPEN_KNOWN', '1' if E24_OPEN else '0').replace('E25_OPEN_KNOWN', '1' if E25_OPEN else '0').replace('GOVCFG_MENU_MOST0', str(GOVCFG_MENU_MOST0)).replace('GOVCFG_MENU_MOST1', str(GOVCFG_MENU_MOST1)).replace('TREE_NAME', '"%s"' % {'now': 'THE TREE UNDER REVIEW', 'r18': 'AS THE EIGHTEENTH REVIEW SAW IT', 'head': 'GIT HEAD (B210)'}.get(tree, tree))
 # (suite, e101c test work; review 23 A-3) PART QD: THE HELP TAP AND THE WAY BACK, LIFTED FROM main.cpp - not a hand copy. Comments go first (// and /* */,
 # strings kept), so a copy of a line left inside a comment is no line. Not found, or not as one place: the test FAILS here (no part runs).

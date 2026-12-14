@@ -9,7 +9,8 @@ the one line under the rows says what stands in the way of a change, if anything
 Also Model options (page 9): the button 'ELRS ...' in the bottom row's second place, HIDDEN BY THE PAGE ITSELF
 (its start-up line vis bElrs,0) and shown only by a main board that has the code, for a model set to ELRS.
 The parts are copies of pages 67 and 68's (the island, the pale labels, the tap boxes, the wheel), so the two new pages
-look as those do. No Help button yet: the main board's way back from Help keeps a page only below view 90.
+look as those do. Help (Malcolm, 16 Nov 2026: "add a help button etc to the ELRS screen"): page 67's own Help button, top
+right, opening ELRS.TXT; the main board keeps the page on Help's way back (main.cpp, ELRS test builds).
 Safe to run again. Run from the project: python3 hmi/elrs_pages.py"""
 import copy, json, os
 
@@ -17,8 +18,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PAGES = os.path.join(HERE, '..', 'sd', 'hmi', 'pages')
 INDEX = os.path.join(HERE, '..', 'sd', 'hmi', 'index.json')
 VIEW, PICK = (90, 'ElrsView'), (91, 'ElrsPickView')
-ROWS = ['Stick updates a second (packet rate)', 'Telemetry share (telem ratio)', 'Channel detail (switch mode)', 'Most power (max power)']
+ROWS = ['Updates a second (packet rate)',   # (16 Nov 2026: 'Stick updates a second (packet rate)' was cut off in its box - '(packe...')
+         'Telemetry share (telem ratio)', 'Channel detail (switch mode)', 'Most power (max power)']
 CODE_OPEN, CODE_OK, CODE_ROW0, CODE_PICK_OK, CODE_PICK_CANCEL = 261, 262, 263, 267, 268
+# (x19, 21 Nov 2026. Malcolm: "First I'll need to set up at least 2 ELRS models - and set unique numbers into each".) SIX ROWS, in the order they are used:
+# THIS MODEL'S NUMBER first (box tn5, code 270: the main board keeps it in the model's record and tells the module; set with no model connected), then
+# the four settings - which are the module's FOR THAT NUMBER - and last "Only this number" (box tn4, code 269: ExpressLRS's Model Match, set with the
+# model connected). The four keep their names and codes, so a main board from before x19 works with this file as it did (its two new rows stay empty).
+ROW_NUMBER = ("This model's number (model ID)", 'tn5', 270)
+ROW_MATCH = ('Only this number (model match)', 'tn4', 269)
+# (x20, 21 Nov 2026. Malcolm: "edit the Rotorflight details when a dongle is connected".) A SEVENTH ROW, last: the model's Rotorflight dongle (box tn6,
+# code 271) - the first tap finds the nearest one, the second pairs it. The row height is 34 and the pitch 40 from here, so that seven stand on the island.
+ROW_DONGLE = ('Rotorflight dongle (Bluetooth)', 'tn6', 271)
 
 
 def load(i, folder=PAGES):
@@ -46,10 +57,11 @@ def adder(comps):
     return add
 
 
-# ---- page 90: the four rows on an island, the line under them, OK at the bottom right
-PAD, ROW_H, PITCH, LABEL_W, GAP, VALUE_W, HINT_H, BTN_ABOVE, BTN_W, BTN_H = 16, 36, 46, 372, 8, 260, 30, 14, 160, 50
+# ---- page 90: the six rows on an island, the line under them, OK at the bottom right
+PAD, ROW_H, PITCH, LABEL_W, GAP, VALUE_W, HINT_H, BTN_ABOVE, BTN_W, BTN_H = 16, 34, 40, 372, 8, 260, 30, 14, 160, 50   # (x19: PITCH 44, was 46 - six rows; x20: 34 and 40 - seven)
 W = LABEL_W + GAP + VALUE_W
-content_h = 3 * PITCH + ROW_H + 10 + HINT_H
+ALL_ROWS = [ROW_NUMBER] + [(words, 'tn%d' % k, CODE_ROW0 + k) for k, words in enumerate(ROWS)] + [ROW_MATCH, ROW_DONGLE]   # top to bottom
+content_h = (len(ALL_ROWS) - 1) * PITCH + ROW_H + 10 + HINT_H
 card_w, card_h = W + 2 * PAD, PAD + content_h + BTN_ABOVE + BTN_H + PAD
 card_x, card_y = (800 - card_w) // 2, 58 + (422 - card_h) // 2
 X, Y = card_x + PAD, card_y + PAD
@@ -59,13 +71,15 @@ add(A['card'], x=card_x, y=card_y, w=card_w, h=card_h)
 t9 = add(A['t9'], txt='ELRS module'); t9['a'] = dict(t9['a'], txt_maxl=30)
 add(A['t11'], w=200)
 add(A['va0'])
-for k, words in enumerate(ROWS):
-    lab = add(A['ltn0'], n='ltn%d' % k, x=X, y=Y + k * PITCH, w=LABEL_W, h=ROW_H, txt=words); lab['a'] = dict(lab['a'], txt_maxl=40)
-    lab['ev'] = {'p': 'click tn%d,1\nclick tn%d,0' % (k, k)}                       # (the label is the row too: a tap on it is a tap on its value)
-    val = add(A['tn0'], n='tn%d' % k, x=X + LABEL_W + GAP, y=Y + k * PITCH, w=VALUE_W, h=ROW_H, txt=''); val['a'] = dict(val['a'], txt_maxl=40)
-    val['ev'] = code(CODE_ROW0 + k)
-hint = add(A['hint'], x=X, y=Y + 3 * PITCH + ROW_H + 10, w=W, h=HINT_H, txt=''); hint['a'] = dict(hint['a'], txt_maxl=70)
+for place, (words, box, row_code) in enumerate(ALL_ROWS):
+    lab = add(A['ltn0'], n='l' + box, x=X, y=Y + place * PITCH, w=LABEL_W, h=ROW_H, txt=words); lab['a'] = dict(lab['a'], txt_maxl=40)
+    lab['ev'] = {'p': 'click %s,1\nclick %s,0' % (box, box)}                       # (the label is the row too: a tap on it is a tap on its value)
+    val = add(A['tn0'], n=box, x=X + LABEL_W + GAP, y=Y + place * PITCH, w=VALUE_W, h=ROW_H, txt=''); val['a'] = dict(val['a'], txt_maxl=40)
+    val['ev'] = code(row_code)
+hint = add(A['hint'], x=X, y=Y + (len(ALL_ROWS) - 1) * PITCH + ROW_H + 10, w=W, h=HINT_H, txt=''); hint['a'] = dict(hint['a'], txt_maxl=70)
 ok = add(A['b1'], x=card_x + card_w - PAD - BTN_W, y=card_y + card_h - PAD - BTN_H, w=BTN_W, h=BTN_H, txt='OK'); ok['ev'] = code(CODE_OK)
+hb = add(A['b0']); hb['ev'] = {'r': 'print "HelpView:ELRS.TXT"\nLogView.t0.txt="ELRS help"\nLogView.return.txt="ElrsView"'}   # (page 67's Help, where it stands there)
+ver = add(A['hint'], n='ver', x=X, y=ok['y'] + (BTN_H - HINT_H) // 2, w=ok['x'] - GAP - X, h=HINT_H, txt=''); ver['a'] = dict(ver['a'], txt_maxl=40)   # (16 Nov 2026: the module's software, 'ExpressLRS 3.6.4 CE_LBT' - the main board writes it)
 n_view = page(VIEW[0], VIEW[1], comps)
 
 # ---- page 91: the picker - a wheel of the setting's choices (the main board writes them: list.path), Cancel and OK

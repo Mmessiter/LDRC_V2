@@ -99,6 +99,48 @@ FLASHMEM bool BanksFileWrite(uint8_t slot, const uint8_t *blk, int n)
     }
     return ok;
 }
+// B216 (ModelNote.h): the model's note - /notes/<slot>.not, the whole block; read only whole.
+#define MNOTE_DIR "/notes"
+FLASHMEM static void MNoteFileName(uint8_t slot, char *p, size_t n) { snprintf(p, n, MNOTE_DIR "/%u.not", (unsigned)slot); }
+FLASHMEM bool MNoteCardRead(uint8_t slot, uint8_t *blk)
+{
+    if (SdCardBad())
+        return false; // (SdHealth.h: a card that has stopped is not asked)
+    char p[24];
+    MNoteFileName(slot, p, sizeof(p));
+    File f = TINYCARD.open(p, FILE_READ);
+    if (!f)
+        return false;
+    const bool ok = (int)f.size() == MNOTE_FILE_LEN && f.read(blk, MNOTE_FILE_LEN) == MNOTE_FILE_LEN;
+    f.close();
+    return ok;
+}
+FLASHMEM bool MNoteCardWrite(uint8_t slot, const uint8_t *blk)
+{
+    if (SdCardBad())
+        return false; // (SdHealth.h: a card that has stopped is not asked)
+    char p[24];
+    MNoteFileName(slot, p, sizeof(p));
+    if (!TINYCARD.exists(MNOTE_DIR))
+        TINYCARD.mkdir(MNOTE_DIR);
+    TINYCARD.remove(p);
+    File f = TINYCARD.open(p, FILE_WRITE);
+    if (!f)
+        return false;
+    const bool ok = (int)f.write(blk, MNOTE_FILE_LEN) == MNOTE_FILE_LEN;
+    f.close();
+    return ok;
+}
+FLASHMEM bool MNoteCardRemove(uint8_t slot)
+{
+    if (SdCardBad())
+        return false; // (SdHealth.h: a card that has stopped is not asked)
+    char p[24];
+    MNoteFileName(slot, p, sizeof(p));
+    if (!TINYCARD.exists(p))
+        return true;
+    return TINYCARD.remove(p);
+}
 /******************************************************************************************************************************/
 
 void DeleteThisLogFile()

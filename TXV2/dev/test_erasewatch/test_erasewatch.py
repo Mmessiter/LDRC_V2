@@ -51,6 +51,7 @@ static int BasStep = 0, FltStep = 0, TravStep = 0, RescueStep = 0, ServoStep = 0
 #endif
 static int SwStep = 0, AdjStep_ = 0, EzStep = 0;
 static bool RfSaveHoldsBank() { return false; }   // (B211, e101b: main.cpp's Help tap asks it - RF_Verify.h; dev/test_verify runs the real one)
+static int helpAsked = 0; static void ViewHelpAsked() { ++helpAsked; }   // (B216, the second batch: ViewReturn.h - the page Help is asked on, noted; dev/test_viewreturn/test_viewreturn_rf.py runs the real one)
 static uint8_t SavedCurrentView = 0; static bool HelpTookRead = false; static char TextIn[200];
 static bool Reading_PIDS_Now = false, Reading_RATES_Now = false, Reading_RATES_Advanced_Now = false, Reading_PIDS_Advanced_Now = false, Reading_GOV_Now = false, Reading_GOV_Config_Now = false;
 static int helps = 0; static void SendHelp() { ++helps; } static void ReadRXOptionsView() {} static bool HelpNameFrom(char *n) { strcpy(n, "BEEPER"); return true; }

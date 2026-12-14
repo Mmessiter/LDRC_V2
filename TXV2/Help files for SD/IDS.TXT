@@ -13,7 +13,7 @@ Press 'Delete stored ID', then 'OK' to the question.|
 Nothing else changes. It works at any time, connected or not.||
 'Check for duplicates' lists the ID of every model memory,|
 and finds any ID stored twice.|
-'OK' goes to the front screen.||
+'OK' goes back to 'Model setup'.||
 WHY IT MATTERS:|
 Every receiver has its own ID. With automatic model selection|
 (AMS) on, the transmitter loads the model memory that holds|

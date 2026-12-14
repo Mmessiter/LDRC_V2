@@ -432,6 +432,7 @@ FLASHMEM void StartBasicsView() // the settings page's "Model basics ..."
         return;
     }
     if (CurrentView == RFSETUPVIEW && !RFSettingsGather()) return;   // the settings page's own edits kept, as its OK keeps them (B211: a box with no answer - the page stays)
+    RfFromSettings();   // B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): opened from the Settings page, OK goes back there (RF_Tools.h)
     SendCommand((char *)"page BasicsView");
     CurrentView = BASICSVIEW;
     Bas_Was_Edited = false;

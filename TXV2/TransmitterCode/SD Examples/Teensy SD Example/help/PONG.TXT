@@ -3,7 +3,7 @@ Pong: a game for a day too wet to fly|
 Move each stick up and down to move the paddle on its side.|
 The first player to score 10 points wins.|
 A new game then starts by itself.|
-Press 'OK' to stop playing and go to the front screen.||
+Press 'OK' to stop playing and go back to Transmitter setup.||
 Pong will not start while a model is connected|
 ('The model is connected. Switch it off to play Pong.').|
 The radio is off while you play.|

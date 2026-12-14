@@ -13,6 +13,7 @@
 #include "1Definitions.h"
 #ifndef LOGFILESDISPLAY_H
 #define LOGFILESDISPLAY_H
+#include "LogDetail.h" // B216: the simple log - which lines are the workshop's, and the choice
 /******************************************************************************************************************************/
 // Later, might put these into definitions.h ( ... Much later!)
 #define READBUFFERSIZE (1024 + 512) // (EDIT THESE NUMBERS WITH GREAT CAUTION!!!!)
@@ -279,6 +280,24 @@ char WrappedFileName[] = "/WRAP.TMP";
 static bool WrapCopyRefused = false; // B162: MakeWrappedCopy found the text but the card would not take /WRAP.TMP (as against the text not found)
 bool ViewingWrappedCopy = false;
 
+// B216 (LogDetail.h): THE SIMPLE LOG. Is the file the viewer is about to copy a log, and is the simple log chosen?
+FLASHMEM bool LogDetailIsALog()
+{
+    return InStrng((char *)".LOG", TextFileName) > 0;
+}
+FLASHMEM void LogDetailLoad()
+{
+    if (LogDetailRead)
+        return;
+    LogDetailRead = true;
+    LogShowAll = EEPROM.read(LOGDETAIL_ADDR) == LOGDETAIL_ALL;
+}
+FLASHMEM bool LogDetailApplies()
+{
+    LogDetailLoad();
+    return !LogShowAll && LogDetailIsALog();
+}
+
 FLASHMEM bool MakeWrappedCopy()
 {
     char in[512];
@@ -286,9 +305,13 @@ FLASHMEM bool MakeWrappedCopy()
     uint16_t col = 0;
     uint16_t oi = 0;
     int n;
+    static char entry[400]; // B216: the simple log's one entry in hand (static: not the stack's)
+    uint16_t en = 0;
+    bool passing = false;   // B216: an entry longer than the hold is shown whole: its rest passes straight through
 
     ViewFileSize = 0;
     WrapCopyRefused = false;
+    const bool simple = LogDetailApplies(); // B216 (LogDetail.h): a log, and the simple log chosen - the workshop's entries are left out of the copy
     File src = OpenTextFileForReading(); // the real file (TextFileName, with its /help/ or /log/ path)
     if (!src)
     {
@@ -304,42 +327,75 @@ FLASHMEM bool MakeWrappedCopy()
         WrapCopyRefused = true;
         return false;
     }
-    while ((n = src.read(in, sizeof(in))) > 0)
+    // One character into the copy (B216: the loop's own lines as they always were, in one place - the simple log puts a held entry through them too)
+    auto put = [&](char c)
     {
-        for (int i = 0; i < n; ++i)
+        if (c == '|')
         {
-            char c = in[i];
-            if (c == '|')
+            out[oi++] = '|';
+            col = 0;
+        }
+        else if ((uint8_t)c >= 32) // CR/LFs dropped, exactly as the display always did
+        {
+            if (c == '"')
+                c = '\''; // Nextion txt="..." has NO escape for an embedded double quote —
+                          // it terminates the command string and the display REJECTS the
+                          // whole update. FRONT.TXT ("STOP FLYING!") and BUDDY.TXT contain
+                          // one, which made every window past it appear frozen: scrolling
+                          // "stopped" and the Bottom button "did nothing" on exactly those
+                          // two files. Swap for an apostrophe in the display copy.
+            out[oi++] = c;
+            ++col;
+            if (WrapNow(col, (uint8_t)c) || col >= MXLINELENGTH - 2) // same wrap rules as before
             {
                 out[oi++] = '|';
                 col = 0;
             }
-            else if ((uint8_t)c >= 32) // CR/LFs dropped, exactly as the display always did
+        }
+        if (oi >= sizeof(out) - 4)
+        {
+            dst.write(out, oi);
+            ViewFileSize += oi;
+            oi = 0;
+        }
+    };
+    while ((n = src.read(in, sizeof(in))) > 0)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            const char c = in[i];
+            if (!simple || passing)
             {
-                if (c == '"')
-                    c = '\''; // Nextion txt="..." has NO escape for an embedded double quote —
-                              // it terminates the command string and the display REJECTS the
-                              // whole update. FRONT.TXT ("STOP FLYING!") and BUDDY.TXT contain
-                              // one, which made every window past it appear frozen: scrolling
-                              // "stopped" and the Bottom button "did nothing" on exactly those
-                              // two files. Swap for an apostrophe in the display copy.
-                out[oi++] = c;
-                ++col;
-                if (WrapNow(col, (uint8_t)c) || col >= MXLINELENGTH - 2) // same wrap rules as before
-                {
-                    out[oi++] = '|';
-                    col = 0;
-                }
+                put(c);
+                if (c == '|')
+                    passing = false;
             }
-            if (oi >= sizeof(out) - 4)
-            {
-                dst.write(out, oi);
-                ViewFileSize += oi;
-                oi = 0;
+            else if (c == '|')
+            { // the end of an entry: now it can be said whose it is
+                if (!LogLineIsWorkshop(entry, en))
+                {
+                    for (uint16_t k = 0; k < en; ++k)
+                        put(entry[k]);
+                    put('|');
+                }
+                en = 0;
+            }
+            else if (en < sizeof(entry))
+                entry[en++] = c;
+            else
+            { // longer than the hold (no line of the log is): shown
+                for (uint16_t k = 0; k < en; ++k)
+                    put(entry[k]);
+                en = 0;
+                put(c);
+                passing = true;
             }
         }
         KickTheDog(); // big file: keep the watchdog fed while we copy
     }
+    if (simple && !passing && en && !LogLineIsWorkshop(entry, en))
+        for (uint16_t k = 0; k < en; ++k) // the file's last entry had no '|' behind it
+            put(entry[k]);
     if (oi)
     {
         dst.write(out, oi);
@@ -479,11 +535,51 @@ FLASHMEM void StartLogFileView() // This is the entry point
         NoteLogOpener("code 18 ignored");
         return;
     }
+    ViewCallPush(LOGVIEW, CurrentView); // B216 (Malcolm, 13 Dec 2026: OK goes back to the page that called): the Model menu's Log button - the log's OK goes back there (ViewReturn.h)
     strcpy(TextFileName, "");
     LogVIEWNew();
 }
 /******************************************************************************************************************************/
 
+// B216 (LogDetail.h): the button at the log page's top left. It says what a press does. A page file without the button takes no harm from these lines.
+static bool LogDetailRedraw = false;
+FLASHMEM void LogDetailSave()
+{
+    if (SticksModeMustStay())
+    { // a model is connected: the EEPROM is not written now (a write can hold the loop) - at the page's next opening without one
+        LogDetailOwed = true;
+        return;
+    }
+    LogDetailOwed = false;
+    const uint8_t want = LogShowAll ? LOGDETAIL_ALL : 0;
+    if (EEPROM.read(LOGDETAIL_ADDR) != want)
+        EEPROM.write(LOGDETAIL_ADDR, want);
+}
+FLASHMEM void LogDetailButton()
+{
+    LogDetailLoad();
+    if (LogDetailOwed)
+        LogDetailSave();
+    if (!LogDetailIsALog())
+    {
+        SendCommand((char *)"vis bMode,0");
+        return;
+    }
+    SendText((char *)"bMode", (char *)(LogShowAll ? "Show less" : "Show all"));
+    SendCommand((char *)"vis bMode,1");
+}
+FLASHMEM void LogDetailToggle() // button code 14: the log page's "Show all" / "Show less"
+{
+    if (CurrentView != LOGVIEW || !LogDetailIsALog())
+        return; // (a late press, or a help text on the page)
+    if (LogMustWait())
+        return; // the model may fly (the motor switch is on, or it has none and is connected): the copy is not made again now - the card's work holds the loop
+    LogDetailLoad();
+    LogShowAll = !LogShowAll;
+    LogDetailSave();
+    LogDetailRedraw = true;
+    LogVIEWNew(); // the same file again, from its top, the other way
+}
 FLASHMEM void LogVIEWNew() // Start log screen
 {
     char Current_Y_Nextion_Label[] = "LogText.val_y"; // the Y position of the log text on the Nextion screen
@@ -493,13 +589,17 @@ FLASHMEM void LogVIEWNew() // Start log screen
     char nolog[] = "No log yet today.\r\nA log begins when a model connects."; // B159: said instead of "File not found: /log/..." when today's log was asked for and there is none
     const bool chosen = ReadingaFile;                                         // (a file picked from the list, as against today's log)
 
+    const bool again = LogDetailRedraw; // B216 (LogDetail.h): the page is up and stays - only its text is made again, the other way
+    LogDetailRedraw = false;
     if (!TextFileName[0])
         NoteLogOpener("opened"); // B163: today's log, asked for by a frame: which, and from which page - the log's own last line
-    SendCommand(pLogView); // Show the right view
+    if (!again)
+        SendCommand(pLogView); // Show the right view
     FinalReadStartLine = 0xFFFF;
     CurrentView = LOGVIEW;
     ClearFilesList();
     MakeTextFileName();
+    LogDetailButton(); // B216: "Show all" / "Show less" on a log; no button on a help text
     CloseLogFile();
     for (uint16_t i = 0; i < MAXSEEKPOSITIONS; ++i)
         SeekPosition[i] = 0; // clear all seekpositions
@@ -538,6 +638,8 @@ FLASHMEM void LogVIEWNew() // Start log screen
             SendText(LogText, fbuffer);
         }
     }
+    if (ViewingWrappedCopy && ViewFileSize == 0 && LogDetailApplies())
+        SendText(LogText, (char *)"No flight in this log yet.\r\n'Show all' shows every line."); // B216: a log of the workshop's lines only
     CloseLogFile();
     SendOtherValue(Current_Y_Nextion_Label, 0);
     Previous_Current_Y = 0; // fresh file starts at the top — stale value here made the
