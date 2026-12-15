@@ -1,8 +1,8 @@
 # Printed parts for an ELRS module
 
-For a transmitter that carries an ExpressLRS (ELRS) module inside its case. These parts are made for Malcolm's module, a **RadioMaster Ranger Nano**. ELRS is being tested now: it is not in the released firmware yet.
+For a transmitter that carries an ExpressLRS (ELRS) module inside its case. These parts are made for Malcolm's module, a **RadioMaster Ranger Nano**. The released firmware flies ELRS from B216 (December 2026).
 
-First make the small change to the main board: [Optional: ready for an ELRS module](https://messiter.com/ldrc/build.html#tx-elrs).
+First add the signal wire to the main board: [Optional: an ELRS module](https://messiter.com/ldrc/build.html#tx-elrs). To fly a model: [Connecting an ELRS model](https://messiter.com/ldrc/build.html#elrs).
 
 There is one set of parts: the module sits high in the back, and it clicks into its bay. Each part is here twice: a STEP file for editing and an STL file lying as it prints.
 
@@ -56,7 +56,7 @@ Print the bay in PETG: its two arms bend every time the module goes in or out. T
 
 <sub>The charger box cut open: the switch board on its two risers, the charger board above it.</sub>
 
-The module must be off when you fly LDRC. A small board can switch its power, so that the transmitter itself turns the module on only for a model that uses it. The board and the firmware for it are being tested: its design files will follow here. See the build guide's [Power for the module](https://messiter.com/ldrc/build.html#tx-elrs). Until then the simplest and safest way is no switch at all: the module in only when you fly ELRS, out for LDRC, and in or out only with the transmitter off.
+The module must be off when you fly LDRC. A small board can switch its power, so that the transmitter itself turns the module on only for a model that uses it. The firmware already switches it, from B216. The board's design files will follow here. See the build guide's [Power for the module](https://messiter.com/ldrc/build.html#tx-elrs). Until then the simplest and safest way is no switch at all: the module in only when you fly ELRS, out for LDRC, and in or out only with the transmitter off.
 
 - The board goes inside the case, across the open side of the charger box. Its parts face into the box, where they are protected.
 - It lies on two risers in the box and is held by two M3 x 8 screws, pan head or button head, put in from inside the case. They cut their own thread in the 2.5 mm holes. If a screw is too tight, drill the hole out to 2.6 or 2.7 mm.
