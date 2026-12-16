@@ -903,6 +903,15 @@ static bool ModelMarkInWindow(const uint8_t *w, uint32_t *when)
 #define TX_EXT_MAGIC8 0xC8 // the banks 5 and 6 block
 #define BANKS_BLOCK_LEN (37 + 4 * 2 * CHANNELSUSED + 2 * CHANNELSUSED * CURVE_STORE_MAX + 1) // 582
 static uint8_t BanksSlot() { return SingleModelFlag ? 0 : (uint8_t)((StartLocation - TXSIZE) / (MODELSIZE) + 1); } // (MODELSIZE is 1024 * 3, unbracketed: the brackets matter)
+// B217 (found 13 Dec 2026): StartLocation was 16 bits wide to B216, and a record's place is more than that from slot 23 on (512 +
+// 22 * 3072). So for slots 23 to 90 BanksSlot() gave a LOW slot's number - 23 gave 1, 24 gave 2 ... 43 gave 21, 44 gave 1 ... - and
+// a six-bank model up there kept its banks 5 and 6 in that low slot's file, sharing it with the low slot's own model (the last to
+// save had it; the other read bank 4's twins, by the name inside). The same wrapped place was what the record's first read
+// looked at (SdModelRecordReadable) and where the B113 fallback looked. StartLocation is 32 bits now: every slot has its own file.
+// A file an older firmware wrote for a high slot is still under the low number: it is read when the slot's own file gives nothing,
+// and taken only when it carries this model's name (as ever). The next save writes the slot's own file; the old one is left alone
+// (it may be the low slot's own).
+static uint8_t BanksSlotOld(uint8_t slot) { return slot ? (uint8_t)(((uint16_t)(TXSIZE + (uint32_t)(slot - 1) * (MODELSIZE)) - TXSIZE) / (MODELSIZE) + 1) : 0; } // (the number B130 to B216 gave the slot's file)
 FLASHMEM void BanksCopy(uint8_t from, uint8_t to) // one bank's trims, speeds, expo, curve types and curves into another (in memory)
 {
     if (from < 1 || from > BANKS_USED || to < 1 || to > BANKS_USED || from == to)
@@ -1017,14 +1026,21 @@ FLASHMEM static bool BanksBlockTake(const uint8_t *blk, bool checkName) // a blo
     }
     return true;
 }
+FLASHMEM static bool BanksFromFile(uint8_t slot) // banks 5 and 6 of a model in models.dat, from the card: the slot's own file, else the one an older firmware wrote for it. false: nothing changed
+{
+    uint8_t blk[BANKS_BLOCK_LEN];
+    if (BanksFileRead(slot, blk, BANKS_BLOCK_LEN) && BanksBlockTake(blk, true))
+        return true;
+    const uint8_t old = BanksSlotOld(slot);
+    return old != slot && BanksFileRead(old, blk, BANKS_BLOCK_LEN) && BanksBlockTake(blk, true);
+}
 FLASHMEM void SixBanksSet(bool on) // Model options: on, banks 5 and 6 from their file if it is there (turned off and on again: nothing lost), else bank 4's twins
 {
     if (on == SixBanks)
         return;
     if (on)
     {
-        uint8_t blk[BANKS_BLOCK_LEN];
-        if (!(ModelNumber >= 1 && ModelNumber <= MAXMODELNUMBER && BanksFileRead((uint8_t)ModelNumber, blk, BANKS_BLOCK_LEN) && BanksBlockTake(blk, true)))
+        if (!(ModelNumber >= 1 && ModelNumber <= MAXMODELNUMBER && BanksFromFile((uint8_t)ModelNumber))) // (B217: the slot's own file, else the one an older firmware wrote for it)
             BanksFromFour();
     }
     SixBanks = on;
@@ -1135,8 +1151,8 @@ FLASHMEM void ReadModelExtension()
         ElrsModelId = ((elrsByte & ELRS_MODEL_FLAG) && number <= ELRS_MODEL_ID_MAX) ? number : 0;
         ElrsModel = (elrsByte & ELRS_MODEL_FLAG) != 0;
     }
-    if (!SingleModelFlag && a > StartLocation && a - StartLocation < MODELSIZE)
-        ElrsSeqLen = (uint16_t)(a - StartLocation); // (AMS for ELRS: where a record's extension begins - ElrsSlotPeek looks there in the other memories)
+    if (!SingleModelFlag && (uint32_t)a > StartLocation && (uint32_t)a - StartLocation < (uint32_t)(MODELSIZE))
+        ElrsSeqLen = (uint16_t)((uint32_t)a - StartLocation); // (AMS for ELRS: where a record's extension begins - ElrsSlotPeek looks there in the other memories)
 #endif
     // B130: the six-banks header, then banks 5 and 6 - in-line in a .MOD, from the slot's own file in models.dat
     bool six = false, taken = false;
@@ -1159,8 +1175,8 @@ FLASHMEM void ReadModelExtension()
                 taken = BanksBlockTake(blk, false);
             }
         }
-        else if (BanksFileRead(BanksSlot(), blk, BANKS_BLOCK_LEN))
-            taken = BanksBlockTake(blk, true);
+        else
+            taken = BanksFromFile(BanksSlot()); // (B217: the slot's own file, else the one an older firmware wrote for it)
     }
     // B170: the mark, after the banks' part (in-line in a .MOD): the content CRC as saved, the CRC as last backed up, when
     ModelContentCrc = ModelBackupCrc = ModelBackupEpoch = 0;

@@ -210,6 +210,10 @@ int main(int argc, char **argv) {
         // its release (a box with a keyboard opens it); "@say page" and "@say [PAGE.]NAME.ATTR": what the screen holds, on stdout
         if (s.rfind("@finger ", 0) == 0) { const std::string nm = s.substr(8); host.click("", nm, true); host.click("", nm, false); continue; }
         // (13 Dec 2026, the model note) "@timer NAME": a timer of the page showing fires once - its script, as loop() runs it (the keyboard's cursor)
+        // (16 Dec 2026, the keys that repeat) "@press NAME" and "@lift NAME": the halves of a tap; "@touch X Y": where the touch code last saw the finger
+        if (s.rfind("@press ", 0) == 0) { host.click("", s.substr(7), true); continue; }
+        if (s.rfind("@lift ", 0) == 0) { host.sys["tch0"] = 0; host.sys["tch1"] = 0; host.click("", s.substr(6), false); continue; }
+        if (s.rfind("@touch ", 0) == 0) { int tx = 0, ty = 0; sscanf(s.c_str() + 7, "%d %d", &tx, &ty); host.sys["tch0"] = tx; host.sys["tch1"] = ty; continue; }
         if (s.rfind("@timer ", 0) == 0) { Comp *c = find(s.substr(7)); if (!c || c->type != "timer") { fprintf(stderr, "render: @timer: no timer %s\n", s.c_str() + 7); return 1; } if (c->en && c->tim > 0) runScript(c->evTimer, c->name); continue; }
         // (13 Dec 2026, the note's tap on the Models page) "@say sent": every byte the page's scripts have sent to the main board since the last ask, in hex ('|' ends a print)
         if (s == "@say sent") { printf("sent = %s\n", sentTrace.c_str()); sentTrace.clear(); continue; }

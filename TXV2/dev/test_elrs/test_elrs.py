@@ -9743,8 +9743,8 @@ static bool CurveCountOk(uint8_t n) { return n == 3 || n == 5 || n == 7 || n == 
 """ + lift_from(util, 'uint8_t CurveN(uint8_t ch)') + 'uint8_t CurveMid(uint8_t n) { return (n - 1) / 2; }\n' \
     + lift_from(util, 'uint8_t CurveStorePos(uint8_t n, uint8_t k)') + lift_from(util, 'void CurveStoreSync(uint8_t b, uint8_t ch)') + lift_from(util, 'void CurveStoreClear(uint8_t b, uint8_t ch)') \
     + lift_from(sdc, 'static uint8_t Ext2Sum(') + lift_from(sdc, 'static void ModelCrcByte(') + lift_from(sdc, 'static void ModelCrcFold(') + 'static uint32_t BackupEpochNow() { return 0; }\n' + EDITED_SRC \
-    + one_liner(sdc, 'static uint8_t BanksSlot()') + lift_from(sdc, 'FLASHMEM void BanksCopy(') + lift_from(sdc, 'FLASHMEM static void BanksFromFour()') \
-    + lift_from(sdc, 'FLASHMEM static int BanksBlockBuild(') + lift_from(sdc, 'FLASHMEM static bool BanksBlockTake(') \
+    + one_liner(sdc, 'static uint8_t BanksSlot()') + one_liner(sdc, 'static uint8_t BanksSlotOld(') + lift_from(sdc, 'FLASHMEM void BanksCopy(') + lift_from(sdc, 'FLASHMEM static void BanksFromFour()') \
+    + lift_from(sdc, 'FLASHMEM static int BanksBlockBuild(') + lift_from(sdc, 'FLASHMEM static bool BanksBlockTake(') + lift_from(sdc, 'FLASHMEM static bool BanksFromFile(') \
     + lift_from(sdc, 'FLASHMEM void ReadModelExtension()') + ('#ifdef ELRS_TEST\n' + lift_from(sdc, 'FLASHMEM bool ElrsSlotPeek(') + '#endif\n') + lift_from(sdc, 'FLASHMEM void SaveModelExtension()') + r"""
 static const int SEQ = 2111;   // the checked sequence and its checksum, as measured on a real models.dat
 static uint32_t seed = 13112026;

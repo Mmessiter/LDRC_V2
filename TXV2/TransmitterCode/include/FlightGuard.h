@@ -456,8 +456,28 @@ void TellScreen(bool evenIfUnchanged)
 //    - the arming channel is sent ARMED from the first packet, if the model was armed and the safety switch is still off;
 //    - the motor switch is taken as it stands (no "switch it off first", no silence);
 //    - no box is put up at start-up (a box that waits reads no switches), and no "Safety off" warning at the connection.
+//    (15 Dec 2026) THE STAMP'S TIME IS THE CLOCK CHIP'S OWN, read at each stamp: the same count the next start compares it with.
+//    It was the Teensy's clock, set from the chip at power-up - and that one stays on the old count when the chip is put right
+//    later (WiFi or a phone, 10 s or more adrift: CorrectRtcFromPhoneTime), until something happens to read the chip into it
+//    again. Stamps as much too old, or "in the future", are no restart in flight. And a chip found STOPPED at power-on (its coin
+//    cell flat or missing: ClockHalted) had no stamps for that whole power-on, though the first time from WiFi or a phone starts
+//    it: now it is stamped from the moment it gives a time, and a restart that leaves it its 5 V (the watchdog, a reset) finds
+//    the stamp on a running chip. With no coin cell a real power cut still stops the chip: no time at the next start, so the
+//    ground's rules - only the coin cell cures that. A chip that did not answer at all at power-on is left alone, as before.
+//    Stamp and check now read the SAME clock, so three things are made sure of (the independent review, 15 Dec 2026):
+//    - THE CLOCK MUST BE SEEN TO COUNT before it is stamped: from one look to the next its seconds must have moved on as
+//      millis() has. A chip that answers and stands still (its crystal dead, CH clear) would never let a stamp grow old: every
+//      later start would be "a restart in flight". Such a chip gets no stamp, and one already there is cleared; so is the stamp
+//      of a clock that jumped (it was put right): the next looks prove the clock again and stamp it afresh, in its new count.
+//    - A stamp written in a power-on that found the chip STOPPED carries its own mark (FLIGHT_STAMP_MAGIC_HELD): that chip's
+//      coin cell does not carry it through a power cut, so at a start by POWER-ON such a stamp proves nothing (a weak cell can
+//      keep the registers and let the clock stand still while off). It counts only at a start that left the chip its 5 V - the
+//      watchdog, a reset (SRC_SRSR without the power-on bit).
+//    - A start that finds the chip stopped clears the stamp it cannot judge (it used up the switch-off reason: a later start
+//      must not find that stamp again once the clock has been started).
 #define FLIGHT_STAMP_REG 0x08            // the DS1307's RAM, 0x08..0x3F: battery-backed, unused until now
 #define FLIGHT_STAMP_MAGIC 0xF5
+#define FLIGHT_STAMP_MAGIC_HELD 0xF6 // (15 Dec 2026) ... written in a power-on that found the chip stopped: good only at a start that is no power-on
 #define FLIGHT_RESTART_SECONDS 30
 #define FLIGHT_RESTART_LONGEST_MS 60000UL
 #define FLIGHT_STAMP_EVERY_MS 2000
@@ -471,6 +491,8 @@ static uint32_t FlightRestartAt = 0, FlightRestartQuiet = 0;
 static bool FlightRestartToLog = false;
 static bool FlightStampOnChip = false;
 static uint32_t FlightStampLastMs = 0;
+static bool FlightChipLooked = false;                     // (15 Dec 2026) the clock chip's seconds at the last look of the stamping round, and when:
+static uint32_t FlightChipSeenS = 0, FlightChipSeenMs = 0; // a clock is stamped only when it has been seen to count
 
 static bool ClockRam(uint8_t reg, uint8_t *b, uint8_t n, bool write) // the clock chip's RAM: write n bytes, or read them
 {
@@ -491,15 +513,21 @@ static bool ClockRam(uint8_t reg, uint8_t *b, uint8_t n, bool write) // the cloc
 
 FLASHMEM void FlightRestartCheck() // setup(): after ReadWhyOff and CheckTheClock
 {
-    if (ClockDead)
-        return;
-    uint8_t b[6];
-    if (!ClockRam(FLIGHT_STAMP_REG, b, 6, false) || b[0] != FLIGHT_STAMP_MAGIC)
-        return;
     uint8_t z[6] = {0, 0, 0, 0, 0, 0};
+    if (ClockDead)
+    {
+        if (ClockHalted)
+            ClockRam(FLIGHT_STAMP_REG, z, 6, true); // (15 Dec 2026) it answers and has no time: whatever stamp it holds cannot be judged, now or at a later start
+        return;
+    }
+    uint8_t b[6];
+    if (!ClockRam(FLIGHT_STAMP_REG, b, 6, false) || (b[0] != FLIGHT_STAMP_MAGIC && b[0] != FLIGHT_STAMP_MAGIC_HELD))
+        return;
     ClockRam(FLIGHT_STAMP_REG, z, 6, true); // one look at each stamp
     if (LastOffReason != OFF_NONE)
         return; // switched off on purpose: the ground's rules
+    if (b[0] == FLIGHT_STAMP_MAGIC_HELD && (LastResetCause == 0 || (LastResetCause & 1) != 0))
+        return; // (15 Dec 2026) the stamp of a chip whose coin cell does not hold it, and this start is by power-on (or of no known kind): the ground's rules
     if (!RTC.read(tm))
         return;
     const uint32_t stamp = (uint32_t)b[1] | ((uint32_t)b[2] << 8) | ((uint32_t)b[3] << 16) | ((uint32_t)b[4] << 24);
@@ -532,7 +560,7 @@ FLASHMEM void FlightRestartArm() // setup(), last, before the first packet: the 
         MotorStartTime = millis();
 }
 
-void FlightStampTick() // the once-a-second round
+FLASHMEM void FlightStampTick() // the once-a-second round (in flash: it runs beside a millisecond's read of the clock chip)
 {
     if (FlightRestart && (LedWasGreen || millis() - FlightRestartAt > FLIGHT_RESTART_LONGEST_MS))
         FlightRestart = false; // connected again (or given up): the ground's rules again
@@ -544,16 +572,49 @@ void FlightStampTick() // the once-a-second round
                  Armed ? PSTR("armed as it was") : PSTR("not armed (it was not, or the safety is on)"));
         LogText(l, (uint16_t)strlen(l), true);
     }
-    if (ClockDead)
-        return;
+    if (ClockDead && !ClockHalted)
+        return; // (nothing answered at the clock's address at power-on: the chip is not spoken to here)
     if (LedWasGreen && RadiosMustBeOff())
     {
         if (FlightStampOnChip && millis() - FlightStampLastMs < FLIGHT_STAMP_EVERY_MS)
             return;
-        const uint32_t now = Teensy3Clock.get(); // (set from the clock chip at power-up: the same count of seconds)
+        tmElements_t chip; // (its own: the shared tm is left as its last reader left it)
+        if (!RTC.read(chip))
+            return; // (no time just now - stopped and not yet set, or no answer: no stamp. One already there stays, and ages)
+        const uint32_t now = (uint32_t)makeTime(chip); // (15 Dec 2026) the chip's own seconds: what FlightRestartCheck will compare with
+        { // THE CLOCK MUST BE SEEN TO COUNT: since the last look its seconds have moved on as millis() has
+            const uint32_t ms = millis(), gone = ms - FlightChipSeenMs, whole = gone / 1000; // (whole seconds since the last look, by millis())
+            const bool fwd = FlightChipLooked && now >= FlightChipSeenS;
+            const uint32_t went = now - FlightChipSeenS; // (the chip's seconds since then)
+            if (FlightChipLooked && gone > 5000)
+            { // (the review's second pass) a look more than 5 s old is no measure: over a long pause the chip and millis() drift a second apart, and
+              //  "one second out" would stay "one second out" look after look. This look becomes the measure; what is on the chip stays, and ages
+                FlightChipSeenS = now;
+                FlightChipSeenMs = ms;
+                return;
+            }
+            if (fwd && ((went == 0 && gone < 1500) || (went >= 1 && (went + 1 == whole || went == whole + 2))))
+                return; // (too close to say: the same second may still be running; or one second out, which a read a millisecond early or late
+                        //  makes of a good clock. No verdict - the look before stays the one to measure from, and what is on the chip stays)
+            const bool counts = fwd && went >= 1 && went >= whole && went <= whole + 1;
+            const bool had = FlightChipLooked;
+            FlightChipLooked = true;
+            FlightChipSeenS = now;
+            FlightChipSeenMs = ms;
+            if (!counts)
+            { // the first look; or it stood still; or it jumped (put right, forwards or back) or runs far out: no stamp from this look, and the one there is in a count that no longer holds
+                if (had && FlightStampOnChip)
+                {
+                    uint8_t z[6] = {0, 0, 0, 0, 0, 0};
+                    if (ClockRam(FLIGHT_STAMP_REG, z, 6, true))
+                        FlightStampOnChip = false;
+                }
+                return;
+            }
+        }
         if (now < 1704067200UL)
-            return; // (not set from the chip: 1 Jan 2024. No stamp, no restart in flight: the ground's rules)
-        uint8_t b[6] = {FLIGHT_STAMP_MAGIC, (uint8_t)now, (uint8_t)(now >> 8), (uint8_t)(now >> 16), (uint8_t)(now >> 24), (uint8_t)(Armed ? 1 : 0)};
+            return; // (a chip never set: 1 Jan 2024. No stamp, no restart in flight: the ground's rules)
+        uint8_t b[6] = {(uint8_t)(ClockHalted ? FLIGHT_STAMP_MAGIC_HELD : FLIGHT_STAMP_MAGIC), (uint8_t)now, (uint8_t)(now >> 8), (uint8_t)(now >> 16), (uint8_t)(now >> 24), (uint8_t)(Armed ? 1 : 0)};
 #ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY: the stamp's second bit - an ELRS model is flying and its module has said the switch mode that carries channel 5 (ElrsCrsf.h)
         if (ElrsModuleCarries())
             b[5] |= 2;

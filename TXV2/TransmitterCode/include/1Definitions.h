@@ -28,7 +28,7 @@
 #define TXVERSION_MAJOR 2                  // first three *must* match RX but _EXTRA can be different
 #define TXVERSION_MINOR 5
 #define TXVERSION_MINIMUS 6
-#define TXVERSION_EXTRA "B216 14/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
+#define TXVERSION_EXTRA "B217 16/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
 
 // *************************************************************************************
 //          DEBUG OPTIONS (Uncomment any of these for that bit of debug info)          *
@@ -1530,7 +1530,7 @@ void MakeLogFolder(); // (5 Dec 2026: /log made at switch-on when the card has n
 void TidyLogFolder();
 void CheckTheClock();
 void TimeFromScreen(const char *digits);
-extern bool ClockRecovered, ClockDead;
+extern bool ClockRecovered, ClockDead, ClockHalted;
 void DeleteMODfile(int p);
 void AddPath(char *filename);
 void StartChooseImage();
@@ -1918,7 +1918,7 @@ bool PipeWanted = false;      // B44: the Rotorflight menu is open: the receiver
 uint32_t PipeAskedMs = 0;     // ... and asked again every few seconds while it stays open (PipeTick)
 uint8_t FrontSwitchPos[4] = {0, 0, 0, 0};  // B32: their last positions (hysteresis: a reading near a threshold does not flicker)
 
-uint16_t StartLocation = 0;
+uint32_t StartLocation = 0; // (B217: it was 16 bits wide, and a record's place in models.dat is more from slot 23 on - SDcard.h BanksSlotOld)
 bool ValueSent = false;
 uint8_t SwitchEditNumber = 0; // number of switch being edited
 uint32_t ShowServoTimer = 0;

@@ -34,7 +34,7 @@ uint8_t MNoteSrc = 0;                // (pending) the slot the model in memory w
 uint8_t MNoteCard = 0;               // (known) the slot whose file is known to say exactly ModelNote under MNoteName - no file, for no note (0: none is)
 char MNoteName[MNOTE_NAME + 1] = ""; // the model's name as that file has it
 uint8_t MNoteSlotNow = 0;            // the slot of models.dat that ReadOneModel / SaveOneModel is at work on (0: a .MOD) - THE SLOT'S OWN NUMBER, as they were given it.
-                                     // (Not worked out from StartLocation, as the banks' file does: that is 16 bits wide, and from slot 23 on it has wrapped -
+                                     // (Not worked out from StartLocation, as the banks' file does: that was 16 bits wide to B216, and from slot 23 on it had wrapped -
                                      //  the review, 13 Dec 2026: slot 24's note would have been slot 2's file.)
 bool MNoteEdited = false;            // the note was typed anew and the model not saved since (SDcard.h SaveModelExtension: a model backed up before is marked changed)
 

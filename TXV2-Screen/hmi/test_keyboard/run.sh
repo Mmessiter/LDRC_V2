@@ -8,4 +8,5 @@ R=../render_host/gen/render
 if [ ! -x "$R" ] || [ ../../src/main.cpp -nt "$R" ] || [ ../render_host/render.cpp -nt "$R" ] || [ ../render_host/extract.py -nt "$R" ]; then
     (cd ../render_host && ./build.sh >/dev/null 2>&1) || { echo "test_keyboard: the renderer did not build"; exit 1; }
 fi
+python3 shift_check.py "$R" || exit 1   # (16 Dec 2026) page 56: Shift once, twice; every character has a key
 python3 check.py "$R"

@@ -1037,6 +1037,17 @@ def source_checks():
     chk('ClockMessagePending = (ClockRecovered || ClockDead) && !FlightRestart;' in mc and '    if (FlightRestart)\n        CentreNotePending = false;' in mc, 'no start-up box after a restart in flight')
     chk('FlightStampTick();' in mc and 'bool FlightRestart = false;' in fg, 'the stamp is kept every second round')
     chk(bw.count('if (BuddyMotorIsOurs() && !MotorEnabled)') == 2 and 'if (BuddyHasAllSwitches)\n            SendBuffer[MotorChannel] = IntoHigherRes(MotorChannelZero);' in mc, 'whoever flies the motor channel, their motor switch stops it')
+    chk('ClockHalted = RTC.chipPresent();' in ut and ut.index('ClockHalted = RTC.chipPresent();') < ut.index('    ClockDead = true;') and 'else if (ClockHalted) snprintf(dead' in mc and 'Please try a new one.' in mc and 'if (ClockDead)\n    {\n        if (ClockHalted)\n            ClockRam(FLIGHT_STAMP_REG, z, 6, true);' in fg, '15 Dec 2026 a clock that answers but stands still: the box asks for a new coin cell; no restart in flight is read from a clock with no time, and the stamp it cannot judge is cleared')
+    chk_ = lift('include/FlightGuard.h', 'FLASHMEM void FlightRestartCheck()')
+    chk('b[0] != FLIGHT_STAMP_MAGIC && b[0] != FLIGHT_STAMP_MAGIC_HELD' in chk_ and 'if (b[0] == FLIGHT_STAMP_MAGIC_HELD && (LastResetCause == 0 || (LastResetCause & 1) != 0))\n        return;' in chk_
+        and chk_.index('ClockRam(FLIGHT_STAMP_REG, z, 6, true); // one look at each stamp') < chk_.index('if (LastOffReason != OFF_NONE)') < chk_.index('FLIGHT_STAMP_MAGIC_HELD && (LastResetCause') < chk_.index('FlightRestart = true;')
+        and '#define FLIGHT_STAMP_MAGIC 0xF5' in fg and '#define FLIGHT_STAMP_MAGIC_HELD 0xF6' in fg,
+        '15 Dec 2026 the stamp of a power-on that found the clock stopped has its own mark, and counts only at a start that is no power-on')
+    tick = lift('include/FlightGuard.h', 'FLASHMEM void FlightStampTick()')
+    chk('if (ClockDead && !ClockHalted)\n        return;' in tick and 'if (!RTC.read(chip))\n            return;' in tick and 'const uint32_t now = (uint32_t)makeTime(chip);' in tick and 'Teensy3Clock' not in tick
+        and tick.index('if (!RTC.read(chip))') < tick.index('if (FlightChipLooked && gone > 5000)') < tick.index('const bool counts = fwd && went >= 1 && went >= whole && went <= whole + 1;') < tick.index('if (!counts)') < tick.index('if (now < 1704067200UL)') < tick.index('ClockRam(FLIGHT_STAMP_REG, b, 6, true)')
+        and '(uint8_t)(ClockHalted ? FLIGHT_STAMP_MAGIC_HELD : FLIGHT_STAMP_MAGIC), (uint8_t)now,' in tick and 'RTC.read(tm)' not in tick,
+        '15 Dec 2026 the flight stamp carries the clock chip\'s own seconds (not the Teensy\'s clock), a chip stopped at power-on is stamped once it has a time, a silent one is left alone')
     print('test_bugfixes source checks: %d checks, %d failures' % (n, f))
     return 1 if f else 0
 

@@ -941,6 +941,10 @@ void ClockMessageTick()
     ClockMessagePending = false;
     char dead[200];
     if (!I2cSeen[0]) snprintf(dead, sizeof(dead), "The clock does not answer.\r\nNothing answers on the I2C bus:\r\ncheck 5 V to the module, SDA to pin 18,\r\nSCL to pin 19, and its pull-up resistors.");
+    // (15 Dec 2026, Malcolm, a newly built transmitter: "it complains the clock does not answer sometimes ... a few minutes later
+    // it comes on by itself") A clock that ANSWERS but stands still has lost its coin cell's power as well as the 5 V: the
+    // time from WiFi or a phone starts it again (CorrectRtcFromPhoneTime). The box says what to do about it.
+    else if (ClockHalted) snprintf(dead, sizeof(dead), PSTR("The clock has stopped: its battery\r\n(the coin cell) may be flat or missing.\r\nPlease try a new one.\r\nThe time is set from WiFi or a phone."));
     else snprintf(dead, sizeof(dead), "The clock does not answer (0x68).\r\nOn the I2C bus: %s.\r\nThe time is set from WiFi or a phone\r\nuntil it does.", I2cSeen);
     MsgBox(pFront, ClockDead ? dead : (char *)"The clock had stopped answering\r\nand was started again.\r\n\r\nThe time is put right by itself\r\nfrom WiFi, or from a phone.");
     GotoFrontView();

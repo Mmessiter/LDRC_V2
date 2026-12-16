@@ -11,7 +11,11 @@ convert that switch in selecting banks 4, 5, 6" - and "using six or four banks c
        - a six-bank .MOD carries banks 5 and 6 in-line and reads back whole; B129's reader takes its curves and ignores the rest;
        - a six-bank model in models.dat writes the banks file and the header; the file is taken only whole, sound and named
          for this model (a bad checksum, another model's name, no file: banks 5 and 6 are bank 4's twins, named after the four);
-       - Six banks turned off keeps the file; turned on again takes it back (nothing lost).
+       - Six banks turned off keeps the file; turned on again takes it back (nothing lost);
+       - (B217) every slot, 1 to 90, has its OWN file: to B216 the record's place was kept in 16 bits and from slot 23 on the
+         file's number was a low slot's (23 gave 1, 24 gave 2 ...). A file that firmware wrote for a high slot is read when the
+         slot's own gives nothing, and taken only under this model's name; the next save writes the slot's own file and leaves
+         the old one alone; the slot's own file, once there, is the one read. The B113 fallback looks in the slot's own record.
   2. The switches (Switches.h ReadBankSwitch / ReadAutoAndMotorSwitch): with four banks, as ever; with six, the 'Bank 4 & Motor'
      switch's mid and near positions pick 4, 5 or 6 by the 'Banks 1 2 3' switch; a block on bank changes holds; the motor
      follows the switch regardless.
@@ -74,6 +78,7 @@ def build_run(name, prog, defines=()):
 
 defs1 = src('include/1Definitions.h'); sdc = src('include/SDcard.h'); util = src('include/Utilities.h'); sw = src('include/Switches.h')
 sdc_old = old_source('include/SDcard.h'); fg = src('include/FlightGuard.h'); fg_old = old_source('include/FlightGuard.h')
+START_TYPE = re.search(r'^(u?int\d*_t|int) StartLocation = 0;', src('include/1Definitions.h'), re.M).group(1)   # B217: the harness keeps the record's place in the firmware's own type
 DEFS = '\n'.join(l for l in defs1.split('\n') if re.match(r'#define (TX_EXT_MAGIC|TX_EXT_MAGIC2|TX_EXT_MAGIC3|TX_EXT_MAGIC4|CURVE_POINTS_MAX|CURVE_STORE_MAX|CURVE_UNSET|BANKS_USED|BANKS_IN_FILE|BANK_NAMES_N|CHANNELSUSED|MAXMODELNUMBER|TXSIZE|MODELSIZE|DEFAULT_EXPO|EXPONENTIALCURVES|MAXMIXES|BYTESPERMACRO|MAXMACROS) ', l)) + '\n'
 DEFS += '\n'.join(l for l in sdc.split('\n') if l.startswith('#define MODEL_EXT_OFFSET_B113 ') or l.startswith('#define MODEL_EXT2_') or l.startswith('#define TX_EXT_MAGIC7') or l.startswith('#define TX_EXT_MAGIC8') or l.startswith('#define BANKS_BLOCK_LEN')) + '\n'
 for want in ('BANKS_USED 6', 'BANKS_IN_FILE 4', 'BANK_NAMES_N 38', 'BANKS_BLOCK_LEN', 'TX_EXT_MAGIC7 0xC7', 'TX_EXT_MAGIC8 0xC8', 'MODELSIZE 1024 * 3'):
@@ -106,7 +111,7 @@ char ModelName[40] = "Havok"; uint32_t ModelNumber = 1;
 bool SixBanks = false, SingleModelFlag = false; uint8_t MaxRangeNarrow = 0;
 static bool ModelCrcOn = false, MarkBackedUp = false; static uint32_t ModelCrcAcc = 0xFFFFFFFFu, ModelContentCrc = 0, ModelBackupCrc = 0, ModelBackupEpoch = 0, ModelEditedEpoch = 0;   // (B170: the mark)
 // the card, as SdFat behaves (test_curve_points): a seek beyond the end fails and the position stays; a write at the end appends
-static std::vector<uint8_t> card; static long FileCheckSum = 0; static bool DoingCheckSm = false; static int StartLocation = 0, SDCardAddress = 0;
+static std::vector<uint8_t> card; static long FileCheckSum = 0; static bool DoingCheckSm = false; static ''' + START_TYPE + ''' StartLocation = 0; static int SDCardAddress = 0;   // (B217: StartLocation as the firmware declares it - it was 16 bits wide to B216, and wrapped from slot 23 on)
 static size_t cardPos = 0; static int seekWriteFails = 0;
 struct FakeFile { size_t size() { return card.size(); } };
 static FakeFile ModelsFileNumber;
@@ -121,9 +126,9 @@ bool BanksFileWrite(uint8_t slot, const uint8_t *blk, int n) { ++bankWrites; ban
 static bool CurveCountOk(uint8_t n) { return n == 3 || n == 5 || n == 7 || n == 9; }
 ''' + lift('include/Utilities.h', 'uint8_t CurveN(uint8_t ch)') + 'uint8_t CurveMid(uint8_t n) { return (n - 1) / 2; }\n' \
    + lift('include/Utilities.h', 'uint8_t CurveStorePos(uint8_t n, uint8_t k)') + lift('include/Utilities.h', 'void CurveStoreSync(uint8_t b, uint8_t ch)') + lift('include/Utilities.h', 'void CurveStoreClear(uint8_t b, uint8_t ch)') \
-   + lift('include/SDcard.h', 'static uint8_t Ext2Sum(') + lift('include/SDcard.h', 'static void ModelCrcByte(') + lift('include/SDcard.h', 'static void ModelCrcFold(') + 'static uint32_t fakeNow = 0; static uint32_t BackupEpochNow() { return fakeNow >= 1704067200u ? fakeNow : 0; }   // (B212: the clock, set by the test; 2024 or later as SDcard.h has it)\n' + '#define MODEL_MARK_LEN 15\n#define TX_EXT_MAGIC9 0xC9\n' + EDITED_SRC + one_liner(sdc, '#define MODEL_MARK_FLOOR') + lift('include/SDcard.h', 'static bool ModelMarkInWindow(') + 'struct File { const std::vector<uint8_t> *v; size_t p; void seek(size_t x) { p = x; } int read() { return p < v->size() ? (*v)[p++] : -1; } }; static int dogKicks = 0; static void KickTheDog() { ++dogKicks; }\n' + lift('include/MenuOptions.h', 'FLASHMEM static uint32_t ModFileEditedEpoch(File &f)') + one_liner(sdc, 'static uint8_t BanksSlot()') \
+   + lift('include/SDcard.h', 'static uint8_t Ext2Sum(') + lift('include/SDcard.h', 'static void ModelCrcByte(') + lift('include/SDcard.h', 'static void ModelCrcFold(') + 'static uint32_t fakeNow = 0; static uint32_t BackupEpochNow() { return fakeNow >= 1704067200u ? fakeNow : 0; }   // (B212: the clock, set by the test; 2024 or later as SDcard.h has it)\n' + '#define MODEL_MARK_LEN 15\n#define TX_EXT_MAGIC9 0xC9\n' + EDITED_SRC + one_liner(sdc, '#define MODEL_MARK_FLOOR') + lift('include/SDcard.h', 'static bool ModelMarkInWindow(') + 'struct File { const std::vector<uint8_t> *v; size_t p; void seek(size_t x) { p = x; } int read() { return p < v->size() ? (*v)[p++] : -1; } }; static int dogKicks = 0; static void KickTheDog() { ++dogKicks; }\n' + lift('include/MenuOptions.h', 'FLASHMEM static uint32_t ModFileEditedEpoch(File &f)') + one_liner(sdc, 'static uint8_t BanksSlot()') + one_liner(sdc, 'static uint8_t BanksSlotOld(') \
    + lift('include/SDcard.h', 'FLASHMEM void BanksCopy(') + lift('include/SDcard.h', 'FLASHMEM static void BanksFromFour()') \
-   + lift('include/SDcard.h', 'FLASHMEM static int BanksBlockBuild(') + lift('include/SDcard.h', 'FLASHMEM static bool BanksBlockTake(') \
+   + lift('include/SDcard.h', 'FLASHMEM static int BanksBlockBuild(') + lift('include/SDcard.h', 'FLASHMEM static bool BanksBlockTake(') + lift('include/SDcard.h', 'FLASHMEM static bool BanksFromFile(') \
    + lift('include/SDcard.h', 'FLASHMEM void SixBanksSet(') + lift('include/SDcard.h', 'FLASHMEM void ReadModelExtension()') + lift('include/SDcard.h', 'FLASHMEM void SaveModelExtension()') \
    + 'static uint8_t DualRateValue = 100; static uint16_t ReversedChannelBITS = 0; static int savesSeen = 0, seenClears = 0; static void SaveOneModel(uint32_t) { ++savesSeen; } static void GetCurveDots(uint8_t, uint16_t) {} static void AdjSeenClear() { ++seenClears; } static uint8_t BanksCount() { return SixBanks ? 6 : 4; }\n' + lift('include/Utilities.h', 'void CurveSetStraight(uint8_t b, uint8_t ch, uint8_t lo, uint8_t hi)') \
    + '#define MINMICROS 500\n#define MAXMICROS 2500\nstatic uint32_t millis() { return 0; }\nstatic uint8_t SourceOfOutput(uint8_t o) { return o; }\nstatic uint16_t CurveMicros(uint8_t d) { const uint32_t lo = MaxRangeNarrow ? 945 : 500, hi = MaxRangeNarrow ? 2055 : 2500; return (uint16_t)(lo + ((uint32_t)d * (hi - lo) + 90) / 180); }\n' \
@@ -253,6 +258,57 @@ int main()
         bankFiles.erase(slot); SixBanks = false; SixBanksSet(true); CHECK(SixBanks && fourTwins());
         SixBanksSet(false); CHECK(!SixBanks);
         (void) size;
+    }
+    // ---- c2. B217: every slot its own banks file; the file an older firmware wrote for a high slot is still found
+    // the number that firmware gave a slot's file: its own line (B216 as published), over a record's place kept in 16 bits
+    { uint16_t StartLocation16 = 0; auto b216 = [&]() { return (uint8_t)((StartLocation16 - TXSIZE) / (MODELSIZE) + 1); };
+      for (int slot = 1; slot <= 90; ++slot) { StartLocation16 = (uint16_t) (TXSIZE + (slot - 1) * MODELSIZE); CHECK(BanksSlotOld((uint8_t) slot) == b216()); CHECK((BanksSlotOld((uint8_t) slot) == slot) == (slot <= 22)); CHECK(BanksSlotOld((uint8_t) slot) >= 1 && BanksSlotOld((uint8_t) slot) <= 22); }
+      CHECK(BanksSlotOld(0) == 0 && BanksSlotOld(23) == 1 && BanksSlotOld(24) == 2 && BanksSlotOld(43) == 21 && BanksSlotOld(44) == 1 && BanksSlotOld(86) == 22 && BanksSlotOld(87) == 1 && BanksSlotOld(90) == 4); }
+    for (int slot = 1; slot <= 90; ++slot) {
+        const int old = BanksSlotOld((uint8_t) slot);
+        randomModel(true); SingleModelFlag = false; snprintf(ModelName, sizeof(ModelName), "Slot %d", slot);
+        record(TXSIZE + MAXMODELNUMBER * MODELSIZE, TXSIZE + (slot - 1) * MODELSIZE);
+        bankFiles.clear(); bankWrites = 0; SaveModelExtension();
+        CHECK(bankWrites == 1 && bankFiles.size() == 1 && bankFiles.count(slot) == 1);       // the slot's own file, and no other
+        Snap s = snap();
+        if (old == slot) continue;                                                           // (slots 1 to 22 never had another)
+        // the card as the older firmware left it: this model's block under the low number, nothing under the slot's own
+        bankFiles[old] = bankFiles[slot]; bankFiles.erase(slot);
+        scramble56(); SixBanks = false; SDCardAddress = StartLocation + SEQ; ReadModelExtension();
+        CHECK(SixBanks && sameFiveSix(s) && sameFour(s));                                    // found, and taken
+        SixBanks = false; scramble56(); ModelNumber = slot; SixBanksSet(true); CHECK(SixBanks && sameFiveSix(s));   // Model options, Six banks on: the same
+        // the next save writes the slot's own file; the old one is not touched
+        const std::vector<uint8_t> oldWas = bankFiles[old];
+        Trims[5][0] = Trims[5][0] == 80 ? 81 : 80; bankWrites = 0; SDCardAddress = StartLocation + SEQ; SaveModelExtension();
+        CHECK(bankWrites == 1 && bankFiles.size() == 2 && bankFiles.count(slot) == 1 && bankFiles[old] == oldWas && bankFiles[slot] != oldWas);
+        Snap s2 = snap();
+        // ... and from then on the slot's own file is the one read (the old one differs: it is not this)
+        scramble56(); SixBanks = false; SDCardAddress = StartLocation + SEQ; ReadModelExtension(); CHECK(SixBanks && sameFiveSix(s2) && !sameFiveSix(s));
+        SixBanks = false; scramble56(); SixBanksSet(true); CHECK(SixBanks && sameFiveSix(s2));
+        // the slot's own file spoilt: the old one, this model's still, is taken rather than bank 4's twins
+        bankFiles[slot][BANKS_BLOCK_LEN - 1] ^= 1; scramble56(); SDCardAddress = StartLocation + SEQ; ReadModelExtension(); CHECK(SixBanks && sameFiveSix(s)); bankFiles[slot][BANKS_BLOCK_LEN - 1] ^= 1;
+        // the old file is the LOW slot's own model's (another name inside), and the slot has none of its own: not taken - bank 4's twins
+        { char was[40]; strcpy(was, ModelName); strcpy(ModelName, "The low one"); uint8_t blk[BANKS_BLOCK_LEN]; BanksBlockBuild(blk); bankFiles[old] = std::vector<uint8_t>(blk, blk + BANKS_BLOCK_LEN); strcpy(ModelName, was); }
+        const std::vector<uint8_t> lowWas = bankFiles[old]; bankFiles.erase(slot);
+        scramble56(); SDCardAddress = StartLocation + SEQ; ReadModelExtension(); CHECK(SixBanks && fourTwins());
+        SixBanks = false; SixBanksSet(true); CHECK(SixBanks && fourTwins());
+        // ... and saving the high one leaves the low one's file as it is (it wrote over it, to B216)
+        bankWrites = 0; SDCardAddress = StartLocation + SEQ; SaveModelExtension(); CHECK(bankWrites == 1 && bankFiles.count(slot) == 1 && bankFiles[old] == lowWas);
+        // the old file spoilt (checksum), none of the slot's own: not taken
+        bankFiles.erase(slot); bankFiles[old] = oldWas; bankFiles[old][BANKS_BLOCK_LEN - 1] ^= 1; scramble56(); SDCardAddress = StartLocation + SEQ; ReadModelExtension(); CHECK(SixBanks && fourTwins());
+        // neither file: not taken
+        bankFiles.clear(); scramble56(); SDCardAddress = StartLocation + SEQ; ReadModelExtension(); CHECK(SixBanks && fourTwins());
+    }
+    // ---- c3. B217: the B113 fallback (a record whose extension is not just past the checksum) looks in the slot's OWN record, high slots too
+    for (int slot : {1, 22, 23, 24, 44, 65, 90}) {
+        randomModel(false); SingleModelFlag = false; SixBanks = false; const int start = TXSIZE + (slot - 1) * MODELSIZE, wrapped = (uint16_t) start;
+        for (int narrow = 0; narrow < 2; ++narrow) {
+            record(TXSIZE + MAXMODELNUMBER * MODELSIZE, start);
+            card[start + SEQ] = 0; card[start + SEQ + 1] = 0; card[start + SEQ + 2] = 0;                                    // (nothing just past the checksum)
+            card[start + 3064] = TX_EXT_MAGIC; card[start + 3065] = TX_EXT_MAGIC2; card[start + 3066] = (uint8_t) narrow;       // B113's place in this record
+            if (wrapped != start) { card[wrapped + 3064] = TX_EXT_MAGIC; card[wrapped + 3065] = TX_EXT_MAGIC2; card[wrapped + 3066] = (uint8_t) !narrow; }   // (the low record a 16-bit place points at says the opposite)
+            MaxRangeNarrow = 7; SDCardAddress = start + SEQ; ReadModelExtension(); CHECK(MaxRangeNarrow == narrow);
+        }
     }
     // ---- d. the Adjust page's spacing (B132; B141: by what the flight controller sees): the bank line's channel flat in every
     // bank, each in the middle of its zone - on the wide range 0, 63, 81, 99, 117, 180 degrees for six (988, 1193 ... 2012 us
@@ -576,6 +632,13 @@ int main()
 rc1, _ = build_run('t_file', P1); check(rc1 == 0, 'the file')
 rc2, _ = build_run('t_switches', P2); check(rc2 == 0, 'the switches')
 rc3, _ = build_run('t_buddy', P3); check(rc3 == 0, 'the buddy byte')
+# B217: the record's place is 32 bits wide in the firmware itself, and both readers of the banks file go through the one routine
+check('uint32_t StartLocation = 0;' in defs1 and not re.search(r'uint16_t\s+StartLocation', defs1 + sdc) and 'bool SdModelRecordReadable(uint32_t address)' in src('include/SdHealth.h')
+      and sdc.count('StartLocation = SDCardAddress;') == 2 and len(re.findall(r'\bStartLocation\s*[&|^+\-*/%]?=[^=]', sdc)) == 2 and 'if (ModelsFileNumber.seek(address))' in src('include/SdHealth.h') and not re.search(r'\baddress\s*[&|^+\-*/%]?=[^=]', lift('include/SdHealth.h', 'FLASHMEM __attribute__((noinline)) bool SdModelRecordReadable(uint32_t address)'))   # (the review: set in two places, whole, and nowhere cut down; the record check seeks to the very place)
+      and 'if (!SdModelRecordReadable(StartLocation))' in sdc and 'const int b = StartLocation + MODEL_EXT_OFFSET_B113;' in sdc
+      and 'taken = BanksFromFile(BanksSlot());' in sdc and 'BanksFromFile((uint8_t)ModelNumber)' in sdc and sdc.count('BanksFileRead(') == 2 and sdc.count('BanksFileWrite(') == 1
+      and 'BanksFileWrite(BanksSlot(), blk, BANKS_BLOCK_LEN);' in sdc and 'BanksFileWrite(BanksSlotOld' not in sdc,
+      'B217 the record\'s place is 32 bits wide: every slot its own banks file, written there only; the old file only read, through BanksFromFile')
 old_text = fg_old.replace('#define BANKS_USED', '#define BANKS_USED_unused')   # (B129's loops say BANKS_USED + 1: four there)
 rc4, out_old = build_run('t_fp_old', fp_program(old_text, False).replace('#define BANKS_USED 6', '#define BANKS_USED 4'))   # (B129's world: four)
 rc5, out_new = build_run('t_fp_new', fp_program(fg, True))

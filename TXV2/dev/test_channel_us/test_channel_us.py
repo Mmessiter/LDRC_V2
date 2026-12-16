@@ -71,6 +71,7 @@ static bool BanksFileWrite(uint8_t, const uint8_t *, int) { return true; }
 ''' + MNOTE_C + r'''
 static int BanksBlockBuild(uint8_t *blk) { memset(blk, 0, BANKS_BLOCK_LEN); return BANKS_BLOCK_LEN; }
 static bool BanksBlockTake(const uint8_t *, bool) { return false; }
+static bool BanksFromFile(uint8_t) { return false; }   // (B217: SDcard.h - the slot's own banks file, else the old-numbered one; no banks file here)
 static void BanksFromFour() {}
 '''
 statics = '\n'.join(l for l in main.split('\n') if re.match(r'static (uint16_t UsShown|uint32_t UsMovedAt|uint8_t UsNext|uint16_t GraphShown|uint32_t GraphMovedAt)\b', l))

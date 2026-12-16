@@ -433,6 +433,7 @@ void CivilFromDays(int64_t z, int &y, unsigned &m, unsigned &d)
 // asked again. The time itself is kept by the chip's own battery through all this; and from B30 the screen sends the
 // true time from the internet whenever it has WiFi (TIME=, below), as a phone does through the receiver.
 bool ClockRecovered = false, ClockDead = false; // at power-on: it had to be clocked back to life / it does not answer at all
+bool ClockHalted = false;                       // (15 Dec 2026) ... or it answers but stands still: a DS1307 that lost its 5 V AND its coin cell wakes halted (the library reads that as "no time")
 void RecoverI2CBus()
 {
     const uint8_t SCL = 19, SDA = 18; // Wire's pins on the Teensy 4.1
@@ -467,6 +468,7 @@ void CheckTheClock() // at power-on, after Wire.begin()
         ClockRecovered = true;
         return;
     }
+    ClockHalted = RTC.chipPresent(); // the chip answered at 0x68: it is there, and stopped
     ClockDead = true;
 }
 // The screen's word TIME=<local seconds since 1970> (from the internet, whenever it has WiFi): applied as a phone's time is
