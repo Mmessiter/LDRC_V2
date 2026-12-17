@@ -3770,7 +3770,7 @@ void EndRenameModel()
 
 // This new list can be huge - up to 24 BITS unsigned!  ( Use "NUMBER<<8" )
 #ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY: eight more, for the page "ELRS settings" (261-268, at the list's end). The #else is the transmitter as it was
-#define LASTFUNCTION1 272 // One more than final one (x19: 269, 270 - the ELRS page's two new rows; x20: 271 - its dongle row; TEST 51: 272, Model options' "Find model ...", is gone - the screen's code 272 is past the list's end and does nothing)
+#define LASTFUNCTION1 275 // One more than final one (17 Dec 2026: 274, the red page's "End WiFi now"; 16 Dec 2026: 273, the ELRS page's "Module WiFi"; x19: 269, 270 - the ELRS page's two new rows; x20: 271 - its dongle row; TEST 51: 272, Model options' "Find model ...", is gone - code 272 is Blank: it does nothing)
 #else
 #define LASTFUNCTION1 261 // One more than final one
 #endif
@@ -4049,6 +4049,9 @@ void (*NumberedFunctions1[LASTFUNCTION1])(){
     ElrsRow4Tapped,              // 269 (x19) a row tapped: only this number (model match)
     ElrsRow5Tapped,              // 270 (x19) ... this model's number
     ElrsRow6Tapped,              // 271 (x20) ... the Rotorflight dongle: find, then pair
+    Blank,                       // 272 (TEST 51) an old page's "Find model ...": does nothing, for good
+    ElrsWifiTapped,              // 273 (16 Dec 2026) the button "Module WiFi": the question, with its warning
+    ElrsWifiEndTapped,           // 274 (17 Dec 2026) the red page's button "End WiFi now"
 #endif
 };
 

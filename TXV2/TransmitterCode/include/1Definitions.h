@@ -28,7 +28,7 @@
 #define TXVERSION_MAJOR 2                  // first three *must* match RX but _EXTRA can be different
 #define TXVERSION_MINOR 5
 #define TXVERSION_MINIMUS 6
-#define TXVERSION_EXTRA "B217 16/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
+#define TXVERSION_EXTRA "B218 17/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
 
 // *************************************************************************************
 //          DEBUG OPTIONS (Uncomment any of these for that bit of debug info)          *
@@ -1368,6 +1368,10 @@ void ElrsOptionSet(uint32_t v);  // ... and taken (its box's answer)
 void StartElrsView(); void EndElrsView(); void ElrsRow0Tapped(); void ElrsRow1Tapped(); void ElrsRow2Tapped(); void ElrsRow3Tapped(); void ElrsPickOk(); void ElrsPickCancel();   // codes 261-268
 void ElrsRow4Tapped(); void ElrsRow5Tapped();   // (x19) codes 269, 270: "Only this number" (model match) and "This model's number"
 void ElrsRow6Tapped();                          // (x20) code 271: "Rotorflight dongle" - find it, then pair it
+void ElrsWifiTapped();                          // (16 Dec 2026) code 273: "Module WiFi" - the question, with its warning
+void ElrsWifiEndTapped();                       // (17 Dec 2026) code 274: the red page's "End WiFi now"
+void ElrsWifiQuestion();                        // ... its question, and the one to start: said again when the screen wakes
+void ElrsViewBack();                            // the page drawn again: behind Help, and when the screen wakes
 bool PipeCan();                                 // (x20) Parameters.h: the connected model can carry the Rotorflight pipe - an LDRC receiver that says so, or an ELRS model whose dongle is paired
 bool PipeDonglePaired();                        // (x20) ... the model in memory has a dongle paired (its stored ID carries the pairing's mark)
 bool PipeRested();                              // (x20) ... the screen has had its time since it was last told to let a bridge go

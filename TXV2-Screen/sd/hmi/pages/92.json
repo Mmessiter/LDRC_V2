@@ -1,0 +1,240 @@
+{
+ "name": "ElrsWifiView",
+ "id": 92,
+ "w": 800,
+ "h": 480,
+ "bg": {
+  "sta": 2,
+  "mode": "image",
+  "picture": 3
+ },
+ "nav": {
+  "up": 255,
+  "down": 255,
+  "left": 255,
+  "right": 255
+ },
+ "ev": {
+  "preinitialize": "ElrsWifiView.pic=Screen_Background"
+ },
+ "comps": [
+  {
+   "n": "red",
+   "i": 1,
+   "t": "text",
+   "g": "g",
+   "x": 0,
+   "y": 0,
+   "w": 800,
+   "h": 480,
+   "font": 6,
+   "sta": 1,
+   "c": {
+    "pco": 65535,
+    "borderc": 0,
+    "bco": 63488
+   },
+   "txt": "",
+   "a": {
+    "style": 0,
+    "key": 255,
+    "borderw": 0,
+    "xcen": 1,
+    "ycen": 1,
+    "pw": 0,
+    "txt_maxl": 40,
+    "isbr": 0
+   },
+   "ev": {}
+  },
+  {
+   "n": "va0",
+   "i": 2,
+   "t": "variable",
+   "g": "l",
+   "sta": 0,
+   "txt": "newtxt",
+   "val": 0,
+   "a": {
+    "txt_maxl": 10
+   }
+  },
+  {
+   "n": "t0",
+   "i": 3,
+   "t": "text",
+   "g": "g",
+   "x": 0,
+   "y": 6,
+   "w": 800,
+   "h": 72,
+   "font": 1,
+   "sta": 1,
+   "c": {
+    "pco": 65535,
+    "borderc": 0,
+    "bco": 63488
+   },
+   "txt": "ELRS module WiFi is on",
+   "a": {
+    "style": 0,
+    "key": 255,
+    "borderw": 0,
+    "xcen": 1,
+    "ycen": 1,
+    "pw": 0,
+    "txt_maxl": 40,
+    "isbr": 0
+   },
+   "ev": {}
+  },
+  {
+   "n": "how",
+   "i": 4,
+   "t": "text",
+   "g": "g",
+   "x": 40,
+   "y": 84,
+   "w": 720,
+   "h": 122,
+   "font": 0,
+   "sta": 1,
+   "c": {
+    "pco": 0,
+    "borderc": 0,
+    "bco": 65535
+   },
+   "txt": "Join the network: ExpressLRS TX\r\nPassword: expresslrs\r\nThen open the page: http://10.0.0.1",
+   "a": {
+    "style": 0,
+    "key": 255,
+    "borderw": 2,
+    "xcen": 1,
+    "ycen": 1,
+    "pw": 0,
+    "txt_maxl": 91,
+    "isbr": 1
+   },
+   "ev": {}
+  },
+  {
+   "n": "home",
+   "i": 5,
+   "t": "text",
+   "g": "g",
+   "x": 40,
+   "y": 210,
+   "w": 720,
+   "h": 28,
+   "font": 2,
+   "sta": 1,
+   "c": {
+    "pco": 65535,
+    "borderc": 0,
+    "bco": 63488
+   },
+   "txt": "Not there? It may be on your home WiFi: open http://elrs_tx.local",
+   "a": {
+    "style": 0,
+    "key": 255,
+    "borderw": 0,
+    "xcen": 1,
+    "ycen": 1,
+    "pw": 0,
+    "txt_maxl": 66,
+    "isbr": 0
+   },
+   "ev": {}
+  },
+  {
+   "n": "wait",
+   "i": 6,
+   "t": "text",
+   "g": "g",
+   "x": 40,
+   "y": 242,
+   "w": 720,
+   "h": 122,
+   "font": 0,
+   "sta": 1,
+   "c": {
+    "pco": 0,
+    "borderc": 0,
+    "bco": 65504
+   },
+   "txt": "Do nothing else on this transmitter\r\nuntil the WiFi is off again.\r\nLet any update finish before you end it.",
+   "a": {
+    "style": 0,
+    "key": 255,
+    "borderw": 2,
+    "xcen": 1,
+    "ycen": 1,
+    "pw": 0,
+    "txt_maxl": 108,
+    "isbr": 1
+   },
+   "ev": {}
+  },
+  {
+   "n": "hint",
+   "i": 7,
+   "t": "text",
+   "g": "g",
+   "x": 40,
+   "y": 368,
+   "w": 720,
+   "h": 28,
+   "font": 2,
+   "sta": 1,
+   "c": {
+    "pco": 65535,
+    "borderc": 0,
+    "bco": 63488
+   },
+   "txt": "",
+   "a": {
+    "style": 0,
+    "key": 255,
+    "borderw": 0,
+    "xcen": 1,
+    "ycen": 1,
+    "pw": 0,
+    "txt_maxl": 70,
+    "isbr": 0
+   },
+   "ev": {}
+  },
+  {
+   "n": "b2",
+   "i": 8,
+   "t": "button",
+   "g": "l",
+   "x": 40,
+   "y": 400,
+   "w": 420,
+   "h": 70,
+   "font": 0,
+   "sta": 1,
+   "c": {
+    "bco2": 54938,
+    "pco": 0,
+    "borderc": 0,
+    "bco": 54938,
+    "pco2": 65535
+   },
+   "txt": "End WiFi now",
+   "val": 0,
+   "a": {
+    "style": 4,
+    "borderw": 2,
+    "xcen": 1,
+    "ycen": 1,
+    "txt_maxl": 16,
+    "isbr": 0
+   },
+   "ev": {
+    "r": "va0.val=274<<8\nprint va0.val"
+   }
+  }
+ ]
+}

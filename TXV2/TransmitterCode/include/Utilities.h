@@ -90,6 +90,14 @@ void SaveOrRestoreScreen(bool Restore)
         case GAPSVIEW:
             LastShowTime = 0; // filled in by ShowComms() at once
             break;
+#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY (17 Dec 2026): the red page, when the module's WiFi is on
+        case ELRSVIEW:
+            ElrsViewBack();
+            break;
+        case ELRSPICKVIEW:
+            ElrsWifiQuestion();
+            break;
+#endif
         case GRAPHVIEW:
             DisplayCurveAndServoPos(); // the curve is drawn with lines: the screen does not remember those
             break;

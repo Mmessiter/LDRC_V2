@@ -709,7 +709,35 @@ ELRS_COLD(settingWords) inline void settingWords(const Setting &s, char *dst, ui
 // Is this a change the page asks for only while no model is connected? The switch mode (the module itself refuses it
 // otherwise) and the packet rate (the module would take most of them - and the switch mode's meaning with them: not
 // behind a connected model's back).
-inline bool needsNoModel(uint8_t k) { return k == SET_RATE || k == SET_SWITCH; }
+// (16 Dec 2026, Malcolm: "enabling Wi-Fi with it still attached to the transmitter would be most convenient for a lot of people") THE MODULE'S OWN WIFI:
+// its list has a COMMAND "Enable WiFi" (kind P_COMMAND; its value is its step). By ExpressLRS's own source, 3.6.4 and 4.1.0 alike (handleWifiBle):
+//  - written 1 ("click") with NO model connected it says step 2 ("executing") ONCE, by itself, and then stops its radio and starts its WiFi. Its timing
+//    frames go on, its list can be read - but READING THE COMMAND PUTS ITS STEP BACK TO 0 FIRST (CRSFEndpoint.cpp, PARAMETER_READ: "on first chunk of
+//    a command, reset the step"): the list never says that the WiFi runs. So its own answer is caught as it comes (commandSaid), and the WiFi is
+//    taken to be ON from the moment the click has gone out until there is PROOF that the radio is back (ElrsWifiLook);
+//  - with a model connected it only asks "are you sure?" (3): never confirmed by us;
+//  - written 5 ("cancel") it says 0 whatever it was doing, and, its WiFi on, restarts 0.4 s later - unless a setting of its waits to be saved, which
+//    in this state it never is (checkRebootTime): the answer is no proof, its silence is. Its power gone does the same.
+//  - link statistics come from a module whose radio runs, never from one in its WiFi (tx_main.cpp loop() turns back before them): 4.x sends them always.
+constexpr uint8_t SET_WIFI = 101;   // (what a change is asked for: not one of the page's rows)
+constexpr uint8_t CMD_CLICK = 1, CMD_RUNNING = 2, CMD_CANCEL = 5, CMD_UNSAID = 255;
+constexpr uint8_t CMD_ASKS = 3;
+// A piece [number][still to come][parent][kind][name, 0][step] ... that the module sent: the step of its "Enable WiFi", or CMD_UNSAID when it is anything else.
+ELRS_COLD(commandSaid) inline uint8_t commandSaid(const uint8_t *p, uint8_t n)
+{
+    static const char NAME[] = "Enable WiFi";
+    constexpr uint8_t L = sizeof(NAME);   // (with its 0)
+    return n > 4 + L && (p[3] & 0x7F) == P_COMMAND && !memcmp(p + 4, NAME, L) ? p[4 + L] : CMD_UNSAID;
+}
+inline bool needsNoModel(uint8_t k) { return k == SET_RATE || k == SET_SWITCH || k == SET_WIFI; }
+// One whole setting of the module's list: is it that command? Its number in this module's list.
+ELRS_COLD(keepWifi) inline bool keepWifi(const Param &q, uint8_t &number)
+{
+    if (q.cut || q.kind != P_COMMAND || !q.number || strcmp(q.name, "Enable WiFi"))
+        return false;
+    number = q.number;
+    return true;
+}
 // (x19) ... and the one the page asks for only while the model IS connected: "Model Match". The module tells the receiver its
 // number only then (ExpressLRS 3.6.4 tx_devLUA.cpp: MSP_ELRS_MODEL_ID goes "if (connectionState == connected)") - set with no
 // model there, the module would send the matched word to a receiver that was never told, and that receiver would obey nothing.
@@ -949,6 +977,8 @@ struct Telemetry
     int8_t downSnr = 0;
     uint16_t nLink = 0;                 // (x24) how many link-statistics frames have been read (it wraps: only "another has come" is asked of it)
     uint32_t linkMs = 0;
+    uint16_t nStats = 0;                // (16 Dec 2026) ... and how many of any kind, a quality of 0 too: the module's radio runs
+    uint8_t wifiWatch = 0, wifiSaid = 255; // (... the number of "Enable WiFi" while an answer to it is awaited, and the step it said)
     // the model's battery (0x08), from the flight controller or the receiver
     uint16_t battDeciVolts = 0, battDeciAmps = 0;
     uint32_t battMah = 0;
@@ -1130,6 +1160,7 @@ inline void decode(uint8_t type, const uint8_t *p, uint8_t n, Telemetry &t, uint
     {
     case T_LINK_STATS:
         if (n < 10) return;
+        ++t.nStats;
         t.upRssi1 = rssiDbm(p[0]);
         t.upRssi2 = rssiDbm(p[1]);
         t.upLq = p[2];
@@ -1247,6 +1278,11 @@ inline void decode(uint8_t type, const uint8_t *p, uint8_t n, Telemetry &t, uint
     }
     case T_PARAM_ENTRY: // a piece of one of the module's own settings: [destination][origin][number][chunks still to come][data ...]
         if (n < 4) return;
+        if (p[1] == ADDR_MODULE && t.wifiWatch && p[2] == t.wifiWatch)
+        {
+            const uint8_t step = commandSaid(p + 2, (uint8_t)(n - 2));
+            if (step != CMD_UNSAID) t.wifiSaid = step;
+        }
         if (p[1] == ADDR_MODULE) t.params.chunkIn(p + 2, (uint8_t)(n - 2));
         else if (p[1] == ADDR_RX) t.rx.chunkIn(p + 2, (uint8_t)(n - 2));   // (AMS: a piece of one of THE RECEIVER's - it takes only the piece it awaits; a flight controller's are not asked for)
         break;
@@ -2079,10 +2115,11 @@ FLASHMEM __attribute__((noinline)) static void ElrsBoxBack()
     else
         SendText((char *)"Connected", na);
 }
+static bool ElrsWifiWordStands(); // ("ELRS MODULE WIFI IS ON" has the title)
 static bool ElrsBarTitle(); // (stage 2.1's review: "ELRS: SWITCH OFF AND ON" has the title - ElrsBarLook, below)
 FLASHMEM __attribute__((noinline)) static void ElrsTitleLook(uint32_t now)
 {   // (B1) a warning's title that could not be put back when it ended: put back now that the front page shows - twice, a second apart
-    if (ElrsNoModuleWord || ElrsMismatchWord || ElrsAmsWord || ElrsBarTitle() || CurrentView != FRONTVIEW || (uint32_t)(now - ElrsTitleLookMs) < 1000)
+    if (ElrsNoModuleWord || ElrsMismatchWord || ElrsAmsWord || ElrsWifiWordStands() || ElrsBarTitle() || CurrentView != FRONTVIEW || (uint32_t)(now - ElrsTitleLookMs) < 1000)
         return;
     ElrsTitleLookMs = now;
     const uint8_t left = (uint8_t)(ElrsTitleOurs - 1);
@@ -2156,6 +2193,28 @@ static uint8_t ElrsNumberLine = 0;                // a line about the number is 
 static const uint8_t ELRS_ID_TRIES = 5;
 static const uint32_t ELRS_ID_SLOW_MS = 10000;
 static const uint8_t ELRS_PICK_NUMBER = 100;      // the picker is open for the model's number (not one of the module's settings)
+// THE MODULE'S WIFI (16 Dec 2026; the rule is with ElrsCrsf::keepWifi): started and stopped from the page's button - asked on the picker's page, never by a
+// box that waits; on the ground, the safety on, no model connected; written and read back by the one road a change has. The front page says that it is on.
+static const uint8_t ELRS_PICK_WIFI_END = 102;    // ... "End the WiFi?"
+static const uint8_t ELRS_PICK_WIFI = 101;        // the picker's page is open for this question (no wheel: the warning's words in its place)
+static const uint32_t ELRS_WIFI_ANSWER_MS = 700;  // the module's moment to answer, before the same is asked again (ELRS_CHANGE_READS askings in all)
+static const uint32_t ELRS_WIFI_START_MS = 3000;  // its WiFi starting: its line may fall silent, a last link-statistics frame may come - neither says that it is over
+static const uint32_t ELRS_WIFI_GONE_MS = 2000;   // silent for longer than this later on: it has restarted or lost its power (shorter: a busy moment of its WiFi)
+static const uint32_t ELRS_WIFI_DEAD_MS = 30000;  // silent for longer than this, whatever its version: there is no module to speak of ("No ELRS module" has the front page)
+static const uint32_t ELRS_WIFI_STOP_MS = 15000;  // asked to stop, and no restart seen within this: not known
+static uint8_t ElrsWifiNumber = 0;                // "Enable WiFi" in this module's list (0: not read since it last spoke up, or it has none)
+static bool ElrsWifiOn = false;                   // asked to start, and no proof since that its radio is back
+static bool ElrsWifiOut = false;                  // the frame of the asking in hand has gone out
+static uint8_t ElrsWifiTries = 0;
+static uint32_t ElrsWifiMs = 0;                   // when the start went out
+static uint16_t ElrsWifiStats = 0;                // the module's link-statistics frames counted while it started
+static bool ElrsWifiWord = false, ElrsWifiFlip = false; // the front page's box and title have it; the title's red, turn about
+FLASHMEM static void ElrsWifiForget();
+FLASHMEM static bool ElrsWifiSecond();
+FLASHMEM static void ElrsWifiLook(uint32_t now);
+FLASHMEM static void ElrsWifiPageLook();
+FLASHMEM static bool ElrsWifiStill();
+FLASHMEM static void ElrsWifiAir(uint32_t now);
 static uint8_t ElrsTapRefused = 255;              // the row whose tap was refused just now (the page's line says why)
 // THE DONGLE (x20; the story is with ElrsDongleTick): finding and pairing it, from the page - on the ground only, and never a box that waits
 static uint8_t ElrsDongleStep = 0;                // 0 nothing; 4 the screen is letting an earlier bridge go; 1 it is joining the first bridge it hears; 2 its state asked; 3 found - the row tapped again pairs it
@@ -2380,8 +2439,8 @@ FLASHMEM __attribute__((noinline)) void ElrsOptionShow()
     SendCommand((char *)"vis l_t6,1");
     SendCommand((char *)"vis c4,1");
     SendValue((char *)"c4", ElrsModel ? 1 : 0);
-    if (ElrsModel)
-        SendCommand((char *)"vis bElrs,1"); // "ELRS settings ..." (the page hides it by itself: an older page file has none, and nothing happens)
+    SendCommand((char *)(ElrsModel ? "vis bElrs,1" : "vis bElrs,0")); // "ELRS settings ..." (an older page file has none, and nothing happens)
+    SendValue((char *)"elr", ElrsModel ? 2 : 1); // (17 Dec 2026) kept by the screen: it draws the page again by itself when its keyboard closes (Note, a number), and shows them by this
     // (TEST 51) "Find model ..." (bFind, hidden by the page itself) is no longer shown: the ELRS search is gone
 }
 FLASHMEM void ElrsOptionSet(uint32_t v) // (the box's answer, asked by Model options with its own last boxes: MenuOptions.h ReadRXOptionsView)
@@ -3035,6 +3094,7 @@ __attribute__((noinline)) FLASHMEM static void ElrsBegin() // (x12: noinline - b
     ElrsChange = 255;
     ElrsChangeStep = ElrsChangeResult = ElrsChangeReads = 0;
     ElrsChangeInBox = ElrsListQuiet = ElrsListWanted = false;
+    ElrsWifiForget(); // (a new line: its list says it afresh)
     // THE THROTTLE: held from this moment if it is channel 5 (the module has said nothing yet) - but for a restart in
     // flight of a transmitter whose module HAD said the one mode two seconds before (its stamp, FlightGuard.h): that one
     // flies on
@@ -3073,6 +3133,7 @@ __attribute__((noinline)) FLASHMEM static void ElrsEnd() // (x12: noinline, as E
     ElrsThrottleWas = 255;
     ElrsChangeStep = 0;
     ElrsChangeInBox = ElrsListWanted = false;
+    ElrsWifiForget();
     ElrsSay(PSTR("ELRS: model's receiver is LDRC - the module's line is let go, LDRC's radio has the link"));
     if (LedWasGreen || !LedWasRed || (BoundFlag && ModelMatched))
         RedLedOn(); // (the ELRS model's connection ends here, whatever state a mode of the transmitter's own left it in: LDRC begins from "no model")
@@ -3115,6 +3176,155 @@ __attribute__((noinline)) FLASHMEM static void ElrsEnd() // (x12: noinline, as E
             SendText((char *)"Connected", na);
     }
     Connected = false;
+}
+
+// THE FRAME OF AN ASKING HAS GONE OUT (one taken back by the safety never does: its step is 0 by then): from here a WiFi asked to start is ON.
+FLASHMEM static void ElrsWifiGoneOut(uint32_t now)
+{
+    if (ElrsChange != ElrsCrsf::SET_WIFI || ElrsChangeStep != 2 || ElrsChangeInBox || ElrsWifiOut)
+        return;
+    ElrsWifiOut = true;
+    if (ElrsChangeTo == ElrsCrsf::CMD_CLICK)
+    {
+        ElrsWifiOn = true;
+        ElrsWifiMs = now;
+        ElrsWifiStats = ElrsTelem.nStats;
+    }
+}
+// May an asking still be written? Only from the page it was asked on, the safety on (and there to be on); no model: needsNoModel.
+FLASHMEM static bool ElrsWifiStill() { return CurrentView == ELRSVIEW && SafetyIsDefined() && !ElrsMayFly() && !MotorEnabled; }
+FLASHMEM static void ElrsWifiEnd(bool done, const char *how)
+{
+    char line[120];
+    snprintf(line, sizeof(line), PSTR("ELRS: the module's WiFi asked %s: %s"), ElrsChangeTo == ElrsCrsf::CMD_CLICK ? "ON" : "OFF", how);
+    ElrsSay(line);
+    ElrsChangeResult = done ? 1 : 2;
+    ElrsChangeStep = 0;
+    ElrsTelem.wifiWatch = 0;
+    ElrsListWanted = true;
+    ElrsViewSig = 0;
+}
+// THE WIFI IS OVER. With no asking in hand it ended by itself (its own page restarted it): the settings page says so, not what an earlier asking came to.
+FLASHMEM static void ElrsWifiOver()
+{
+    ElrsWifiOn = false;
+    if (ElrsChangeStep || ElrsChange != ElrsCrsf::SET_WIFI)
+        return;
+    ElrsChangeResult = 1;
+    ElrsChangeTo = ElrsCrsf::CMD_CANCEL;
+}
+// THE PROOF THAT ITS RADIO IS BACK: its link statistics, or a model. A silence is none on ExpressLRS 4 (writing an update can hold it up, and a "stop" is not
+// always done) - and none is needed there: 4 sends its statistics always. 3 sends them only with a model, so its silence has to do (in the look, below).
+FLASHMEM static void ElrsWifiProof(uint32_t now, bool stopping)
+{
+    if (!ElrsWifiOn)
+        return;
+    if ((uint32_t)(now - ElrsWifiMs) < ELRS_WIFI_START_MS && !stopping)
+        ElrsWifiStats = ElrsTelem.nStats;
+    else if (ElrsTelem.nStats != ElrsWifiStats || ElrsState.green)
+        ElrsWifiOver();
+}
+// THE SAFETY IS OFF: an asking in hand is over, whatever came of it - never written again on the next ground. (What has gone out stands: on, until there is proof.)
+FLASHMEM static void ElrsWifiAir(uint32_t now)
+{
+    ElrsWifiGoneOut(now);
+    ElrsWifiProof(now, false);
+    if (ElrsChange != ElrsCrsf::SET_WIFI || !ElrsChangeStep)
+        return;
+    ElrsChangeStep = 0;
+    ElrsChangeResult = 2;
+    ElrsTelem.wifiWatch = 0;
+    ElrsListWanted = true;
+}
+// ONCE A PASS, ON THE GROUND: what the module answered, and whether its WiFi is over. (ElrsCrsf::SET_WIFI has what the module does.)
+FLASHMEM __attribute__((noinline)) static void ElrsWifiLook(uint32_t now)
+{
+    const uint32_t quiet = now - ElrsHeardMs;
+    const bool silent = ElrsHeardMs && ElrsCrsf::moduleWasSilent(quiet, ElrsDeafMs);
+    if (silent || ElrsWordStale)
+        ElrsWifiNumber = 0; // (it may be another software or another module when it speaks again: its list is read first)
+    ElrsWifiGoneOut(now);
+    const bool mine = ElrsChange == ElrsCrsf::SET_WIFI && ((ElrsChangeStep == 2 && ElrsWifiOut) || (ElrsChangeStep == 1 && ElrsWifiTries));
+    const bool stopping = mine && ElrsChangeTo == ElrsCrsf::CMD_CANCEL;
+    ElrsWifiProof(now, stopping);
+    const bool three = ElrsModuleVersion[0] && atoi(ElrsModuleVersion) < 4; // (a version not read is taken for a 4)
+    if (ElrsWifiOn && silent && ((three && (stopping || ((uint32_t)(now - ElrsWifiMs) >= ELRS_WIFI_START_MS && quiet - ElrsDeafMs > ELRS_WIFI_GONE_MS))) || quiet - ElrsDeafMs > ELRS_WIFI_DEAD_MS))
+        ElrsWifiOver();
+    if (!mine)
+        return;
+    const uint8_t said = ElrsTelem.wifiSaid;
+    const bool waited = ElrsChangeStep == 2 && (uint32_t)(now - ElrsChangeMs) >= ELRS_WIFI_ANSWER_MS;
+    if (stopping)
+    {
+        if (!ElrsWifiOn)
+            ElrsWifiEnd(true, PSTR("it has restarted"));
+        else if (said == ElrsCrsf::CMD_UNSAID && waited && ElrsWifiTries < ELRS_CHANGE_READS)
+        {
+            ElrsChangeStep = 1;
+            ElrsChangeAskedMs = now;
+        }
+        else if (ElrsChangeStep == 2 && (uint32_t)(now - ElrsChangeMs) >= ELRS_WIFI_STOP_MS)
+            ElrsWifiEnd(false, PSTR("NO RESTART SEEN"));
+    }
+    else if (said == ElrsCrsf::CMD_RUNNING)
+        ElrsWifiEnd(true, PSTR("the module says it runs"));
+    else if (said == ElrsCrsf::CMD_ASKS)
+    {   // (a model is connected to it that is not counted here: it has not started)
+        ElrsWifiOn = false;
+        ElrsWifiEnd(false, PSTR("the module did NOT do it"));
+    }
+    else if (waited)
+    {
+        if (ElrsWifiTries < ELRS_CHANGE_READS && ElrsWifiNumber)
+        {
+            ElrsChangeStep = 1; // (the same again, through the same gate)
+            ElrsChangeAskedMs = now;
+        }
+        else
+            ElrsWifiEnd(false, PSTR("NO ANSWER - taken to be on")); // (it may have heard us: the front page says so until there is proof)
+    }
+}
+// THE MODULE'S WIFI ON THE FRONT PAGE: once a second from the service. True: the box and the title are its.
+static bool ElrsWifiWordStands() { return ElrsWifiWord; }
+FLASHMEM __attribute__((noinline)) static bool ElrsWifiSecond()
+{
+    ElrsWifiGoneOut(millis()); // (the safety may have been put off in the very moment: the ground's routine does not look then)
+    if (ElrsWifiOn && !ElrsState.green)
+    {
+        if (CurrentView == FRONTVIEW)
+        {
+            SendText((char *)"Connected", (char *)"Module WiFi on");
+            ElrsWifiFlip = !ElrsWifiFlip;
+            ElrsTitleSays(ElrsWifiFlip, "ELRS MODULE WIFI IS ON");
+            ElrsWifiWord = true;
+        }
+        return true;
+    }
+    if (ElrsWifiWord)
+    {
+        ElrsWifiWord = false;
+        if (CurrentView == FRONTVIEW)
+        {
+            ElrsBoxBack();
+            ElrsTitleBack(); // (on another page: ElrsTitleLook puts it back when the front page shows)
+        }
+    }
+    return false;
+}
+FLASHMEM static void ElrsWifiForget()
+{
+    ElrsWifiNumber = 0;
+    ElrsTelem.wifiWatch = 0;
+    ElrsWifiOn = ElrsWifiOut = false;
+    ElrsWifiTries = 0;
+    if (!ElrsWifiWord)
+        return;
+    ElrsWifiWord = false; // (its words do not outlive the line)
+    if (CurrentView == FRONTVIEW)
+    {
+        SendText((char *)"Connected", na);
+        ElrsTitleBack();
+    }
 }
 
 // (x25, the last review's S1) IS IT THE MODULE IT WAS? Once a second on the ground, when its name and its software are both known on this line: another
@@ -3899,6 +4109,7 @@ __attribute__((noinline)) FLASHMEM static void ElrsOnTheGround(uint32_t now, boo
             // the "Model Match" row's unit is the number the module is on
             if (ElrsReadSound() && ElrsCrsf::keepSetting(list.one, ElrsSet) && !strcmp(list.one.name, ElrsCrsf::setName(ElrsCrsf::SET_MATCH)))
                 ElrsIdRead = ElrsCrsf::idSaid(ElrsSet[ElrsCrsf::SET_MATCH]);
+            ElrsCrsf::keepWifi(list.one, ElrsWifiNumber); // (its number only: its step is put back by the reading itself)
             ElrsCrsf::keepVersion(list.one, ElrsModuleVersion, sizeof(ElrsModuleVersion)); // (16 Nov 2026: the page shows it)
         }
         if (ElrsListQuiet)
@@ -4033,6 +4244,7 @@ __attribute__((noinline)) FLASHMEM static void ElrsOnTheGround(uint32_t now, boo
             wrote = true;
         }
     }
+    ElrsWifiLook(now); // (the module's WiFi: before the silence is taken as read, below)
     // THE THROTTLE HELD OR NOT (see ElrsHeld): changed here and nowhere else - on the ground. What the module last said of
     // its switch mode stays while its list is read again (channel5Said), and "it has not said" holds.
     {
@@ -4109,17 +4321,25 @@ __attribute__((noinline)) FLASHMEM static void ElrsOnTheGround(uint32_t now, boo
         ElrsChangeInBox = false;
         ElrsChangeMs = now;
     }
-    if (ElrsChangeStep == 1 && ((uint32_t)(now - ElrsChangeAskedMs) > ELRS_CHANGE_ASK_MS || ElrsChange >= ElrsCrsf::SET_COUNT || (ElrsCrsf::needsNoModel(ElrsChange) && ElrsState.green)
+    if (ElrsChangeStep == 1 && ((uint32_t)(now - ElrsChangeAskedMs) > ELRS_CHANGE_ASK_MS || (ElrsChange >= ElrsCrsf::SET_COUNT && (ElrsChange != ElrsCrsf::SET_WIFI || !ElrsWifiStill())) || (ElrsCrsf::needsNoModel(ElrsChange) && ElrsState.green)
                                 || (ElrsCrsf::needsModel(ElrsChange) && !(ElrsState.green && !ElrsState.silent))))
     {   // not written within its time (the module was being read, or says nothing), or a model has connected since it was asked for (x19: or, for
         // "Model Match", is no longer heard): dropped
         ElrsChangeStep = 0;
         ElrsChangeResult = 2;
     }
-    else if (ElrsChangeStep == 1 && !ElrsOtherLen && !list.ready && (!ElrsListBegun || list.done) && ElrsSet[ElrsChange].known && ElrsIdRead == ElrsLinkId && ElrsIdQuietNow(now))
+    else if (ElrsChangeStep == 1 && !ElrsOtherLen && !list.ready && (!ElrsListBegun || list.done)
+             && (ElrsChange == ElrsCrsf::SET_WIFI ? ElrsWifiNumber != 0 : (ElrsSet[ElrsChange].known && ElrsIdRead == ElrsLinkId)) && ElrsIdQuietNow(now))
     {   // (x19: ... and only into the set that is PROVEN to be this model number's, with no id on its way)
         uint8_t f[ElrsCrsf::PARAM_FRAME_LEN];
-        const uint8_t number = ElrsSet[ElrsChange].number;
+        const uint8_t number = ElrsChange == ElrsCrsf::SET_WIFI ? ElrsWifiNumber : ElrsSet[ElrsChange].number; // (the WiFi is no number's setting: it wants no proof of one)
+        if (ElrsChange == ElrsCrsf::SET_WIFI)
+        {
+            ElrsTelem.wifiWatch = number;
+            ElrsTelem.wifiSaid = ElrsCrsf::CMD_UNSAID; // (only what it says from here on is an answer)
+            ElrsWifiOut = false;
+            ++ElrsWifiTries;
+        }
         if (ElrsChange == ElrsCrsf::SET_RATE || ElrsChange == ElrsCrsf::SET_SWITCH)
         {   // a packet rate brings another switch mode with it: what was read of the switch mode is no longer the module's word -
             // not known, so held (the rule above, from the next pass) until it has said what it now has
@@ -4144,7 +4364,7 @@ __attribute__((noinline)) FLASHMEM static void ElrsOnTheGround(uint32_t now, boo
         ElrsWordMs = millis();
         ElrsStatusUnanswered = 0;
     }
-    else if (ElrsChangeStep == 2 && !ElrsChangeInBox && (uint32_t)(now - ElrsChangeMs) >= (ElrsChangeReads ? ELRS_CHANGE_AGAIN_MS : ELRS_CHANGE_SETTLE_MS) && ElrsTelem.moduleParams
+    else if (ElrsChangeStep == 2 && !ElrsChangeInBox && ElrsChange != ElrsCrsf::SET_WIFI && (uint32_t)(now - ElrsChangeMs) >= (ElrsChangeReads ? ELRS_CHANGE_AGAIN_MS : ELRS_CHANGE_SETTLE_MS) && ElrsTelem.moduleParams
              && (!ElrsListBegun || list.done) && !list.ready && ElrsIdQuietNow(now))
     {   // ... and the whole list is read again, quietly: a packet rate brings other switch modes and another telemetry figure with it
         for (uint8_t k = 0; k < ElrsCrsf::SET_COUNT; ++k)
@@ -4461,6 +4681,7 @@ FLASHMEM void ElrsAmsPoll()
     const uint32_t now = millis();
     ElrsBarLook(now); // (TEST 51: the bar's words, every pass - it was the first line of the check's poll, which is gone with the ELRS search)
     ElrsFlightPoll(now); // (TEST 49) the end-of-flight summary's volts: every battery reading that arrives (in flash; reads and compares)
+    ElrsWifiPageLook(); // (17 Dec 2026) the red page while the module's WiFi is on: a page command waits, so it is sent from here, never from the link's service
     if (!ElrsAmsStep)
     {
         ElrsAmsLookToBegin(now);
@@ -4743,6 +4964,8 @@ FASTRUN static void ElrsService()
         ElrsAmsKeepLook(now); // (x23: the search's title, kept behind "Model memory found", ends first - connected, or the link's settling time gone)
         if (ElrsMismatchSecond(noModule, now))
             ; // (x21: "Wrong model number" has the box and the title)
+        else if (ElrsWifiSecond())
+            ; // (the module's WiFi is on: no model can connect - the box and the title say so)
         else if (noModule && CurrentView == FRONTVIEW)
         {
             char box[] = "Connected", words[] = "No ELRS module";
@@ -4864,6 +5087,7 @@ FASTRUN static void ElrsService()
         else if (ElrsChangeInBox)
             ElrsChangeMs = now; // (its frame HAD gone: the module has the change, and it is read back on the ground - found by review: it was called "kept" unread)
         ElrsChangeInBox = false;
+        ElrsWifiAir(now); // (an asking about the module's WiFi ends here: never written again on the next ground)
         if (second && CurrentView == ELRSVIEW)
             ElrsViewShow(); // (its line says why nothing can be changed)
         return;
@@ -5164,8 +5388,16 @@ FLASHMEM static const char *ElrsViewHint()
         return "A board was found, but it did not answer. Try again.";
     if (!ElrsOn || !ElrsTelem.nModuleInfo)
         return "The module has not answered yet.";
+    if (ElrsChangeResult == 2 && ElrsChange == ElrsCrsf::SET_WIFI)
+        return ElrsChangeTo == ElrsCrsf::CMD_CANCEL ? PSTR("The module's WiFi is off.") : PSTR("The module did not start its WiFi.");
     if (ElrsChangeResult == 2)
         return "The module kept what it had.";
+    if (ElrsTapRefused == ElrsCrsf::SET_WIFI && ElrsState.green)
+        return PSTR("Module WiFi: switch the model off first.");
+    if (ElrsTapRefused == ElrsCrsf::SET_WIFI && !SafetyIsDefined())
+        return PSTR("Module WiFi: only with a safety switch, and it on.");
+    if (ElrsTapRefused == ElrsCrsf::SET_WIFI)
+        return ElrsListBegun && !ElrsTelem.params.done ? PSTR("Reading the module: try again in a moment.") : PSTR("This module offers no WiFi from here.");
     if (ElrsTapRefused == ElrsCrsf::SET_MATCH && !(ElrsState.green && !ElrsState.silent))
         return "Only this number: set it with the model switched on."; // (x19: the module tells the receiver only while it is connected)
     if (ElrsIdOtherSaid != ElrsCrsf::ID_NONE)
@@ -5183,6 +5415,8 @@ FLASHMEM static const char *ElrsViewHint()
         if (tl.known && ElrsCrsf::optionText(tl.options, tl.value, o, sizeof(o)) && !strcmp(o, "Off"))
             return "Telemetry is off: the model cannot be heard. Choose a share.";
     }
+    if (ElrsChangeResult == 1 && ElrsChange == ElrsCrsf::SET_WIFI && ElrsChangeTo == ElrsCrsf::CMD_CANCEL)
+        return PSTR("The module's WiFi is off.");
     if (ElrsState.green)
         return "Model connected: number, rate, channel detail need it off.";
     return "";
@@ -5199,8 +5433,59 @@ FLASHMEM static void ElrsDongleWords(char *dst, size_t room)
     else
         snprintf(dst, room, "None: tap to find");
 }
+// THE RED PAGE (17 Dec 2026, Malcolm: "a very large obvious red banner declaring Wi-Fi is on, how to connect, and to do nothing until it's off again"): the
+// screen's page ElrsWifiView stands in the settings' place - the view is ELRSVIEW all the same - while the module's WiFi is on. Its words are its own; from
+// here come its title and one line. No way out of it but its button (code 274), a WiFi that has ended, or the power.
+// While it is being ENDED (17 Dec 2026, Malcolm: "the bright red screen returned for a moment ... which confused me") the question's box stays, without its
+// buttons, and says so; then the settings page - or the red page again, if the WiFi did not end.
+static const uint8_t ELRS_PAGE_SETTINGS = 0, ELRS_PAGE_RED = 1, ELRS_PAGE_ENDING = 2;
+static uint8_t ElrsRedPage = ELRS_PAGE_SETTINGS; // which of the three the screen has, with ELRSVIEW
+FLASHMEM static uint8_t ElrsPageDue()
+{
+    if (!ElrsWifiOn)
+        return ELRS_PAGE_SETTINGS;
+    return ElrsChangeStep && ElrsChange == ElrsCrsf::SET_WIFI && ElrsChangeTo == ElrsCrsf::CMD_CANCEL ? ELRS_PAGE_ENDING : ELRS_PAGE_RED;
+}
+FLASHMEM static const char *ElrsRedHint()
+{
+    if (!ElrsWifiOn) // (it ended with the safety off: the page is changed on the ground)
+        return ElrsMayFly() ? PSTR("Put the safety on.") : ""; // (safety on: the settings page comes at the main loop's next pass)
+    if (ElrsChangeStep)
+        return ElrsChangeTo == ElrsCrsf::CMD_CANCEL ? PSTR("Ending the WiFi ...") : PSTR("Starting the WiFi ...");
+    if (ElrsMayFly())
+        return PSTR("Put the safety on first.");
+    if (ElrsChangeResult == 2)
+        return ElrsChangeTo == ElrsCrsf::CMD_CANCEL ? PSTR("Still on. Let any update finish, then try again or switch off.") : PSTR("Not sure it started. If you cannot join, tap End WiFi now.");
+    if (ElrsTapRefused == ElrsCrsf::SET_WIFI)
+        return PSTR("Reading the module: try again in a moment.");
+    return "";
+}
+FLASHMEM static void ElrsRedShow()
+{
+    const char *hint = ElrsRedHint();
+    uint32_t sig = (ElrsWifiOn ? 2166136261u : 2166136262u) + ElrsRedPage * 4u;
+    for (const char *c = hint; *c; ++c)
+        sig = (sig ^ (uint8_t)*c) * 16777619u;
+    if (!sig)
+        sig = 1;
+    if (sig == ElrsViewSig)
+        return;
+    ElrsViewSig = sig;
+    if (ElrsRedPage == ELRS_PAGE_ENDING)
+    {
+        SendText((char *)"warn", (char *)(ElrsMayFly() && !(ElrsWifiOn && ElrsChangeStep) ? hint : PSTR("Ending the WiFi ...\r\nPlease wait.")));
+        return;
+    }
+    SendText((char *)"t0", (char *)(ElrsWifiOn ? "ELRS module WiFi is on" : "ELRS module WiFi is off"));
+    SendText((char *)"hint", (char *)hint);
+}
 FLASHMEM static void ElrsViewShow()
 {
+    if (ElrsRedPage)
+    {
+        ElrsRedShow();
+        return;
+    }
     char words[ElrsCrsf::SET_COUNT][48];
     const char *hint = ElrsViewHint();
     uint32_t sig = 2166136261u; // what will be shown, as one number: drawn only when it differs from what is on the screen
@@ -5246,7 +5531,7 @@ FLASHMEM static void ElrsViewShow()
     snprintf(line, sizeof(line), "%s", hint);
     SendText((char *)"hint", line);
     if (ElrsModuleVersion[0])
-        snprintf(line, sizeof(line), "ExpressLRS %s", ElrsModuleVersion); // (16 Nov 2026: the module's software, as it says it)
+        snprintf(line, sizeof(line), "ELRS %s", ElrsModuleVersion); // (16 Nov 2026: the module's software, as it says it)
     else
         line[0] = 0;
     SendText((char *)"ver", line);
@@ -5257,13 +5542,31 @@ FLASHMEM static void ElrsPageWhose()
     snprintf(whose, sizeof(whose), "Model number %u", (unsigned)ElrsCrsf::modelIdOf(ElrsModelId));
     SendText((char *)"t11", whose);
 }
+FLASHMEM static void ElrsEndingBox() // the picker's page as the box "Ending the WiFi ...": no wheel, no buttons
+{
+    SendCommand((char *)"vis list,0");
+    SendCommand((char *)"vis b1,0");
+    SendCommand((char *)"vis b3,0");
+    SendCommand((char *)"vis warn,1");
+    SendText((char *)"t0", (char *)"End the module's WiFi?");
+}
 FLASHMEM static void ElrsViewOpen()
 {
-    SendCommand((char *)"page ElrsView");
+    ElrsRedPage = ElrsPageDue();
+    SendCommand((char *)(ElrsRedPage == ELRS_PAGE_RED ? "page ElrsWifiView" : ElrsRedPage == ELRS_PAGE_ENDING ? "page ElrsPickView" : "page ElrsView"));
     CurrentView = ELRSVIEW;
-    ElrsPageWhose(); // (x19: the settings are the module's FOR THIS MODEL NUMBER - every model given the same number shares them)
+    if (ElrsRedPage == ELRS_PAGE_ENDING) // (the screen woken in the middle of it: otherwise the box is there already, ElrsPickOk)
+        ElrsEndingBox();
+    if (ElrsRedPage == ELRS_PAGE_SETTINGS)
+        ElrsPageWhose(); // (x19: the settings are the module's FOR THIS MODEL NUMBER - every model given the same number shares them)
     ElrsViewSig = 0;
     ElrsViewShow();
+}
+// Every pass of the main loop: the page the screen has is the one that is due. Never changed while the model may fly (a page command waits).
+FLASHMEM static void ElrsWifiPageLook()
+{
+    if (CurrentView == ELRSVIEW && ElrsRedPage != ElrsPageDue() && !ElrsMayFly())
+        ElrsViewOpen();
 }
 FLASHMEM void StartElrsView() // Model options' "ELRS ..."
 {
@@ -5292,6 +5595,13 @@ FLASHMEM void ElrsViewBack() // Help's way back (main.cpp): the page is kept - i
 {
     if (CurrentView != ELRSVIEW)
         return;
+    ElrsRedPage = ELRS_PAGE_SETTINGS; // (Help, and the screen's waking, bring back ElrsView ...)
+    if (ElrsWifiOn && !ElrsMayFly())
+    {   // (... the red page in its place; with the safety off: when it is on again, ElrsWifiPageLook)
+        ElrsViewOpen();
+        return;
+    }
+    ElrsPageWhose();
     ElrsViewSig = 0;
     ElrsViewShow();
 }
@@ -5302,6 +5612,8 @@ FLASHMEM void EndElrsView() // its OK: back to Model options, drawn afresh
     ElrsDongleEnd(0); // (x20: a look for the dongle in hand is let go with the page)
     RXOptionsViewStart();
 }
+// May the module's WiFi be asked on or off now? The ground (the safety on), the line there, no model connected, nothing else asked, and the module has said the command's number.
+FLASHMEM static bool ElrsWifiMay() { return ElrsOn && ElrsWifiNumber && SafetyIsDefined() && !ElrsMayFly() && !MotorEnabled && !ElrsState.green && !ElrsChangeStep; }
 FLASHMEM static void ElrsRowTapped(uint8_t k)
 {
     if (CurrentView != ELRSVIEW || k >= ElrsCrsf::SET_COUNT)
@@ -5310,7 +5622,7 @@ FLASHMEM static void ElrsRowTapped(uint8_t k)
     ElrsTapRefused = 255;
     ElrsDongleResult = 0;
     const ElrsCrsf::Setting &st = ElrsSet[k];
-    if (ElrsMayFly() || ElrsChangeStep || !st.known || st.cut || (ElrsCrsf::needsNoModel(k) && ElrsState.green) || (ElrsCrsf::needsModel(k) && !(ElrsState.green && !ElrsState.silent)))
+    if (ElrsMayFly() || ElrsChangeStep || ElrsWifiOn || !st.known || st.cut || (ElrsCrsf::needsNoModel(k) && ElrsState.green) || (ElrsCrsf::needsModel(k) && !(ElrsState.green && !ElrsState.silent)))
     {   // nothing to pick just now: the line under the rows says why
         ElrsTapRefused = k;
         ElrsViewSig = 0;
@@ -5355,7 +5667,7 @@ FLASHMEM void ElrsRow5Tapped()
     ElrsChangeResult = 0;
     ElrsTapRefused = 255;
     ElrsDongleResult = 0;
-    if (ElrsMayFly() || ElrsChangeStep || ElrsState.green)
+    if (ElrsMayFly() || ElrsChangeStep || ElrsWifiOn || ElrsState.green)
     {   // nothing to pick just now: the line under the rows says why
         ElrsViewSig = 0;
         ElrsViewShow();
@@ -5379,6 +5691,76 @@ FLASHMEM void ElrsRow1Tapped() { ElrsRowTapped(ElrsCrsf::SET_TELEM); }
 FLASHMEM void ElrsRow2Tapped() { ElrsRowTapped(ElrsCrsf::SET_SWITCH); }
 FLASHMEM void ElrsRow3Tapped() { ElrsRowTapped(ElrsCrsf::SET_POWER); }
 FLASHMEM void ElrsRow4Tapped() { ElrsRowTapped(ElrsCrsf::SET_MATCH); } // (x19)
+// A question about the module's WiFi on the picker's page: the box "warn" in the wheel's place. The screen's waking draws the page afresh: said again then.
+FLASHMEM void ElrsWifiQuestion()
+{
+    if (CurrentView != ELRSPICKVIEW || (ElrsPickFor != ELRS_PICK_WIFI && ElrsPickFor != ELRS_PICK_WIFI_END))
+        return;
+    const bool end = ElrsPickFor == ELRS_PICK_WIFI_END;
+    SendCommand((char *)"vis list,0");
+    SendCommand((char *)"vis warn,1");
+    SendText((char *)"t0", (char *)(end ? "End the module's WiFi?" : "Start the module's WiFi?"));
+    ElrsPageWhose();
+    SendText((char *)"warn", (char *)(end ? PSTR("Is an update still running?\r\nThen Cancel, and let it finish.\r\n\r\nOK: the WiFi ends and the\r\nmodule starts again.")
+                                          : PSTR("ON THE GROUND ONLY,\r\nSAFETY ON, MODEL OFF.\r\n\r\nWhile the WiFi is on, no ELRS\r\nmodel can be controlled.\r\nTo end it: End WiFi now, or\r\nswitch the transmitter off and on.")));
+}
+FLASHMEM static void ElrsWifiAskPage(uint8_t which)
+{
+    ElrsPickFor = which;
+    SendCommand((char *)"page ElrsPickView");
+    CurrentView = ELRSPICKVIEW;
+    ElrsWifiQuestion();
+}
+// THE BUTTON "Module WiFi" (16 Dec 2026): the question with its warning - to start it only: the red page's button ends it - on the picker's page - nothing waits in it. Asked only when it could be done now.
+FLASHMEM void ElrsWifiTapped()
+{
+    if (CurrentView != ELRSVIEW || ElrsWifiOn)
+        return;
+    ElrsChangeResult = 0;
+    ElrsTapRefused = 255;
+    ElrsDongleResult = 0;
+    if (!ElrsWifiMay())
+    {   // the line under the rows says why
+        ElrsTapRefused = ElrsCrsf::SET_WIFI;
+        ElrsViewSig = 0;
+        ElrsViewShow();
+        return;
+    }
+    ElrsDongleEnd(0);
+    ElrsWifiAskPage(ELRS_PICK_WIFI);
+}
+// The module's WiFi asked on or off: written by the ground's routine, through its one gate.
+FLASHMEM static void ElrsWifiAskNow(uint8_t to)
+{
+    ElrsChange = ElrsCrsf::SET_WIFI;
+    ElrsChangeTo = to;
+    ElrsWifiTries = 0;
+    ElrsWifiOut = false;
+    ElrsChangeStep = 1;
+    ElrsChangeResult = 0;
+    ElrsChangeAskedMs = millis();
+}
+// THE RED PAGE'S BUTTON "End WiFi now" (code 274; 17 Dec 2026, Malcolm: "needs confirmation ... in case it was touched by mistake"): the question; Cancel
+// brings the red page back. It never starts anything.
+FLASHMEM void ElrsWifiEndTapped()
+{
+    if (CurrentView != ELRSVIEW || ElrsRedPage != ELRS_PAGE_RED || !ElrsWifiOn || ElrsChangeStep)
+        return;
+    ElrsChangeResult = 0;
+    ElrsTapRefused = 255;
+    if (ElrsWifiMay())
+    {
+        ElrsWifiAskPage(ELRS_PICK_WIFI_END);
+        return;
+    }
+    if (!ElrsMayFly()) // (the safety off: the page says that by itself, for as long as it is)
+    {
+        ElrsTapRefused = ElrsCrsf::SET_WIFI;
+        ElrsListWanted = true; // (the command's number was forgotten in a silence, and a busy module may not have said it again: its list is read once more)
+    }
+    ElrsViewSig = 0;
+    ElrsViewShow();
+}
 FLASHMEM void ElrsPickCancel()
 {
     if (CurrentView == ELRSPICKVIEW)
@@ -5388,9 +5770,37 @@ FLASHMEM void ElrsPickOk()
 {
     if (CurrentView != ELRSPICKVIEW)
         return;
-    const uint32_t raw = GetValue((char *)"list"); // (a reply that never came is 65535: nothing is changed)
     const uint8_t k = ElrsPickFor;
     ElrsPickFor = 255;
+    if (k == ELRS_PICK_WIFI || k == ELRS_PICK_WIFI_END)
+    {   // THE PAGE FIRST: its change waits 20 ms, the link's service runs in that wait, and an asking not from the ELRS page is dropped there.
+        // Then everything asked again: the safety may have gone off, a model come, or the WiFi ended by itself, while the question stood
+        const bool end = k == ELRS_PICK_WIFI_END;
+        if (end && ElrsWifiMay() && ElrsWifiOn)
+        {   // (no page command: the question's box stays and says what goes on)
+            CurrentView = ELRSVIEW;
+            ElrsWifiAskNow(ElrsCrsf::CMD_CANCEL);
+            ElrsRedPage = ELRS_PAGE_ENDING;
+            ElrsViewSig = 0;
+            ElrsEndingBox();
+            ElrsViewShow();
+            return;
+        }
+        ElrsViewOpen();
+        if (end && !ElrsWifiOn)
+            return;
+        if (!end && !ElrsWifiOn && ElrsWifiMay())
+            ElrsWifiAskNow(ElrsCrsf::CMD_CLICK);
+        else if (!end || !ElrsMayFly())
+        {
+            ElrsTapRefused = ElrsCrsf::SET_WIFI;
+            ElrsListWanted = true; // (as behind a refused tap: the command's number may be wanting)
+        }
+        ElrsViewSig = 0;
+        ElrsViewShow();
+        return;
+    }
+    const uint32_t raw = GetValue((char *)"list"); // (a reply that never came is 65535: nothing is changed)
     if (k == ELRS_PICK_NUMBER)
     {   // (x19) THE MODEL'S NUMBER: into the model's record, and saved. The link's part follows by itself in the next pass on the ground
         // (ElrsLink -> ElrsNewNumber: the module told, its settings forgotten and read again, the throttle held meanwhile).

@@ -15,7 +15,7 @@
   "right": 255
  },
  "ev": {
-  "preinitialize": "ElrsPickView.pic=Screen_Background"
+  "preinitialize": "ElrsPickView.pic=Screen_Background\nvis warn,0"
  },
  "comps": [
   {
@@ -177,7 +177,7 @@
    "i": 7,
    "t": "button",
    "g": "l",
-   "x": 298,
+   "x": 170,
    "y": 383,
    "w": 160,
    "h": 50,
@@ -235,6 +235,35 @@
    "ev": {
     "r": "va0.val=267<<8\nprint va0.val"
    }
+  },
+  {
+   "n": "warn",
+   "i": 9,
+   "t": "text",
+   "g": "g",
+   "x": 170,
+   "y": 104,
+   "w": 460,
+   "h": 265,
+   "font": 6,
+   "sta": 1,
+   "c": {
+    "pco": 0,
+    "borderc": 0,
+    "bco": 65535
+   },
+   "txt": "",
+   "a": {
+    "style": 0,
+    "key": 255,
+    "borderw": 2,
+    "xcen": 1,
+    "ycen": 1,
+    "pw": 0,
+    "txt_maxl": 255,
+    "isbr": 1
+   },
+   "ev": {}
   }
  ]
 }

@@ -952,6 +952,15 @@ int main() {
             // which changes the page asks for with no model there, which only with the model heard
             CHECK(needsModel(SET_MATCH) && !needsModel(SET_RATE) && !needsModel(SET_TELEM) && !needsModel(SET_SWITCH) && !needsModel(SET_POWER) && !needsNoModel(SET_MATCH) && needsNoModel(SET_RATE) && needsNoModel(SET_SWITCH));
             CHECK(pagePlace(SET_MATCH, "Off;On", 0) == 0 && pagePlace(SET_MATCH, "Off;On", 1) == 1 && pagePlace(SET_MATCH, "Off;On", 2) == 255 && pageRank(SET_MATCH, "Off;On", 1) == 1); }
+          // (16 Dec 2026) THE MODULE'S WIFI: the command known by its name and its kind only; its step; what is asked; what counts as done
+          { Param q; q.number = 18; q.kind = P_COMMAND; q.value = 2; snprintf(q.name, sizeof q.name, "Enable WiFi"); uint8_t n = 0;
+            CHECK(keepWifi(q, n) && n == 18);
+            q.cut = true; CHECK(!keepWifi(q, n)); q.cut = false; q.kind = P_CHOICE; CHECK(!keepWifi(q, n)); q.kind = P_COMMAND; q.number = 0; CHECK(!keepWifi(q, n)); q.number = 19;
+            snprintf(q.name, sizeof q.name, "Enable Rx WiFi"); CHECK(!keepWifi(q, n) && n == 18);
+            CHECK(CMD_CLICK == 1 && CMD_CANCEL == 5 && needsNoModel(SET_WIFI) && !needsModel(SET_WIFI));
+            uint8_t w[40] = {18, 0, 17, 0x0D, 'E','n','a','b','l','e',' ','W','i','F','i', 0, 2, 200, 'W', 0};
+            CHECK(CMD_ASKS == 3 && commandSaid(w, 20) == CMD_RUNNING && commandSaid(w, 17) == 2 && commandSaid(w, 16) == CMD_UNSAID && commandSaid(w, 0) == CMD_UNSAID);
+            w[3] = 0x8D; CHECK(commandSaid(w, 20) == 2); w[3] = 9; CHECK(commandSaid(w, 20) == CMD_UNSAID); w[3] = 13; w[4] = 'e'; CHECK(commandSaid(w, 20) == CMD_UNSAID); }
           // (x20, 21 Nov 2026) THE DONGLE'S OWN WORD: its name and its board's address out of the head of its state, as the receiver's firmware writes it
           { const char *head = "{\"info\":{\"fw_version\":\"RXV2-0.9.926-arm-lock\",\"build_date\":\"Nov 19 2026\",\"name\":\"Bthundr 1\",\"uptime\":123,\"mac\":\"A4:CF:12:0B:9E:7C\",\"rssi\":-48},\"dongle\":tr";   // (cut, as the screen cuts it)
             char t[24]; uint8_t mac[6];
@@ -1443,7 +1452,7 @@ else:
             or re.findall(r'\bElrsModelId = ([^;]+);', _dn) != ['(uint8_t)raw'] or 'ElrsModelId = (uint8_t)raw;' not in (body('ElrsPickOk') or ''):
         problems.append('ElrsCrsf.h: (x19) the link\'s model number is set where the link begins (at a restart in flight: the stamp\'s) and in ElrsNewNumber - called from ElrsLink\'s block for the ground and nowhere else; the id frame is built from it alone, in ONE place (TEST 51: the search\'s ids of number 62 are gone - the driver does not name LISTEN_ID at all); the timer, the service, the ground\'s routine and the link\'s ending never read the model in memory\'s number; that number is written by the picker\'s OK only')
     if not re.search(r'if \(raw <= ElrsCrsf::MEMORY_ID_MAX && raw != ElrsCrsf::modelIdOf\(ElrsModelId\) && !ElrsMayFly\(\) && !ElrsChangeStep && !ElrsState\.green\)\s*\{\s*ElrsModelId = \(uint8_t\)raw;\s*SaveOneModel\(ModelNumber\);\s*\}', re.sub(r'//[^\n]*', '', body('ElrsPickOk') or '')) \
-            or not re.search(r'if \(ElrsMayFly\(\) \|\| ElrsChangeStep \|\| ElrsState\.green\)\s*\{\s*ElrsViewSig = 0;\s*ElrsViewShow\(\);\s*return;\s*\}', re.sub(r'//[^\n]*', '', body('ElrsRow5Tapped') or '')) \
+            or not re.search(r'if \(ElrsMayFly\(\) \|\| ElrsChangeStep \|\| ElrsWifiOn \|\| ElrsState\.green\)\s*\{\s*ElrsViewSig = 0;\s*ElrsViewShow\(\);\s*return;\s*\}', re.sub(r'//[^\n]*', '', body('ElrsRow5Tapped') or '')) \
             or 'constexpr uint8_t MODEL_ID_MAX = 62;' not in BLOCK or 'inline uint8_t modelIdOf(uint8_t stored) { return stored <= MODEL_ID_MAX ? stored : 0; }' not in BLOCK:
         problems.append('ElrsCrsf.h: (x19) the model\'s number is changed on the page only on the ground, with no change in hand and NO MODEL CONNECTED, to a number from 0 to MODEL_ID_MAX (62) that is not the one it has - and saved at once; modelIdOf gives 0 for anything above 62')
     if len(re.findall(r'params\.start\(', _dn)) != 1 or len(re.findall(r'\.start\(', _dn)) != 3 or 'ElrsTelem.params.start(ElrsTelem.moduleParams);' not in RB or len(re.findall(r'\bElrsReadBegin\(\);', GR)) != 3 or len(re.findall(r'\bElrsReadBegin\(', _dn)) != 4 or GR.count('ElrsIdQuietNow(now)') != 5 \
@@ -1635,7 +1644,7 @@ else:
             or sorted(re.findall(r'\bElrsStatusDue = ([^;]+);', nocom(drv))) != ['ElrsState.green && !ElrsState.silent', 'false', 'false', 'false', 'true'] or sorted(re.findall(r'\bElrsStatusDue = ([^;]+);', nocom(GR))) != ['ElrsState.green && !ElrsState.silent', 'false', 'true'] \
             or not re.search(r'ElrsChangeMs = now;\s*ElrsMismatchLooks = 0;\s*ElrsCleanLooks = 0;\s*ElrsWordHeld = false;\s*ElrsWordMs = millis\(\);\s*ElrsStatusUnanswered = 0;\s*\}\s*else if \(ElrsChangeStep == 2 && !ElrsChangeInBox', nocom(GR)) or 'ElrsMismatchLooks = 0;' not in nocom(body('ElrsNewNumber') or '') \
             or not re.search(r'const uint32_t now = millis\(\);\s*if \(ElrsTitleOurs\)\s*ElrsTitleLook\(now\);', nocom(L)) or sorted(re.findall(r'\bElrsTitleOurs = ([^;]+);', nocom(drv))) != ['0', '0', '2', '2', 'left'] \
-            or not re.match(r'\s*if \(ElrsNoModuleWord \|\| ElrsMismatchWord \|\| ElrsAmsWord \|\| ElrsBarTitle\(\) \|\| CurrentView != FRONTVIEW \|\| \(uint32_t\)\(now - ElrsTitleLookMs\) < 1000\)\s*return;\s*ElrsTitleLookMs = now;\s*const uint8_t left = \(uint8_t\)\(ElrsTitleOurs - 1\);\s*ElrsTitleBack\(\);\s*ElrsTitleOurs = left;\s*$', nocom(body('ElrsTitleLook') or '')) \
+            or not re.match(r'\s*if \(ElrsNoModuleWord \|\| ElrsMismatchWord \|\| ElrsAmsWord \|\| ElrsWifiWordStands\(\) \|\| ElrsBarTitle\(\) \|\| CurrentView != FRONTVIEW \|\| \(uint32_t\)\(now - ElrsTitleLookMs\) < 1000\)\s*return;\s*ElrsTitleLookMs = now;\s*const uint8_t left = \(uint8_t\)\(ElrsTitleOurs - 1\);\s*ElrsTitleBack\(\);\s*ElrsTitleOurs = left;\s*$', nocom(body('ElrsTitleLook') or '')) \
             or nocom(S).count('ElrsMismatchSecond(noModule, now)') != 1 or nocom(drv).count('ElrsMismatchSecond(') != 2 or 'PlaySound(WHAHWHAHMSG);' not in _MS or nocom(_MS).count('ElrsTitleSays(ElrsMismatchFlip, "WRONG MODEL NUMBER");') != 1 \
             or 'T_ELRS_STATUS' in nocom(drv) or re.search(r'statusFlags\s*=|nStatus\s*=[^=]', nocom(drv)):
         problems.append('ElrsCrsf.h: (x21) the wrong model number - the module\'s state asked in one place only (the ground\'s routine: owed, a model heard, nothing else in hand, the ids quiet, the wire running), counted there, put to nothing where the model is no longer heard and at the link\'s beginning and end; said by ElrsMismatchSecond alone (the box, the title, the sound, the log); (the second review) asked afresh behind a change written and another number, kept into the air only on a fresh answer, and a title that could not be put back is put back by ElrsTitleLook when the front page shows')
@@ -1651,7 +1660,7 @@ else:
     # every pass with a good frame of the module's (framesOk moved); nowhere else. The block stands behind the feeding of the line and before the knock's end.
     _spoke = r'for \(uint16_t k = 0; k < 512 && Serial6\.available\(\); \+\+k\)\s*\{[^{}]*\}\s*if \(ElrsTelem\.framesOk != ElrsHeardFrames\)\s*\{\s*if \(ElrsCrsf::moduleSpokeAgain\(ElrsHeardMs, now\)\)\s*\{\s*ElrsIdStep = 0;\s*ElrsKnockEndSent = ElrsSent;\s*ElrsIdsLeft = ElrsCrsf::ID_AGAIN_TIMES - 1;\s*\+\+ElrsIdsAgain;\s*if \(ElrsCrsf::moduleWasSilent\(\(uint32_t\)\(now - ElrsHeardMs\), ElrsDeafMs\)\)\s*ElrsWordStale = true;\s*\}\s*ElrsHeardFrames = ElrsTelem\.framesOk;\s*ElrsHeardMs = now \? now : 1;\s*ElrsDeafMs = 0;\s*\}\s*if \(ElrsTelem\.framesOk && !ElrsFirstFrameMs\)'
     if len(re.findall(_spoke, nocom(S))) != 1 or re.findall(r'\bElrsHeardMs = ([^;]+);', nocom(drv)) != ['0, ElrsHeardFrames = 0', '0', 'now ? now : 1'] or re.findall(r'\bElrsHeardFrames = ([^;]+);', nocom(drv)) != ['0', 'ElrsTelem.framesOk', 'ElrsTelem.framesOk'] \
-            or nocom(drv).count('moduleSpokeAgain(') != 1 or nocom(drv).count('moduleWasSilent(') != 2 or 'inline bool moduleSpokeAgain(uint32_t heardMs, uint32_t nowMs) { return heardMs != 0 && (uint32_t)(nowMs - heardMs) > MODULE_QUIET_MS; }' not in BLOCK \
+            or nocom(drv).count('moduleSpokeAgain(') != 1 or nocom(drv).count('moduleWasSilent(') != 3 or (body('ElrsWifiLook') or '').count('moduleWasSilent(') != 1 or 'inline bool moduleSpokeAgain(uint32_t heardMs, uint32_t nowMs) { return heardMs != 0 && (uint32_t)(nowMs - heardMs) > MODULE_QUIET_MS; }' not in BLOCK \
             or 'inline bool moduleWasSilent(uint32_t quietMs, uint32_t deafMs) { return quietMs > deafMs && quietMs - deafMs > MODULE_QUIET_MS; }' not in BLOCK or 'constexpr uint32_t MODULE_QUIET_MS = 300;' not in BLOCK \
             or not re.search(r'ElrsHeardMs = 0;[^\n]*\n\s*ElrsHeardFrames = ElrsTelem\.framesOk;\s*ElrsDeafMs = 0;\s*ElrsWireMs = 0;', S):
         problems.append('ElrsCrsf.h: (x10) the model id again when THE MODULE SPEAKS AGAIN after MODULE_QUIET_MS without a word (moduleSpokeAgain of its last good frame\'s pass): the step back, the frames counted afresh, ID_AGAIN_TIMES - 1 owed, counted - behind the line\'s feeding, before the knock\'s end; its last word\'s pass and count kept there and at the line\'s beginning only (never the line\'s first word)')
@@ -1662,7 +1671,7 @@ else:
     # (nobody is there to answer: it is asked when the module has spoken again, by the stale word above)
     _gr_stale = r'if \(ElrsWordStale\)\s*\{\s*ElrsWordStale = false;\s*ElrsSet\[ElrsCrsf::SET_SWITCH\]\.known = false;\s*ElrsCh5 = ElrsCrsf::CH5_UNKNOWN;\s*ElrsHeldSaid = false;\s*ElrsListWanted = true;\s*ElrsIdRead = ElrsCrsf::ID_NONE;\s*ElrsIdTries = 0;\s*\}' \
         + r'\s*else if \(ElrsHeardMs && ElrsCrsf::moduleWasSilent\(\(uint32_t\)\(now - ElrsHeardMs\), ElrsDeafMs\)\s*&& \(ElrsSet\[ElrsCrsf::SET_SWITCH\]\.known \|\| ElrsCh5 != ElrsCrsf::CH5_UNKNOWN\)\)\s*\{\s*ElrsSet\[ElrsCrsf::SET_SWITCH\]\.known = false;\s*ElrsCh5 = ElrsCrsf::CH5_UNKNOWN;\s*ElrsHeldSaid = false;\s*ElrsIdRead = ElrsCrsf::ID_NONE;\s*\}\s*const bool changing = '   # (x19: ... and its NUMBER is not its word either - a module that has restarted is on its own number until it has ours)
-    if len(re.findall(_gr_stale, nocom(GR))) != 1 or sorted(re.findall(r'\bElrsWordStale = ([^;]+);', nocom(drv))) != ['false', 'false', 'false', 'true'] or 'ElrsWordStale = false;' not in nocom(B) or nocom(drv).count('ElrsWordStale') != 5 \
+    if len(re.findall(_gr_stale, nocom(GR))) != 1 or sorted(re.findall(r'\bElrsWordStale = ([^;]+);', nocom(drv))) != ['false', 'false', 'false', 'true'] or 'ElrsWordStale = false;' not in nocom(B) or nocom(drv).count('ElrsWordStale') != 6 or nocom(body('ElrsWifiLook') or '').count('if (silent || ElrsWordStale)') != 1 \
             or sorted(re.findall(r'\bElrsDeafMs = ([^;]+);', nocom(drv))) != sorted(['0', '0', '0', '(uint32_t)(now - ElrsLastPassMs)', '0']) or 'ElrsDeafMs = 0;' not in nocom(B) \
             or not re.search(r'if \(ElrsWireGap\)\s*\{[^{}]*\}\s*if \(\(uint32_t\)\(now - ElrsLastPassMs\) > ElrsDeafMs\)\s*ElrsDeafMs = \(uint32_t\)\(now - ElrsLastPassMs\);\s*ElrsLastPassMs = now;', nocom(S)):
         problems.append('ElrsCrsf.h: (x11) the module\'s word stale - when silent MODULE_QUIET_MS beyond our own longest absence (ElrsDeafMs, counted before ElrsLastPassMs is written anew, cleared at every frame of its, the line\'s and the link\'s beginning); set where it speaks again only; taken on the ground only, before the hold\'s rule: the switch mode not known, held, said afresh, the list read again; cleared at ElrsBegin')
@@ -1873,8 +1882,8 @@ else:
     # change has been asked for on the page, no reading is in hand and the timer's place is free; and a change not yet written
     # when the model may fly is DROPPED, not kept for later
     if nocom(drv).count('buildParamWrite(') != 1 or nocom(GR).count('buildParamWrite(') != 1 or re.search(r'0x2D|PARAMETER_WRITE', nocom(drv)): problems.append('ElrsCrsf.h: a setting of the module\'s is written in ONE place only, in the ground\'s routine: the page\'s own change (TEST 51: the prepare\'s write to set 62 is gone)')
-    if not re.search(r'if \(ElrsChangeStep == 1 && \(\(uint32_t\)\(now - ElrsChangeAskedMs\) > ELRS_CHANGE_ASK_MS \|\| ElrsChange >= ElrsCrsf::SET_COUNT \|\| \(ElrsCrsf::needsNoModel\(ElrsChange\) && ElrsState\.green\)\s*\|\| \(ElrsCrsf::needsModel\(ElrsChange\) && !\(ElrsState\.green && !ElrsState\.silent\)\)\)\)\s*\{\s*ElrsChangeStep = 0;\s*ElrsChangeResult = 2;\s*\}\s*else if \(ElrsChangeStep == 1 && !ElrsOtherLen && !list\.ready && \(!ElrsListBegun \|\| list\.done\) && ElrsSet\[ElrsChange\]\.known && ElrsIdRead == ElrsLinkId && ElrsIdQuietNow\(now\)\)\s*\{\s*uint8_t f\[ElrsCrsf::PARAM_FRAME_LEN\];\s*const uint8_t number = ElrsSet\[ElrsChange\]\.number;\s*if \(ElrsChange == ElrsCrsf::SET_RATE \|\| ElrsChange == ElrsCrsf::SET_SWITCH\)\s*\{[^}]*\}\s*ElrsCrsf::buildParamWrite\(f, number, ElrsChangeTo\);', nocom(GR)):
-        problems.append('ElrsCrsf.h: a change is written only when one was asked for, no reading is in hand, the timer\'s place is free and the module has named the setting - and is dropped when its time has run out, or a model has connected since (the rate, the switch mode) - (x19) or is no longer heard (model match); and written only into the set PROVEN to be the link\'s model number\'s, with no id on its way')
+    if not re.search(r'if \(ElrsChangeStep == 1 && \(\(uint32_t\)\(now - ElrsChangeAskedMs\) > ELRS_CHANGE_ASK_MS \|\| \(ElrsChange >= ElrsCrsf::SET_COUNT && \(ElrsChange != ElrsCrsf::SET_WIFI \|\| !ElrsWifiStill\(\)\)\) \|\| \(ElrsCrsf::needsNoModel\(ElrsChange\) && ElrsState\.green\)\s*\|\| \(ElrsCrsf::needsModel\(ElrsChange\) && !\(ElrsState\.green && !ElrsState\.silent\)\)\)\)\s*\{\s*ElrsChangeStep = 0;\s*ElrsChangeResult = 2;\s*\}\s*else if \(ElrsChangeStep == 1 && !ElrsOtherLen && !list\.ready && \(!ElrsListBegun \|\| list\.done\)\s*&& \(ElrsChange == ElrsCrsf::SET_WIFI \? ElrsWifiNumber != 0 : \(ElrsSet\[ElrsChange\]\.known && ElrsIdRead == ElrsLinkId\)\) && ElrsIdQuietNow\(now\)\)\s*\{\s*uint8_t f\[ElrsCrsf::PARAM_FRAME_LEN\];\s*const uint8_t number = ElrsChange == ElrsCrsf::SET_WIFI \? ElrsWifiNumber : ElrsSet\[ElrsChange\]\.number;\s*if \(ElrsChange == ElrsCrsf::SET_WIFI\)\s*\{\s*ElrsTelem\.wifiWatch = number;\s*ElrsTelem\.wifiSaid = ElrsCrsf::CMD_UNSAID;\s*ElrsWifiOut = false;\s*\+\+ElrsWifiTries;\s*\}\s*if \(ElrsChange == ElrsCrsf::SET_RATE \|\| ElrsChange == ElrsCrsf::SET_SWITCH\)\s*\{[^}]*\}\s*ElrsCrsf::buildParamWrite\(f, number, ElrsChangeTo\);', nocom(GR)):
+        problems.append('ElrsCrsf.h: a change is written only when one was asked for, no reading is in hand, the timer\'s place is free and the module has named the setting - and is dropped when its time has run out, or a model has connected since (the rate, the switch mode) - (x19) or is no longer heard (model match); and written only into the set PROVEN to be the link\'s model number\'s, with no id on its way (16 Dec 2026: the module\'s WiFi, no number\'s setting, by the same road: only where the module has named the command)')
     if not re.search(r'if \(ElrsChangeStep == 1 \|\| \(ElrsChangeInBox && tookBack\)\)\s*\{\s*if \(ElrsChangeInBox\)\s*ElrsListWanted = true;\s*ElrsChangeStep = 0;\s*ElrsChangeResult = 2;\s*\}\s*else if \(ElrsChangeInBox\)\s*ElrsChangeMs = now;\s*ElrsChangeInBox = false;', nocom(S)):
         problems.append('ElrsCrsf.h: a change asked for and NOT YET WRITTEN when the model may fly is dropped, never done later; one whose frame had gone is read back on the ground (not called "kept" unread)')
     if not re.search(r'if \(!taken && \+\+ElrsChangeReads < ELRS_CHANGE_READS\)\s*\{\s*ElrsChangeStep = 2;\s*ElrsChangeMs = now;\s*\}', nocom(GR)): problems.append('ElrsCrsf.h: a change the module does not yet say is read back again before "kept" is said')
@@ -1883,7 +1892,7 @@ else:
         problems.append('ElrsCrsf.h: the settings page is opened ONLY from Model options (a second tap served on another page would read that page\'s boxes as Model options\' and zero them), its values read and saved first; and left only from itself')
     if 'DMAMEM static ElrsCrsf::Setting' in drv or 'static ElrsCrsf::Setting ElrsSet[ElrsCrsf::SET_COUNT];' not in drv: problems.append('ElrsCrsf.h: the four settings are not kept in RAM2 (it is not given its initial values at the start)')
     if re.search(r'offeredPlace\(|offeredRank\(', nocom(drv)) or nocom(drv).count('ElrsCrsf::pagePlace(') != 2 or nocom(drv).count('ElrsCrsf::pageRank(') != 1: problems.append('ElrsCrsf.h: the picker\'s wheel and its OK use the page\'s own choices (no telemetry "Off" or "Race")')
-    if nocom(drv).count('ElrsChangeStep = 1;') != 1 or 'ElrsChangeStep = 1;' not in (body('ElrsPickOk') or ''): problems.append('ElrsCrsf.h: a change is asked for in one place only: the picker\'s OK')
+    if nocom(drv).count('ElrsChangeStep = 1;') != 4 or (body('ElrsWifiLook') or '').count('ElrsChangeStep = 1;') != 2 or (body('ElrsPickOk') or '').count('ElrsChangeStep = 1;') != 1 or (body('ElrsWifiAskNow') or '').count('ElrsChangeStep = 1;') != 1 or nocom(drv).count('ElrsWifiAskNow(ElrsCrsf::CMD_CANCEL);') != 1 or nocom(drv).count('ElrsWifiAskNow(ElrsCrsf::CMD_CLICK);') != 1 or nocom(drv).count('ElrsWifiAskNow(') != 3: problems.append('ElrsCrsf.h: a change is asked for in one place only: the picker\'s OK')
     PK = body('ElrsPickOk') or ''
     if not re.search(r'if \(st\.known && !st\.cut && place != 255 && \(place != st\.value \|\| k == ElrsCrsf::SET_MATCH\) && !ElrsMayFly\(\) && !ElrsChangeStep && !\(ElrsCrsf::needsNoModel\(k\) && ElrsState\.green\)\s*&& !\(ElrsCrsf::needsModel\(k\) && !\(ElrsState\.green && !ElrsState\.silent\)\)\)', PK): problems.append('ElrsCrsf.h: the picker\'s OK asks for a change only of a setting the module named in full, to a choice it offers and has not already, on the ground, one at a time - and the rate and the switch mode only with no model connected, (x19) model match only with the model heard')
     if nocom(GR).count('ElrsOtherLen = ElrsCrsf::PARAM_FRAME_LEN;') != 3 or 'ElrsListInBox = true;' not in GR or not re.search(r'else if \(ElrsListBegun && !list\.done && !ElrsOtherLen\)', GR) or 'Serial6.write' in GR:
@@ -1957,6 +1966,11 @@ _SVC_D_OLD = '    const int change = ElrsState.step(heard, MotorEnabled && !Elrs
 _SVC_E_NEW = '        ElrsGoneNow(ground, now);\n'
 _SVC_E_OLD = '        ElrsGoneNow();\n'
 _svc_now = body('ElrsService') or ''
+# (16 Dec 2026) ONE PLACE MORE: the module's WiFi said on the front page, behind "wrong model number" - its own two lines, counted and taken out
+_SVC_W = re.compile(r'        else if \(ElrsWifiSecond\(\)\)\n            ; //[^\n]*\n')
+_svc_now = _SVC_W.sub('', _svc_now) if len(_SVC_W.findall(_svc_now)) == 1 and _SVC_W.sub('', _svc_now).count('Wifi') == 1 else ''
+_SVC_W2 = re.compile(r'        ElrsWifiAir\(now\); //[^\n]*\n')   # (... and, the safety off, its asking ended: one line)
+_svc_now = _SVC_W2.sub('', _svc_now) if len(_SVC_W2.findall(_svc_now)) == 1 else ''
 _svc_as_it_was = _svc_now.replace(_SVC_NEW, _SVC_OLD).replace(_SVC_A_NEW, _SVC_A_OLD).replace(_SVC_B_NEW, _SVC_B_OLD).replace(_SVC_C_NEW, _SVC_C_OLD).replace(_SVC_D_NEW, _SVC_D_OLD).replace(_SVC_E_NEW, _SVC_E_OLD) if (_svc_now.count(_SVC_NEW), _svc_now.count(_SVC_A_NEW), _svc_now.count(_SVC_B_NEW), _svc_now.count(_SVC_C_NEW), _svc_now.count(_SVC_D_NEW), _svc_now.count(_SVC_E_NEW)) == (1, 1, 1, 1, 1, 1) else ''
 # (B215, after the review) THREE PLACES MORE, each B215's own lines and counted: ElrsLink's first test (S2: "|| ElrsLdrcHeld"), the timer's "the id first"
 # (M1: no channels frame while ElrsIdFirst counts down) and the service's "the id has gone: the module's moment" (M1). Taken out, the bodies are test25's.
@@ -1998,19 +2012,19 @@ else: print('PASS (TEST 51) the ELRS search, its prepare and its check are gone 
 _BARLINE51 = 'ELRS: BARRED - an older test build\'s prepare wrote to the module, not proven clean: NO ELRS LINK until the transmitter has been switched OFF and ON (the module must lose its power)'
 _PK51 = _norm(body('ElrsPickOk') or ''); _R551 = _norm(body('ElrsRow5Tapped') or ''); _OS51 = _norm(body('ElrsOptionShow') or '')
 _tab51 = re.search(r'#ifdef ELRS_TEST[^\n]*\n\s*StartElrsView,[^\n]*\n(.*?)#endif\s*\n\};', main, re.S)
-if not re.search(r'#ifdef ELRS_TEST[^\n]*\n#define LASTFUNCTION1 272 //[^\n]*\n#else\n#define LASTFUNCTION1 261 //', main) or not _tab51 or len(re.findall(r'^\s*\w+,', _tab51.group(1), re.M)) != 10 or not re.search(r'ElrsRow6Tapped,\s*// 271[^\n]*\n#endif\s*\n\};', main) \
+if not re.search(r'#ifdef ELRS_TEST[^\n]*\n#define LASTFUNCTION1 275 //[^\n]*\n#else\n#define LASTFUNCTION1 261 //', main) or not _tab51 or len(re.findall(r'^\s*\w+,', _tab51.group(1), re.M)) != 13 or not re.search(r'ElrsRow6Tapped,\s*// 271[^\n]*\n\s*Blank,\s*// 272[^\n]*\n\s*ElrsWifiTapped,\s*// 273[^\n]*\n\s*ElrsWifiEndTapped,\s*// 274[^\n]*\n#endif\s*\n\};', main) or not re.search(r'void Blank\(\)\s*\{\s*(?:return;\s*)?\}', _nc(menu)) \
         or not re.search(r'if \(NumberedCommand1 < LASTFUNCTION1\)\s*\{\s*NumberedFunctions1\[NumberedCommand1\]\(\);[^\n]*\n\s*\}\s*ClearText\(\);\s*return;', main) or len(re.findall(r'\bNumberedFunctions1\[', _nc(main))) != 2 \
-        or _OS51 != 'SendCommand((char *)"vis l_t6,1"); SendCommand((char *)"vis c4,1"); SendValue((char *)"c4", ElrsModel ? 1 : 0); if (ElrsModel) SendCommand((char *)"vis bElrs,1");' \
+        or _OS51 != 'SendCommand((char *)"vis l_t6,1"); SendCommand((char *)"vis c4,1"); SendValue((char *)"c4", ElrsModel ? 1 : 0); SendCommand((char *)(ElrsModel ? "vis bElrs,1" : "vis bElrs,0")); SendValue((char *)"elr", ElrsModel ? 2 : 1);' \
         or 'FLASHMEM __attribute__((noinline)) void ElrsOptionShow()' not in drv or len(re.findall(r'\bGetConfirmation\(', _dn2)) != 0 or len(re.findall(r'\bMsgBox\(', _dn2)) != 0 or len(re.findall(r'\bGetYesOrNo\(', _dn2)) != 0:
-    problems.append('main.cpp / ElrsCrsf.h: (TEST 51) THE SCREEN\'S CODE 272 ("Find model ...") MUST DO NOTHING: a test build\'s list of numbered functions ends at 271 (LASTFUNCTION1 272; a release\'s 261, unchanged), a code past its end is dropped by ButtonWasPressed without a call (its text cleared, nothing said); Model options shows the receiver\'s switch and "ELRS settings ..." and NEVER the button bFind (ElrsOptionShow, word for word, kept whole); and the driver asks no question that waits - no GetConfirmation, no MsgBox, no GetYesOrNo in it at all')
-else: print('PASS (TEST 51) the screen\'s code 272 does nothing: the numbered functions end at 271 in a test build (261 in a release, as before), a code past the end is dropped without a call and without a box; Model options never shows "Find model ..." (ElrsOptionShow word for word: the switch, its label, "ELRS settings ..."); the driver has no waiting box at all (no GetConfirmation, MsgBox or GetYesOrNo)')
-if _PK51 != 'if (CurrentView != ELRSPICKVIEW) return; const uint32_t raw = GetValue((char *)"list"); const uint8_t k = ElrsPickFor; ElrsPickFor = 255; if (k == ELRS_PICK_NUMBER) { if (raw <= ElrsCrsf::MEMORY_ID_MAX && raw != ElrsCrsf::modelIdOf(ElrsModelId) && !ElrsMayFly() && !ElrsChangeStep && !ElrsState.green) { ElrsModelId = (uint8_t)raw; SaveOneModel(ModelNumber); } } else if (k < ElrsCrsf::SET_COUNT && raw < 250) { const ElrsCrsf::Setting &st = ElrsSet[k]; const uint8_t place = ElrsCrsf::pagePlace(k, st.options, (uint8_t)raw); if (st.known && !st.cut && place != 255 && (place != st.value || k == ElrsCrsf::SET_MATCH) && !ElrsMayFly() && !ElrsChangeStep && !(ElrsCrsf::needsNoModel(k) && ElrsState.green) && !(ElrsCrsf::needsModel(k) && !(ElrsState.green && !ElrsState.silent))) { ElrsChange = k; ElrsChangeTo = place; ElrsChangeStep = 1; ElrsChangeResult = 0; ElrsChangeAskedMs = millis(); } } ElrsViewOpen();' \
-        or _norm(body('ElrsPickCancel') or '') != 'if (CurrentView == ELRSPICKVIEW) ElrsViewOpen();' or sorted(re.findall(r'\bElrsPickFor = ([^;]+);', _dn2)) != sorted(['255', '255', 'k', 'ELRS_PICK_NUMBER']) \
+    problems.append('main.cpp / ElrsCrsf.h: (TEST 51) THE SCREEN\'S CODE 272 ("Find model ...") MUST DO NOTHING: a test build\'s list of numbered functions has Blank there and ends at 273 (LASTFUNCTION1 274; a release\'s 261, unchanged), a code past its end is dropped by ButtonWasPressed without a call (its text cleared, nothing said); Model options shows the receiver\'s switch and "ELRS settings ..." and NEVER the button bFind (ElrsOptionShow, word for word, kept whole); and the driver asks no question that waits - no GetConfirmation, no MsgBox, no GetYesOrNo in it at all')
+else: print('PASS (TEST 51) the screen\'s code 272 does nothing: it is Blank, and the numbered functions end at 273, "Module WiFi", in a test build (261 in a release, as before), a code past the end is dropped without a call and without a box; Model options never shows "Find model ..." (ElrsOptionShow word for word: the switch, its label, "ELRS settings ..."); the driver has no waiting box at all (no GetConfirmation, MsgBox or GetYesOrNo)')
+if _PK51 != 'if (CurrentView != ELRSPICKVIEW) return; const uint8_t k = ElrsPickFor; ElrsPickFor = 255; if (k == ELRS_PICK_WIFI || k == ELRS_PICK_WIFI_END) { const bool end = k == ELRS_PICK_WIFI_END; if (end && ElrsWifiMay() && ElrsWifiOn) { CurrentView = ELRSVIEW; ElrsWifiAskNow(ElrsCrsf::CMD_CANCEL); ElrsRedPage = ELRS_PAGE_ENDING; ElrsViewSig = 0; ElrsEndingBox(); ElrsViewShow(); return; } ElrsViewOpen(); if (end && !ElrsWifiOn) return; if (!end && !ElrsWifiOn && ElrsWifiMay()) ElrsWifiAskNow(ElrsCrsf::CMD_CLICK); else if (!end || !ElrsMayFly()) { ElrsTapRefused = ElrsCrsf::SET_WIFI; ElrsListWanted = true; } ElrsViewSig = 0; ElrsViewShow(); return; } const uint32_t raw = GetValue((char *)"list"); if (k == ELRS_PICK_NUMBER) { if (raw <= ElrsCrsf::MEMORY_ID_MAX && raw != ElrsCrsf::modelIdOf(ElrsModelId) && !ElrsMayFly() && !ElrsChangeStep && !ElrsState.green) { ElrsModelId = (uint8_t)raw; SaveOneModel(ModelNumber); } } else if (k < ElrsCrsf::SET_COUNT && raw < 250) { const ElrsCrsf::Setting &st = ElrsSet[k]; const uint8_t place = ElrsCrsf::pagePlace(k, st.options, (uint8_t)raw); if (st.known && !st.cut && place != 255 && (place != st.value || k == ElrsCrsf::SET_MATCH) && !ElrsMayFly() && !ElrsChangeStep && !(ElrsCrsf::needsNoModel(k) && ElrsState.green) && !(ElrsCrsf::needsModel(k) && !(ElrsState.green && !ElrsState.silent))) { ElrsChange = k; ElrsChangeTo = place; ElrsChangeStep = 1; ElrsChangeResult = 0; ElrsChangeAskedMs = millis(); } } ElrsViewOpen();' \
+        or _norm(body('ElrsPickCancel') or '') != 'if (CurrentView == ELRSPICKVIEW) ElrsViewOpen();' or sorted(re.findall(r'\bElrsPickFor = ([^;]+);', _dn2)) != sorted(['255', '255', 'k', 'ELRS_PICK_NUMBER', 'which']) \
         or not _R551.endswith('char cmd[420]; uint16_t w = (uint16_t)snprintf(cmd, sizeof(cmd), "list.path=\\""); for (uint8_t n = 0; n <= ElrsCrsf::MEMORY_ID_MAX && w + 8 < sizeof(cmd); ++n) w += (uint16_t)snprintf(cmd + w, sizeof(cmd) - w, "%s%u", n ? "\\r\\n" : "", (unsigned)n); snprintf(cmd + w, sizeof(cmd) - w, "\\""); ElrsPickFor = ELRS_PICK_NUMBER; SendCommand((char *)"page ElrsPickView"); CurrentView = ELRSPICKVIEW; SendText((char *)"t0", (char *)"This model\'s number"); ElrsPageWhose(); SendCommand(cmd); SendValue((char *)"list", ElrsCrsf::modelIdOf(ElrsModelId));') \
-        or _dn2.count('page ElrsPickView') != 2 or 'constexpr uint8_t LISTEN_ID = 62, MEMORY_ID_MAX = 61;' not in BLOCK or len(re.findall(r'\bLISTEN_ID\b', _hn51)) != 1 or 'LISTEN_ID' in _dn2 or len(re.findall(r'\bMEMORY_ID_MAX\b', _dn2)) != 2 \
+        or 'return ElrsOn && ElrsWifiNumber && SafetyIsDefined() && !ElrsMayFly() && !MotorEnabled && !ElrsState.green && !ElrsChangeStep;' not in _dn2 or _dn2.count('ElrsWifiMay()') != 5 or _dn2.count('page ElrsPickView') != 4 or 'constexpr uint8_t LISTEN_ID = 62, MEMORY_ID_MAX = 61;' not in BLOCK or len(re.findall(r'\bLISTEN_ID\b', _hn51)) != 1 or 'LISTEN_ID' in _dn2 or len(re.findall(r'\bMEMORY_ID_MAX\b', _dn2)) != 2 \
         or len(re.findall(r'\bElrsModelId = ', _dn2)) != 1 or len(re.findall(r'buildModelId\(', _dn2)) != 1 or _dn2.count('ElrsCrsf::buildModelId(ElrsLinkId, f);') != 1 \
         or len(re.findall(r'buildParamWrite\(', _dn2)) != 1 or _dn2.count('ElrsTimer.begin(') != 1 or 'ElrsTimer.begin(ElrsSendIsr, ' not in _dn2 or _dn2.count('Serial6.begin(') != 1 or _dn2.count('Serial6.write(') != 1:
-    problems.append('ElrsCrsf.h: (TEST 51) THE PICKER HAS ITS TWO OLDER USES ONLY, held word for word (ElrsPickOk, ElrsPickCancel, the end of ElrsRow5Tapped): a setting of the module\'s, or this model\'s number - 0 to MEMORY_ID_MAX (61) offered and taken, nothing behind the numbers, so a list value of 62 or 63 changes nothing and begins nothing; the picker\'s page is opened in two places; LISTEN_ID is named in its own definition alone (no id 62 is built by name), an id frame is built in ONE place and carries the link\'s own number; a parameter of the module is written in ONE place (the page\'s change); the timer is given ElrsSendIsr alone, Serial6 is begun once and written once')
+    problems.append('ElrsCrsf.h: (TEST 51) THE PICKER HAS ITS TWO OLDER USES AND THE MODULE\'S WIFI (16 Dec 2026: asked and taken under ElrsWifiMay alone), held word for word (ElrsPickOk, ElrsPickCancel, the end of ElrsRow5Tapped): a setting of the module\'s, or this model\'s number - 0 to MEMORY_ID_MAX (61) offered and taken, nothing behind the numbers, so a list value of 62 or 63 changes nothing and begins nothing; the picker\'s page is opened in three places; LISTEN_ID is named in its own definition alone (no id 62 is built by name), an id frame is built in ONE place and carries the link\'s own number; a parameter of the module is written in ONE place (the page\'s change); the timer is given ElrsSendIsr alone, Serial6 is begun once and written once')
 else: print('PASS (TEST 51) the picker: its OK and its Cancel word for word - a setting of the module\'s, or this model\'s number 0 to 61 (62 stays refused: his modules hold a prepared set 62), and nothing behind the numbers; no id 62 by name (LISTEN_ID in its definition alone), an id frame in ONE place, the link\'s own number in it; ONE write of a module\'s parameter (the ELRS page\'s own change); one routine for the timer, one beginning of the line, one write to it')
 _VH51 = _norm(body('ElrsViewHint') or ''); _AP51 = _norm(body('ElrsAmsPoll') or '')
 if _norm(body('ElrsBarNow') or '') != 'if (!ElrsBarState) { const uint8_t stored = EEPROM.read(ELRS_BAR_ADDR); ElrsBarState = ElrsCrsf::barAtStart(stored, LastResetCause) ? 2 : 1; if (stored == ElrsCrsf::BAR_MARK && ElrsBarState == 1) { EEPROM.write(ELRS_BAR_ADDR, 0); if (EEPROM.read(ELRS_BAR_ADDR) == ElrsCrsf::BAR_MARK) { ElrsBarState = 2; ElrsBarStuck = true; } else ElrsBarEnded = true; } } return ElrsBarState == 2;' \
@@ -2021,7 +2035,7 @@ if _norm(body('ElrsBarNow') or '') != 'if (!ElrsBarState) { const uint8_t stored
         or '#define ELRS_BAR_ADDR 4201' not in drv or '#define OFF_REASON_ADDR 4200 // ' not in _fg or len(re.findall(r'EEPROM\.(?:write|read|update|put|get)\(\s*(?!OFF_REASON_ADDR)', _nc(_fg))) != 0 \
         or re.search(r'ElrsBar|BAR_MARK|EEPROM|LastResetCause', (body('ElrsLink') or '') + (body('ElrsService') or '') + (body('ElrsSendIsr') or '') + (body('ElrsBegin') or '') + (body('ElrsEnd') or '') + (body('ElrsLineOff') or '') + (body('ElrsConnected') or '') + (body('ElrsGivenUp') or '')) \
         or 'FLASHMEM __attribute__((noinline)) static bool ElrsBarNow()' not in drv or 'FLASHMEM __attribute__((noinline)) static void ElrsBarLook(uint32_t now)' not in drv \
-        or len(re.findall(r'\bElrsBarLook\(', _dn2)) != 2 or not _AP51.startswith('const uint32_t now = millis(); ElrsBarLook(now); ElrsFlightPoll(now); if (!ElrsAmsStep) { ElrsAmsLookToBegin(now); return; }') or sorted(re.findall(r'\bElrsBarSaid = ([^;]+);', _dn2)) != sorted(['false, ElrsBarFlip = false', 'true']) \
+        or len(re.findall(r'\bElrsBarLook\(', _dn2)) != 2 or not _AP51.startswith('const uint32_t now = millis(); ElrsBarLook(now); ElrsFlightPoll(now); ElrsWifiPageLook(); if (!ElrsAmsStep) { ElrsAmsLookToBegin(now); return; }') or sorted(re.findall(r'\bElrsBarSaid = ([^;]+);', _dn2)) != sorted(['false, ElrsBarFlip = false', 'true']) \
         or len(_BARLINE51) > 199 or len('Switch OFF and ON') >= 20 or len('ELRS: SWITCH OFF AND ON') > 24 \
         or any(t not in re.sub(r'\s+', ' ', _nc(BLOCK)) for t in ['constexpr uint8_t BAR_MARK = 0xA5;', 'constexpr bool barAtStart(uint8_t stored, uint32_t resetCause) { return stored == BAR_MARK && (resetCause & 1u) == 0; }', 'constexpr bool barBlocks(bool held, bool restartInFlight) { return held && !restartInFlight; }']) \
         or len(re.findall(r'\bbarBlocks\(', _dn2)) != 2 or 'const bool held = ElrsCrsf::barBlocks(ElrsBarNow(), FlightRestart && FlightRestartElrsId != 0);' not in _nc(body('ElrsPowerEarly') or '') \
@@ -2048,7 +2062,7 @@ if not re.search(r'SixBanks = false;[^\n]*\n#ifdef ELRS_TEST[^\n]*\n\s*ElrsModel
 # (16 Nov 2026, x3: the page "ELRS settings" has a Help button) HELP'S WAY BACK KEEPS THE PAGE: main.cpp sent every view from 90 up to the front
 # page (B43's "an unknown view"); the ELRS page is kept and drawn again from what the module says - test builds only, in front of that rule
 if not re.search(r'#ifdef ELRS_TEST[^\n]*\n\s*if \(CurrentView == ELRSVIEW\)\s*\{\s*ElrsViewBack\(\);\s*ClearText\(\);\s*return;\s*\}\s*#endif\s*\n\s*if \(CurrentView > 0 && CurrentView < 90\)', main) \
-        or main.count('ElrsViewBack();') != 1 or not re.search(r'void ElrsViewBack\(\)[^\n]*\n\{\s*if \(CurrentView != ELRSVIEW\)\s*return;\s*ElrsViewSig = 0;\s*ElrsViewShow\(\);\s*\}', hdr):
+        or main.count('ElrsViewBack();') != 1 or not re.search(r'void ElrsViewBack\(\)[^\n]*\n\{\s*if \(CurrentView != ELRSVIEW\)\s*return;\s*ElrsRedPage = ELRS_PAGE_SETTINGS;[^\n]*\n\s*if \(ElrsWifiOn && !ElrsMayFly\(\)\)\s*\{[^\n]*\n\s*ElrsViewOpen\(\);\s*return;\s*\}\s*ElrsPageWhose\(\);\s*ElrsViewSig = 0;\s*ElrsViewShow\(\);\s*\}', hdr):
     problems.append('main.cpp: Help\'s way back keeps the page "ELRS settings" (ElrsCrsf.h ElrsViewBack: drawn again, on that page only), test builds only, in front of the rule that keeps the pages below 90')
 if not re.search(r'#else\s*\n\s*if \(MaxRangeNarrow \|\| curves \|\| had2 \|\| size > a \|\| SixBanks \|\| ModelEditedEpoch != 0\)[^\n]*\n#endif', sdc) or not re.search(r'#else\s*\n\s*if \(SixBanks \|\| hadC7\)\s*\n\s*\{\s*\n\s*const uint8_t flags = SixBanks \? 1 : 0;\s*\n#endif', sdc): problems.append('SDcard.h: each #else must be the transmitter as it was')
 # ---- THE DRIVER ITSELF, RUN ON THE MAC (13 Nov 2026, after the review found what reading the text had not: with LDRC's
@@ -2377,7 +2391,8 @@ bool BatteryWarningShown = false;                                      // (x16: 
 static std::vector<uint32_t> textMs;                                  // (x16: the millisecond of each of texts - follows texts' own clears)
 static void noteText() { textMs.resize(texts.size()); textMs.back() = fakeMs; const std::string &t = texts.back(); dg(dgT, t.data(), t.size()); dg(dgT, &fakeMs, 4); ++dgTn;
     if (t.compare(0, 8, "Warning.") && t.compare(0, 8, "Warning=") && t.compare(0, 11, "vis Warning")) { dg(dgT2, t.data(), t.size()); dg(dgT2, &fakeMs, 4); ++dgT2n; } }
-void SendCommand(char *c) { texts.emplace_back(c); noteText(); }
+static bool pageWaits = false; void DelayWithDog(uint32_t);   // (16 Dec 2026, the second review: Nextion.h's SendCommand waits SCREENCHANGEWAIT at a page command, the link's service running - played where a scene asks for it)
+void SendCommand(char *c) { texts.emplace_back(c); noteText(); if (pageWaits && !strncmp(c, "page ", 5)) DelayWithDog(20); }
 void BuildNextionCommand(char *c) { texts.emplace_back(c); noteText(); }  // (x5: the Telemetry page's batch - each command noted, as SendCommand's)
 void SendText(char *box, char *w) { texts.emplace_back(std::string(box) + "=" + w); noteText(); }
 void SendValue(char *box, int v) { texts.emplace_back(std::string(box) + "=" + std::to_string(v)); noteText(); }
@@ -2620,9 +2635,21 @@ static void moduleSet(unsigned n, unsigned v) {
     d[(size_t)valueAt(d)] = (uint8_t)v;
     truthNote();
 }
+// (16 Dec 2026) ITS OWN WIFI, as 3.6.4 and 4.1.0 have it (handleWifiBle; CRSFEndpoint.cpp / lua.cpp; tx_main.cpp loop; checkRebootTime): "Enable WiFi" is number 18
+// of its list, a command. Written 1 with no model connected: it SAYS step 2 once, by itself, then its radio stops; its timing frames and its list go on - AND A READING
+// OF THE COMMAND PUTS THE STEP BACK TO 0 FIRST. With a model: it says step 3, nothing done. Written 5: it says 0, and restarts 400 ms later if the WiFi was on -
+// but never while a setting waits to be saved. In its WiFi it sends no link statistics.
+static const unsigned WIFI_N = 18; static bool moduleWifi = false, moduleWifiRefuses = false, moduleCommitOwed = false, moduleThinksModel = false; static int moduleWifiStarts = 0, moduleWifiStops = 0, moduleWifiAsks = 0, moduleWifiSays = 0, moduleWifiLoseSays = 0, moduleWifiLoseAsks = 0; static uint32_t moduleWifiRebootMs = 0, moduleWifiQuietUntil = 0;
+static std::vector<uint8_t> modulePiece(unsigned n, unsigned c);
+static void moduleWifiStep(uint8_t step) { std::vector<uint8_t> &d = PDATA[WIFI_N - 1]; size_t at = 2; while (d[at]) ++at; d[at + 1] = step; }
+static void moduleWifiSay(uint8_t step) { moduleWifiStep(step); ++moduleWifiSays; if (moduleWifiLoseSays > 0) { --moduleWifiLoseSays; return; } moduleDue.push_back({fakeMs + 4, modulePiece(WIFI_N, 0)}); }
 static void moduleWrite(unsigned n, unsigned v) {
     ++moduleWrites; lastWriteNumber = (int)n; lastWriteValue = (int)v;
-    if (n < 1 || n > PDATA.size() || PVAL_AT[n - 1] < 0) { ++moduleOddWrites; return; }
+    if (n == WIFI_N) { ++moduleWifiAsks; if (moduleWifiRefuses) return; if (moduleWifiLoseAsks > 0) { --moduleWifiLoseAsks; return; }
+        if (v == 1) { if (modelHeard || moduleThinksModel) { moduleWifiSay(3); return; } moduleWifiSay(2); if (!moduleWifi) { moduleWifi = true; ++moduleWifiStarts; moduleWifiQuietUntil = fakeMs + 900; } }
+        else if (v == 5) { moduleWifiSay(0); if (moduleWifi && !moduleCommitOwed && !moduleWifiRebootMs) { ++moduleWifiStops; moduleWifiRebootMs = fakeMs + 400; } }
+        else ++moduleOddWrites;
+        return; }
     std::vector<uint8_t> &d = PDATA[n - 1];
     int at = 2; while (d[(size_t)at]) ++at; ++at; while (d[(size_t)at]) ++at; ++at;     // past its name and its choices: its value (the switch modes' list changes with the rate's family)
     if (moduleKeepsNext || v > d[(size_t)at + 2]) { moduleKeepsNext = false; ++moduleKept; return; }
@@ -2711,7 +2738,7 @@ static std::vector<uint8_t> moduleTiming() {                           // its ti
     return f;
 }
 static uint32_t moduleTlmMs = 0, moduleDoorMs = 0; static int moduleDenom = 128; static long moduleDoors = 0; static bool moduleBehind = false; static std::vector<std::vector<uint8_t>> moduleHeld;   // (2.1a: the door, and "only behind a frame of ours" - the rules are with moduleLostMs, below)
-static void moduleForget() { moduleQueued = -2; moduleWritePendingN = -1; moduleVotes = 0; moduleSerial = moduleConnected = moduleOnAir = moduleGotChannels = moduleInfoOwed = false; moduleGood = 0; moduleDue.clear(); huntState = HUNT_INIT; moduleTurned = abEnabled = false; abEdges = 0; moduleTlmMs = 0; moduleHeld.clear(); }
+static void moduleForget() { if (moduleWifi) { moduleWifi = false; moduleWifiStep(0); } moduleWifiRebootMs = 0; moduleQueued = -2; moduleWritePendingN = -1; moduleVotes = 0; moduleSerial = moduleConnected = moduleOnAir = moduleGotChannels = moduleInfoOwed = false; moduleGood = 0; moduleDue.clear(); huntState = HUNT_INIT; moduleTurned = abEnabled = false; abEdges = 0; moduleTlmMs = 0; moduleHeld.clear(); }
 // (x10 + x11, 18 Nov 2026) THE MODULE RESTARTS BY ITSELF (the review's A1 and O3: its supply for a moment, its own watchdog, a save on its own WiFi page):
 // pin 10 is not touched and its power stands, but all it knew goes (as above), and for bootMs it is deaf and dumb - it reads nothing, not even a vote; then it
 // votes as at its start, connects on our next good frame, and waits its 2.5 s for a model id. A scene may bring it back in another switch mode (PDATA).
@@ -2866,6 +2893,7 @@ static void moduleStep() {
             const unsigned n = f[5], c = f[6];
             if (!takes || moduleDeaf || (moduleDropNth && moduleReads % moduleDropNth == 0) || (moduleDeafTo && n == moduleDeafTo)) continue;
             if (moduleDropNext > 0) { --moduleDropNext; continue; }   // (TEST 49, M11: the next so many requests for a row are lost on the wire)
+            if (n == WIFI_N && c == 0) moduleWifiStep(0);   // ("on first chunk of a command, reset the step")
             if (n >= 1 && n <= PDATA.size() && c < modulePieces(n)) { ++moduleAnswered; if (moduleBehind) moduleHeld.push_back(modulePiece(n, c)); else moduleDue.push_back({fakeMs + moduleDelayMs, modulePiece(n, c)}); }
         }
     }
@@ -2890,7 +2918,7 @@ static uint32_t moduleRatePktUs() { static const uint32_t us[10] = {20000, 10000
 static bool moduleMav() { const std::vector<uint8_t> &d = PDATA[3]; return d[(size_t)valueAt(d)] == 1; }                    // (S2) "Link Mode" of the number it is on: MAVLink
 static bool moduleFresh() { return !moduleGotChannels || fakeMs - moduleRcMs <= 1000; }                                     // it has channels it may send (or never had any: "bench testing")
 static bool moduleSends() { return moduleHasPower && moduleConnected && moduleOnAir && (moduleFresh() || moduleMav()); }
-static bool moduleRadiates() { return moduleOnAir && (!moduleStage2 || moduleFresh() || moduleMav()); }
+static bool moduleRadiates() { return moduleOnAir && !moduleWifi && (!moduleStage2 || moduleFresh() || moduleMav()); }
 static void airBook() {                                                // (stage 2.0) the book's millisecond: once each, behind the module's own step
     if (fakeMs == airLastMs || !moduleSends()) return;
     if (modelHeard) moduleTlmMs = fakeMs ? fakeMs : 1;   // (2.1a) a model is there to answer what its radio sends: its last telemetry packet is no older than this
@@ -2908,6 +2936,8 @@ static uint32_t rawAirMs = 0; static bool rawAirEver = false;   // (x13b: the ra
 static bool rawAirNow() { return safetyDefined ? (!SafetyON || MotorEnabled) : MotorEnabled; }
 static bool rawMayFly() { return rawAirNow() || (safetyDefined && rawAirEver && fakeMs - rawAirMs < 1500); }   // (x13's 1.5 s is a safety switch's rule: with none, the motor switch now)
 static void tick1ms() {
+    if (moduleWifi && (int32_t)(moduleWifiQuietUntil - fakeMs) > 0 && (int32_t)(moduleWifiQuietUntil - fakeMs) < 850) moduleDue.clear();   // (its WiFi starting, or a long hold-up of it: no word)
+    if (moduleWifiRebootMs && (int32_t)(fakeMs - moduleWifiRebootMs) >= 0) { moduleWifiRebootMs = 0; moduleRestartsItself(300); }
     if (tickHook) tickHook();
     if (restHook) restHook();
     ++fakeMs; nowUs += 1000;
@@ -5731,6 +5761,132 @@ static void x19Play() {
            xW(fails0), x19Passes, x19FreeWrong, x19LiveWrong, x19IdsInAirOther, moduleMatchWritesNoModel - mw0, moduleBadNumbers - bad0);
 }
 
+// ---- (16 Dec 2026) THE MODULE'S WIFI, FROM THE PAGE: asked with its warning, written once and only on the ground with no model; the front page says it; stopped the
+// same way; a model cannot be heard meanwhile; everything comes back behind it. And every way it must NOT be written.
+static void xWifiPlay() {
+    const int fails0 = fails; pageWaits = true; moduleWifiRefuses = moduleCommitOwed = moduleThinksModel = false; moduleWifiLoseSays = moduleWifiLoseAsks = 0;
+    safetyDefined = true; SafetyON = true; airborne = false; motorSwitchOn = false; FlightRestart = FlightRestartElrsCarried = false; FlightRestartElrsId = 0;
+    auto has = [&](const char *c) { for (auto &t : texts) if (t == c) return true; return false; };
+    auto logged = [&](size_t from, const char *w) { int n = 0; for (size_t k = from; k < logLines.size(); ++k) if (logLines[k].find(w) != std::string::npos) ++n; return n; };
+    auto quiet = [&]() { return moduleWifiAsks; };
+    const char *const FREE = "LockDownRadioControl V2"; const char *NOCLEAR = "Not sure it started. If you cannot join, tap End WiFi now."; const char *STILLON = "Still on. Let any update finish, then try again or switch off.";
+    // (17 Dec 2026) THE RED PAGE: the last page command sent is its own, its title and its line; and gone again
+    auto lastPage = [&]() { for (size_t k = texts.size(); k-- > 0;) if (texts[k].rfind("page ", 0) == 0) return texts[k]; return std::string(); };
+    auto END = [&]() { ElrsWifiEndTapped(); CHECK(CurrentView == ELRSPICKVIEW); ElrsPickOk(); };
+    auto red = [&]() { return ElrsRedPage == ELRS_PAGE_RED && CurrentView == ELRSVIEW && lastPage() == "page ElrsWifiView" && x19Last("t0") == "ELRS module WiFi is on"; };
+    // (a) a model connected: refused and said, nothing asked
+    CHECK(x19Link(0, 4, 3, true) && freeNow()); x19Open(); texts.clear(); int a0 = quiet();
+    CHECK(ElrsWifiNumber == WIFI_N && !ElrsWifiOn); ElrsWifiTapped(); run(6000);
+    CHECK(CurrentView == ELRSVIEW && x19Last("hint") == "Module WiFi: switch the model off first." && quiet() == a0 && ElrsState.green);
+    // (b) the model gone: the question with its warning; Cancel does nothing
+    modelHeard = false; run(8000); CHECK(!ElrsState.green); texts.clear(); ElrsWifiTapped();
+    CHECK(CurrentView == ELRSPICKVIEW && has("page ElrsPickView") && has("vis list,0") && has("vis warn,1") && x19Last("t0") == "Start the module's WiFi?" && x19Last("warn").find("SAFETY ON, MODEL OFF") != std::string::npos);
+    ElrsPickCancel(); run(6000); CHECK(CurrentView == ELRSVIEW && quiet() == a0);
+    // (c) the safety put off while the question stands: OK writes nothing, then or later
+    ElrsWifiTapped(); SafetyON = false; airborne = true; run(50); ElrsPickOk(); run(3000); CHECK(quiet() == a0 && !ElrsChangeStep && CurrentView == ELRSVIEW);
+    ElrsWifiTapped(); CHECK(CurrentView == ELRSVIEW); run(200); CHECK(x19Last("hint") == "Safety on first: nothing is changed while the model may fly."); SafetyON = true; airborne = false; run(6000); CHECK(quiet() == a0);
+    // (d) ... and put off in the moment behind OK, before the frame has gone or behind it: at most the one frame
+    // (e) a model that comes while the question stands: nothing written
+    ElrsWifiTapped(); CHECK(CurrentView == ELRSPICKVIEW); modelHeard = true; { int g = 0; while (!ElrsState.green && ++g < 20000) pass(); } CHECK(ElrsState.green); ElrsPickOk(); run(3000);
+    CHECK(quiet() == a0 && x19Last("hint") == "Module WiFi: switch the model off first."); modelHeard = false; run(8000);
+    // (f) OK: one write, the module's own word read back, the page and the front page say so - and the model is not heard while it lasts
+    { const size_t l0 = logLines.size(); ElrsWifiTapped(); ElrsPickOk(); ElrsPickOk(); CHECK(ElrsChangeStep == 1 && CurrentView == ELRSVIEW); run(400); x19Rest(30000); run(1200);
+      CHECK(quiet() == a0 + 1 && lastWriteNumber == (int)WIFI_N && lastWriteValue == 1 && moduleWifi && moduleWifiStarts >= 1 && ElrsWifiOn && red() && x19Last("hint") == "" && logged(l0, "WiFi asked ON: the module says it runs") == 1);
+      EndElrsView(); CurrentView = FRONTVIEW; texts.clear(); run(2500);
+      CHECK(x19Last("Connected") == "Module WiFi on" && x19Last("Title") == "ELRS MODULE WIFI IS ON");
+      modelHeard = true; const int r0 = moduleReads; const size_t l1 = logLines.size(); run(20000); CHECK(!ElrsState.green && !LedWasGreen && moduleReads - r0 < 200 && logLines.size() - l1 < 40); modelHeard = false;   // (not heard; the list is not read round and round)
+      CHECK(x19Last("Connected") == "Module WiFi on"); }
+    // (g) another page, and the front page again: still said. Stopped by the same button: one write (5), the module restarts, the words go, the model connects and the throttle is free
+    { x19Open(); CHECK(red()); ElrsWifiTapped(); CHECK(CurrentView == ELRSVIEW && red()); const size_t l0 = logLines.size(); { const int q = quiet(); ElrsWifiEndTapped(); CHECK(CurrentView == ELRSPICKVIEW && x19Last("t0") == "End the module's WiFi?" && x19Last("warn").find("update still running") != std::string::npos); run(3000); ElrsPickCancel(); run(1500); CHECK(red() && quiet() == q && !ElrsChangeStep);   // (touched by mistake: Cancel, the red page again, nothing asked)
+        ElrsWifiEndTapped(); texts.clear(); ElrsWifiQuestion(); CHECK(has("vis list,0") && has("vis warn,1") && x19Last("t0") == "End the module's WiFi?"); }   // (the screen woken: the question said again)
+      texts.clear(); ElrsPickOk(); ElrsPickOk(); CHECK(ElrsRedPage == ELRS_PAGE_ENDING && CurrentView == ELRSVIEW && has("vis b1,0") && has("vis b3,0") && x19Last("warn").find("Ending the WiFi") == 0); run(400); x19Rest(60000); run(1200);
+      CHECK(quiet() == a0 + 2 && lastWriteValue == 5 && !moduleWifi && moduleWifiStops == 1 && !ElrsWifiOn && logged(l0, "WiFi asked OFF: it has restarted") == 1 && !has("page ElrsWifiView") && !has("warn=Put the safety on.") && !ElrsRedPage && lastPage() == "page ElrsView" && x19Last("hint") == "The module's WiFi is off."); { const int q = quiet(); ElrsWifiEndTapped(); run(1000); CHECK(quiet() == q && lastPage() == "page ElrsView"); }   // (a late tap starts nothing)
+      EndElrsView(); CurrentView = FRONTVIEW; texts.clear(); run(3000); CHECK(x19Last("Title") == "LockDownRadioControl V2" && !ElrsWifiWord);
+      modelHeard = true; int g = 0; while (!(LedWasGreen && freeNow()) && ++g < 60000) pass(); CHECK(LedWasGreen && freeNow()); modelHeard = false; run(8000); }
+    auto start = [&]() { x19Open(); ElrsWifiTapped(); CHECK(CurrentView == ELRSPICKVIEW && x19Last("t0") == "Start the module's WiFi?"); ElrsPickOk(); run(400); x19Rest(30000); run(4000); CHECK(ElrsWifiOn && moduleWifi); };
+    auto front = [&]() { EndElrsView(); CurrentView = FRONTVIEW; run(2500); };
+    // (g2) THE LIST READ AGAIN AND AGAIN MEANWHILE (it says step 0: the review's finding 1): still on, "Stop" still offered; the rows and the number are not to be touched
+    { start(); for (int k = 0; k < 3; ++k) { front(); CHECK(ElrsWifiWord && x19Last("Connected") == "Module WiFi on"); x19Open(); CHECK(ElrsWifiOn && red()); }
+      const int w0 = moduleWrites; ElrsRow1Tapped(); CHECK(CurrentView == ELRSVIEW); ElrsRow5Tapped(); CHECK(CurrentView == ELRSVIEW && moduleWrites == w0);
+      // ... a setting waits to be saved: "stop" is answered and NOT done - no restart, so never called over
+      moduleCommitOwed = true; END(); run(17000); CHECK(red()); CHECK(ElrsWifiOn && moduleWifi && !ElrsChangeStep && x19Last("hint") == STILLON);
+      moduleCommitOwed = false; END(); run(400); x19Rest(60000); run(2000); CHECK(!ElrsWifiOn && !moduleWifi && !ElrsRedPage); front(); CHECK(x19Last("Title") == FREE); }
+    // (h) ended by the module itself (its own page saved and restarted it): a module that sends its figures always (4.x) or is silent for long: found out, the words go
+    for (int four = 0; four < 2; ++four) { const bool was4 = module4x; module4x = four != 0; start(); front(); CHECK(ElrsWifiWord); const int q = quiet(); moduleRestartsItself(four ? 600 : 2600); run(20000);
+      CHECK(!ElrsWifiOn && !ElrsWifiWord && quiet() == q && x19Last("Title") == FREE); module4x = was4; }
+    // (h2) ... and by a short restart of a 3.x module, that nothing gives away: the words stand until a model connects
+    { const bool was4 = module4x; module4x = false; start(); front(); moduleRestartsItself(300); run(10000); modelHeard = true; int g = 0; while (!(LedWasGreen && freeNow()) && ++g < 60000) pass(); run(2500); CHECK(!ElrsWifiOn && !ElrsWifiWord && LedWasGreen); modelHeard = false; run(8000); module4x = was4; }
+    // (i) another memory, an LDRC one: the words do not outlive the line
+    { x19Open(); run(2000); start(); front(); CHECK(ElrsWifiWord);
+      ElrsModel = false; run(1500); CHECK(!ElrsOn && !ElrsWifiOn && !ElrsWifiWord && !ElrsWifiNumber && x19Last("Title") == FREE); }
+    // (j) nobody answers: asked three times, then TAKEN TO BE ON (it may have heard) - until there is proof; (k) the answers lost, the WiFi on: the same words, and it can be stopped; one asking lost: asked again
+    { CHECK(x19Link(0, 4, 3, false)); x19Open(); moduleWifiRefuses = true; const int q = quiet(); const size_t l0 = logLines.size(); ElrsWifiTapped(); ElrsPickOk(); run(6000);
+      CHECK(quiet() == q + 3 && ElrsWifiOn && !moduleWifi && logged(l0, "asked ON: NO ANSWER") == 1 && x19Last("hint") == NOCLEAR); moduleWifiRefuses = false;
+      modelHeard = true; { int g = 0; while (!ElrsState.green && ++g < 30000) pass(); } run(50); CHECK(!ElrsWifiOn); modelHeard = false; run(8000); EndElrsView(); }
+    { CHECK(x19Link(0, 4, 3, false)); x19Open(); moduleWifiLoseSays = 3; const int q = quiet(); ElrsWifiTapped(); ElrsPickOk(); run(8000); CHECK(quiet() >= q + 1 && quiet() <= q + 3 && ElrsWifiOn && moduleWifi);
+      x19Rest(30000); moduleWifiLoseSays = 1; CHECK(red()); END(); run(400); x19Rest(60000); run(2000); CHECK(!ElrsWifiOn && !moduleWifi); EndElrsView(); }
+    { CHECK(x19Link(0, 4, 3, false)); x19Open(); moduleWifiLoseAsks = 1; const int q = quiet(); ElrsWifiTapped(); ElrsPickOk(); run(400); x19Rest(30000); run(4000); CHECK(quiet() == q + 2 && ElrsWifiOn && moduleWifi && red());
+      moduleRestartsItself(2600); run(9000); CHECK(!ElrsWifiOn); EndElrsView(); }
+    // (k2) a model the module counts and we do not: it only asks "are you sure?" - never confirmed
+    { CHECK(x19Link(0, 4, 3, false)); x19Open(); moduleThinksModel = true; const int q = quiet(), o = moduleOddWrites; ElrsWifiTapped(); ElrsPickOk(); run(6000); CHECK(quiet() == q + 1 && moduleOddWrites == o && !ElrsWifiOn && !moduleWifi && x19Last("hint") == "The module did not start its WiFi."); moduleThinksModel = false; EndElrsView(); }
+    // (k3) NO SAFETY SWITCH (the review's finding 2: a glider, its motor switch never on, its telemetry lost for two seconds): never asked, never written
+    { CHECK(x19Link(0, 4, 3, true)); safetyDefined = false; x19Open(); modelHeard = false; run(2600); const int q = quiet(); CHECK(!ElrsState.green); ElrsWifiTapped(); run(1000); CHECK(CurrentView == ELRSVIEW && quiet() == q && !moduleWifi && x19Last("hint") == "Module WiFi: only with a safety switch, and it on.");
+      safetyDefined = true; run(8000); ElrsWifiTapped(); CHECK(CurrentView == ELRSPICKVIEW); safetyDefined = false; ElrsPickOk(); run(3000); CHECK(quiet() == q); safetyDefined = true; run(4000); EndElrsView(); }
+    // (k4) the module restarted while the question stood: not written by a number of before (its list is read first); (k5) the page left before it was written: never written
+    { CHECK(x19Link(0, 4, 3, false)); x19Open(); const int q = quiet(); ElrsWifiTapped(); CHECK(CurrentView == ELRSPICKVIEW); moduleRestartsItself(800); run(1300); CHECK(ElrsWifiNumber == 0); ElrsPickOk(); run(3000); CHECK(quiet() == q && !moduleWifi); x19Rest(30000); run(500); CHECK(ElrsWifiNumber == WIFI_N);
+      ElrsWifiTapped(); CHECK(CurrentView == ELRSPICKVIEW); ElrsPickOk(); CHECK(ElrsChangeStep == 1); EndElrsView(); CurrentView = FRONTVIEW; run(8000); CHECK(quiet() == q && !ElrsWifiOn && !ElrsChangeStep); }
+    // (l) the safety off at every millisecond behind OK: at most one write, never one with the safety off for longer than a frame of ours lies in its place
+    int wifiSeen = 0, wifiNot = 0;
+    for (int at = 0; at < 60; ++at) {
+      CHECK(x19Link(0, 4, 3, false)); x19Open(); const int q = quiet(); ElrsWifiTapped(); ElrsPickOk(); run(at); SafetyON = false; airborne = true; const int q1 = quiet(); run(12); const int q2 = quiet(); run(3000);
+      CHECK(q1 - q <= 1 && quiet() == q2 && q2 - q <= 1 && ElrsWifiOn == moduleWifi); SafetyON = true; airborne = false; run(4500); CHECK(quiet() - q <= 1 && ElrsWifiOn == moduleWifi); if (moduleWifi) ++wifiSeen; else ++wifiNot; EndElrsView(); }
+    CHECK(wifiSeen > 0 && wifiNot > 0);   // (both happened: the frame taken back, and the frame gone)
+    // (r) (17 Dec 2026) THE RED PAGE: it opens from the main loop by itself; with the safety off "End WiFi now" writes nothing, and the page is never changed
+    //     while the model may fly; a WiFi that ends by itself brings the settings back; Help's way back and the screen's waking (ElrsViewBack) bring it back
+    { CHECK(x19Link(0, 4, 3, false)); start(); CHECK(red()); const int q = quiet();
+      SafetyON = false; airborne = true; run(1200); CHECK(x19Last("hint") == "Put the safety on first."); ElrsWifiEndTapped(); run(1500); CHECK(quiet() == q && ElrsWifiOn && red());
+      SafetyON = true; airborne = false; run(6000); CHECK(red() && x19Last("hint") == "");
+      texts.clear(); ElrsViewBack(); CHECK(red());
+      CurrentView = 200; texts.clear(); run(2500); CHECK(lastPage().empty()); CurrentView = ELRSVIEW; ElrsViewBack(); CHECK(red());
+      SafetyON = false; airborne = true; run(200); texts.clear(); ElrsWifiOn = false; run(2500); CHECK(lastPage().empty() && ElrsRedPage && x19Last("t0") == "ELRS module WiFi is off" && x19Last("hint") == "Put the safety on.");
+      SafetyON = true; airborne = false; run(6000); CHECK(!ElrsRedPage && lastPage() == "page ElrsView"); ElrsWifiOn = true; run(50); CHECK(red());
+      const bool was4 = module4x; module4x = true; moduleRestartsItself(600); run(12000); CHECK(!ElrsWifiOn && !ElrsRedPage && lastPage() == "page ElrsView" && x19Last("hint") == "The module's WiFi is off."); module4x = was4; EndElrsView(); }
+    // (r2) (the red page's review) the command's number lost behind a silence and not read again: the tap is refused once, reads the list, and the next one ends it;
+    //      the safety put off behind the start, before the answer: never "switch off"; waking with the safety off: no page command until it is on again
+    { CHECK(x19Link(0, 4, 3, false)); start(); x19Rest(30000); run(1000); ElrsWifiNumber = 0; ElrsListWanted = false; run(3000); CHECK(ElrsWifiNumber == 0 && red()); const int q = quiet();
+      ElrsWifiEndTapped(); CHECK(quiet() == q && x19Last("hint") == "Reading the module: try again in a moment."); run(400); x19Rest(60000); run(1500); CHECK(ElrsWifiNumber == WIFI_N && ElrsWifiOn);
+      SafetyON = false; airborne = true; run(200); texts.clear(); ElrsViewBack(); run(1500); CHECK(lastPage().empty() && !ElrsRedPage); SafetyON = true; airborne = false; run(6000); CHECK(red()); x19Rest(30000); run(1000);
+      END(); run(400); x19Rest(60000); run(2000); CHECK(quiet() == q + 1 && !ElrsWifiOn && !moduleWifi && !ElrsRedPage); EndElrsView(); }
+    // (s) the question to end it stands, and: the WiFi ends by itself (the settings page, nothing asked); the safety goes off (nothing asked, then or later)
+    { CHECK(x19Link(0, 4, 3, false)); const bool was4 = module4x; module4x = true; start(); const int q = quiet(); ElrsWifiEndTapped(); CHECK(CurrentView == ELRSPICKVIEW); moduleRestartsItself(600); run(12000); CHECK(!ElrsWifiOn && CurrentView == ELRSPICKVIEW);
+      ElrsPickOk(); run(1500); CHECK(quiet() == q && !ElrsRedPage && lastPage() == "page ElrsView" && x19Last("hint") == "The module's WiFi is off."); module4x = was4; EndElrsView();
+      CHECK(x19Link(0, 4, 3, false)); start(); const int q2 = quiet(); ElrsWifiEndTapped(); SafetyON = false; airborne = true; run(50); ElrsPickOk(); run(3000); CHECK(quiet() == q2 && ElrsWifiOn && red() && x19Last("hint") == "Put the safety on first."); SafetyON = true; airborne = false; run(6000); CHECK(quiet() == q2 && red()); x19Rest(30000); run(1000);
+      END(); run(400); x19Rest(60000); run(2000); CHECK(!ElrsWifiOn); EndElrsView(); }
+    // (t) while it is being ended: the screen woken (the box again, not the red page); the safety put off (no page command; on again: whatever is so), and one not done: the red page, "Still on"
+    { CHECK(x19Link(0, 4, 3, false)); start(); moduleCommitOwed = true; END(); run(600); CHECK(ElrsRedPage == ELRS_PAGE_ENDING); texts.clear(); ElrsViewBack(); CHECK(ElrsRedPage == ELRS_PAGE_ENDING && lastPage() == "page ElrsPickView" && has("vis b3,0") && x19Last("warn").find("Ending the WiFi") == 0);
+      run(17000); CHECK(red() && x19Last("hint") == STILLON); x19Rest(30000); run(1000);
+      END(); run(300); texts.clear(); SafetyON = false; airborne = true; run(1500); CHECK(lastPage().empty() && x19Last("warn") == "Put the safety on first."); SafetyON = true; airborne = false; run(6000); CHECK(red()); x19Rest(30000); run(1000);
+      moduleCommitOwed = false; END(); run(400); x19Rest(60000); run(2000); CHECK(!ElrsWifiOn && !ElrsRedPage); EndElrsView(); }
+    // (m) not from another page, nor without a link
+    { CurrentView = FRONTVIEW; const int q = quiet(); ElrsWifiTapped(); run(1000); CHECK(CurrentView == FRONTVIEW && quiet() == q); xAway(); CurrentView = ELRSVIEW; ElrsWifiTapped(); run(1000); CHECK(CurrentView == ELRSVIEW && quiet() == q); CurrentView = FRONTVIEW; }
+    // (n) (the second review) one answer or one asking lost, and the safety put off at any moment behind OK, a flight, the safety on again with the page still open: nothing written after the safety moved; and the words are right in the end
+    for (int lost = 0; lost < 3; ++lost) for (int at = 0; at < 1800; at += 60) {
+      CHECK(x19Link(0, 4, 3, false)); x19Open(); if (lost == 1) moduleWifiLoseAsks = 1; if (lost == 2) moduleWifiLoseSays = 1; const bool was4 = module4x; module4x = true;
+      ElrsWifiTapped(); ElrsPickOk(); run(at); SafetyON = false; airborne = true; run(30); const int q = quiet(); run(6000); SafetyON = true; airborne = false; run(16000);
+      CHECK(quiet() == q && !ElrsChangeStep && ElrsWifiOn == moduleWifi); moduleWifiLoseSays = moduleWifiLoseAsks = 0; module4x = was4; EndElrsView(); }
+    // (o) a 4.x module held up for 2.5 s (an update being written), and a "stop" it does not do with a hold-up behind it: STILL ON, both times; then really stopped
+    // (p) (the third review) a version not read is taken for a 4: 2.5 s of silence clears nothing; 31 s of it do, whatever the version
+    { CHECK(x19Link(0, 4, 3, false)); x19Open(); ElrsWifiTapped(); ElrsPickOk(); run(400); x19Rest(30000); run(4000); CHECK(ElrsWifiOn && moduleWifi); x19Rest(30000); run(1000); ElrsModuleVersion[0] = 0;
+      for (int hold = 0; hold < 3; ++hold) { moduleWifiQuietUntil = fakeMs + 840; run(840); } CHECK(ElrsWifiOn); for (int hold = 0; hold < 36; ++hold) { moduleWifiQuietUntil = fakeMs + 840; run(840); } CHECK(!ElrsWifiOn); moduleRestartsItself(600); run(9000); EndElrsView(); }
+    { const bool was4 = module4x; module4x = true; const std::vector<uint8_t> v0 = PDATA[22]; { int n = 0; for (size_t i = 0; i + 4 < PDATA[22].size(); ++i) if (!memcmp(&PDATA[22][i], "3.6.4", 5)) { memcpy(&PDATA[22][i], "4.1.0", 5); ++n; } CHECK(n == 1); }
+      CHECK(x19Link(0, 4, 3, false)); x19Open(); CHECK(!strncmp(ElrsModuleVersion, "4.1.0", 5)); ElrsWifiTapped(); ElrsPickOk(); run(4500); CHECK(ElrsWifiOn && moduleWifi); x19Rest(30000);
+      for (int hold = 0; hold < 4; ++hold) { moduleWifiQuietUntil = fakeMs + 840; run(840); } run(3000); CHECK(ElrsWifiOn && moduleWifi);
+      x19Rest(30000); run(1000); moduleCommitOwed = true; CHECK(red()); END(); run(600); moduleWifiQuietUntil = fakeMs + 600; run(1500); CHECK(ElrsWifiOn && moduleWifi); run(16000); CHECK(ElrsWifiOn && !ElrsChangeStep);
+      moduleCommitOwed = false; x19Rest(30000); run(1000); END(); run(400); x19Rest(60000); run(3000); CHECK(!ElrsWifiOn && !moduleWifi); module4x = was4; PDATA[22] = v0; EndElrsView(); }
+    pageWaits = false;
+    xAway();
+    printf("%s (16 Dec 2026) THE MODULE'S WIFI from the page: the question with its warning (no box that waits); written once, on the ground, with no model - never with the safety off, a model connected, from another page or by a second OK; the module's own word read back and said on the page and the front page; no model heard meanwhile, the list not read round and round; stopped by the same button, or by the module's own restart, or with the line: the words go, the model connects, the throttle free again; the list, read meanwhile, says nothing of it and changes nothing; no safety switch: never; a module restarted, the page left: not written; no answer: asked three times, then taken to be on until there is proof\n", fails == fails0 ? "PASS" : "FAIL");
+}
 // ---- (x20, 21 Nov 2026) THE DONGLE, FOUND AND PAIRED FROM THE PAGE. The screen and the dongle are a scene's here (PipeState, pipeAnswers); what is asked:
 // the first tap asks the screen for THE NEAREST bridge ("ldrcpipe on", no address) and nothing else; joined, ONE request for its state; its name and
 // address read; NOTHING IS KEPT until the row is tapped again; then the address is the model's stored Model ID, byte for byte in the order "ldrcpipe on"
@@ -8065,7 +8221,7 @@ int main() {
         StartElrsView();
         CHECK(CurrentView == ELRSVIEW && optionsRead == read0 + 1 && modelsSaved == saved0 + 1 && sent("page ElrsView"));
         CHECK(last("tn0") == "250Hz" && last("tn1") == "Std (1:64)" && last("tn2") == "Wide" && last("tn3") == (playMaxPower == 2 ? "50 mW" : playMaxPower == 3 ? "100 mW" : "?") && last("t9") == "RM Ranger Nano" && last("t11") == "Model number 0" && last("tn5") == "0" && last("tn4") == "Off (ID: 0)" && last("hint") == HELD);   // (x19: whose settings - this model NUMBER's; the number's own row, and "Model Match" as the module says it)
-        CHECK(last("ver") == "ExpressLRS 3.6.4 CE_2400" && !strcmp(ElrsModuleVersion, "3.6.4 CE_2400"));   // (x4: the module's software, from its own list - setting 23 of the play's module)
+        CHECK(last("ver") == "ELRS 3.6.4 CE_2400" && !strcmp(ElrsModuleVersion, "3.6.4 CE_2400"));   // (x4: the module's software, from its own list - setting 23 of the play's module)
         // ... and as it opens the list is read once more, quietly (the module may have been changed elsewhere): nothing changed, nothing drawn again
         { const size_t n0 = texts.size(), g0 = logLines.size(); run(3000); CHECK(texts.size() == n0 && moduleReads - reads0 == pieces && count(g0, "ELRS: setting") == 0 && count(g0, "module's settings:") == 0); }
         // THE HOLD ITSELF: a model connected, the safety off, the motor switch ON - and every frame still says "motor off", the front
@@ -9644,6 +9800,7 @@ int main() {
 #endif
     x19Play();                                           // (x19, 21 Nov 2026: the model's number - elrs_tx18/x19block.cpp)
     x20Play();                                           // (x20, 21 Nov 2026: the dongle found and paired from the page - elrs_tx19/x20block.cpp)
+    xWifiPlay();                                         // (16 Dec 2026: the button "Module WiFi")
     x21Play();                                           // (x21, 21 Nov 2026: the wrong model number, said - elrs_tx20/x21block.cpp)
     if (!getenv("NOAMSPLAY")) amsPlay();                 // (AMS for ELRS models, 24 Nov 2026: the search - elrs_tx23/AMS_ELRS_DESIGN.md)
     if (!getenv("NOX25PLAY")) x25Play();                 // (x25, 26 Nov 2026: "mismatch" said in this hearing - no word by default; elrs_s2/X25_REPORT.md)
@@ -9980,13 +10137,13 @@ def view(text, test):   # the lines a compiler sees, with (test) or without ELRS
         if state == ('else' if test else 'test'): continue
         out.append(l)
     return '\n'.join(out)
-ELRS_CODES = ['StartElrsView', 'EndElrsView', 'ElrsRow0Tapped', 'ElrsRow1Tapped', 'ElrsRow2Tapped', 'ElrsRow3Tapped', 'ElrsPickOk', 'ElrsPickCancel', 'ElrsRow4Tapped', 'ElrsRow5Tapped', 'ElrsRow6Tapped']   # (x19: 269 "Only this number", 270 "This model's number"; x20: 271 "Rotorflight dongle")
-for test, want in ((True, 272), (False, 261)):   # (TEST 51: 272 "Find model ..." is gone - the test build's list ends at 271)
+ELRS_CODES = ['StartElrsView', 'EndElrsView', 'ElrsRow0Tapped', 'ElrsRow1Tapped', 'ElrsRow2Tapped', 'ElrsRow3Tapped', 'ElrsPickOk', 'ElrsPickCancel', 'ElrsRow4Tapped', 'ElrsRow5Tapped', 'ElrsRow6Tapped', 'Blank', 'ElrsWifiTapped', 'ElrsWifiEndTapped']   # (x19: 269 "Only this number", 270 "This model's number"; x20: 271 "Rotorflight dongle")
+for test, want in ((True, 275), (False, 261)):   # (TEST 51: 272 "Find model ..." is gone - the test build's list ends at 271)
     v = view(main_raw, test); t0 = v.index('void (*NumberedFunctions1[LASTFUNCTION1])(){')
     entries = [e.strip() for e in re.sub(r'//[^\n]*', '', v[v.index('){', t0) + 2:v.index('};', t0)]).split(',') if e.strip()]
     last = int(re.search(r'#define LASTFUNCTION1 (\d+)', v).group(1))
     if last != want or len(entries) != last: problems.append('main.cpp: as a %s build sees it the button table has %d entries and LASTFUNCTION1 is %d (both should be %d)' % ('test' if test else 'release', len(entries), last, want))
-    elif test and entries[261:] != ELRS_CODES: problems.append('main.cpp: the test build\'s last eleven button codes (261-271) are the ELRS pages\', in order: found ' + repr(entries[261:]))
+    elif test and entries[261:] != ELRS_CODES: problems.append('main.cpp: the test build\'s last fourteen button codes (261-274) are the ELRS pages\', in order: found ' + repr(entries[261:]))
     elif not test and any(e.startswith('Elrs') or 'Elrs' in e for e in entries): problems.append('main.cpp: a release has none of the ELRS page\'s codes')
 defs = src('include/1Definitions.h')
 if not re.search(r'#define ELRSVIEW 90\b', view(defs, True)) or not re.search(r'#define ELRSPICKVIEW 91\b', view(defs, True)) or 'ELRSVIEW' in view(defs, False): problems.append('1Definitions.h: the page\'s two view numbers (90, 91), in test builds only')
@@ -9996,9 +10153,9 @@ if os.path.exists(pg9_path) and os.path.exists(p90) and os.path.exists(p91):
     def codes_of(pg): return {c['n']: int(m.group(1)) for c in pg['comps'] for m in [re.search(r'va0\.val=(\d+)<<8\s*\nprint va0\.val', c.get('ev', {}).get('r', ''))] if m}
     g90, g91, g9 = json.load(open(p90)), json.load(open(p91)), json.load(open(pg9_path))
     n90, n91 = {c['n']: c for c in g90['comps']}, {c['n']: c for c in g91['comps']}
-    want90 = {'tn0': 263, 'tn1': 264, 'tn2': 265, 'tn3': 266, 'b1': 262, 'tn4': 269, 'tn5': 270, 'tn6': 271}   # (x19: "Only this number" 269, "This model's number" 270)
+    want90 = {'tn0': 263, 'tn1': 264, 'tn2': 265, 'tn3': 266, 'b1': 262, 'tn4': 269, 'tn5': 270, 'tn6': 271, 'b2': 273}   # (x19: "Only this number" 269, "This model's number" 270)
     bad = []
-    if g90.get('name') != 'ElrsView' or g90.get('id') != 90 or codes_of(g90) != want90: bad.append('page 90 ElrsView: its four rows send 263-266, (x19) its two new rows 269 and 270, (x20) the dongle row 271, and its OK 262 - and nothing else sends a code (found %r)' % codes_of(g90))
+    if g90.get('name') != 'ElrsView' or g90.get('id') != 90 or codes_of(g90) != want90: bad.append('page 90 ElrsView: its four rows send 263-266, (x19) its two new rows 269 and 270, (x20) the dongle row 271, its OK 262 and (16 Dec 2026) "Module WiFi" 273 - and nothing else sends a code (found %r)' % codes_of(g90))
     if not {'t0', 't9', 't11', 'hint', 'va0', 'tn0', 'tn1', 'tn2', 'tn3', 'tn4', 'tn5', 'tn6'} <= set(n90): bad.append('page 90: the parts the main board writes to (t9, t11, tn0-tn6, hint)')
     else:   # (x19) the six rows stand one under another in the order they are used - the number first, "Only this number" last - none over another, all on the island, clear of OK
         ys = [n90[b]['y'] for b in ('tn5', 'tn0', 'tn1', 'tn2', 'tn3', 'tn4', 'tn6')]   # (x20: the dongle's row last)
@@ -10007,6 +10164,9 @@ if os.path.exists(pg9_path) and os.path.exists(p90) and os.path.exists(p91):
             bad.append('page 90: (x19) the six rows in their order (number, the four, only this number), none over another, the line under them, OK under that, all on the screen')
     if g91.get('name') != 'ElrsPickView' or g91.get('id') != 91 or codes_of(g91) != {'b3': 267, 'b1': 268} or n91.get('list', {}).get('t') != 'textselect' or n91['b3'].get('txt') != 'OK' or n91['b1'].get('txt') != 'Cancel':
         bad.append('page 91 ElrsPickView: a wheel "list", OK sends 267 and Cancel 268')
+    def over3(a, b): return a['x'] < b['x'] + b['w'] and b['x'] < a['x'] + a['w'] and a['y'] < b['y'] + b['h'] and b['y'] < a['y'] + a['h']
+    if any(over3(n90['b2'], n90[q]) for q in ('b1', 'ver', 'hint', 'tn6', 'ltn6')) or over3(n90['ver'], n90['b1']) or n90['b2'].get('txt') != 'Module WiFi': bad.append('page 90: the button "Module WiFi" lies over nothing, nor does the version')
+    if 'warn' not in n91 or 'vis warn,0' not in g91['ev'].get('preinitialize', '').split('\n') or 'r' in n91['warn'].get('ev', {}) or any(n91['warn'][q] != n91['list'][q] for q in 'xywh'): bad.append('page 91: the box "warn" in the wheel\'s place, hidden by the page itself until it is asked for, sending nothing')
     b9 = {c['n']: c for c in g9['comps']}
     if 'bElrs' not in b9 or codes_of(g9).get('bElrs') != 261 or 'vis bElrs,0' not in g9['ev'].get('preinitialize', '').split('\n'): bad.append('page 9: the button bElrs sends 261 and is hidden by the page itself until this firmware shows it')
     else:

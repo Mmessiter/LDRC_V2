@@ -46,6 +46,21 @@ TWO TRANSMITTERS:|
 Each transmitter's module keeps its own settings for a number.|
 Set the four rows, and Only this number, on each transmitter|
 that flies the model.||
+MODULE WIFI:|
+The module's own WiFi page: for a new binding phrase, or to|
+update the module. It can stay in the transmitter.|
+ON THE GROUND ONLY, SAFETY ON, MODEL SWITCHED OFF. While the|
+WiFi is on, no ELRS model can be controlled.|
+Tap Module WiFi, read the warning, then OK. On a phone or|
+computer join the network ExpressLRS TX, password expresslrs,|
+and open the page http://10.0.0.1|
+If the module knows your home WiFi it joins that instead: open|
+http://elrs_tx.local there.|
+A new phrase? Every receiver used with this module needs the|
+same phrase, or it will not connect.|
+A red page stands while the WiFi is on. Do nothing else on the|
+transmitter until it is off again. Let any update finish, then|
+tap End WiFi now, then OK. Or switch the transmitter off and on.||
 TO CHANGE A SETTING:|
 Tap its row, choose, then OK. The module takes the change, tells|
 the receiver and saves it. The row then shows what the module|

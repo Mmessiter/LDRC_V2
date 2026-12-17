@@ -21,6 +21,8 @@ VIEW, PICK = (90, 'ElrsView'), (91, 'ElrsPickView')
 ROWS = ['Updates a second (packet rate)',   # (16 Nov 2026: 'Stick updates a second (packet rate)' was cut off in its box - '(packe...')
          'Telemetry share (telem ratio)', 'Channel detail (switch mode)', 'Most power (max power)']
 CODE_OPEN, CODE_OK, CODE_ROW0, CODE_PICK_OK, CODE_PICK_CANCEL = 261, 262, 263, 267, 268
+CODE_WIFI, CODE_WIFI_END = 273, 274
+WIFI = (92, 'ElrsWifiView')
 # (x19, 21 Nov 2026. Malcolm: "First I'll need to set up at least 2 ELRS models - and set unique numbers into each".) SIX ROWS, in the order they are used:
 # THIS MODEL'S NUMBER first (box tn5, code 270: the main board keeps it in the model's record and tells the module; set with no model connected), then
 # the four settings - which are the module's FOR THAT NUMBER - and last "Only this number" (box tn4, code 269: ExpressLRS's Model Match, set with the
@@ -79,7 +81,11 @@ for place, (words, box, row_code) in enumerate(ALL_ROWS):
 hint = add(A['hint'], x=X, y=Y + (len(ALL_ROWS) - 1) * PITCH + ROW_H + 10, w=W, h=HINT_H, txt=''); hint['a'] = dict(hint['a'], txt_maxl=70)
 ok = add(A['b1'], x=card_x + card_w - PAD - BTN_W, y=card_y + card_h - PAD - BTN_H, w=BTN_W, h=BTN_H, txt='OK'); ok['ev'] = code(CODE_OK)
 hb = add(A['b0']); hb['ev'] = {'r': 'print "HelpView:ELRS.TXT"\nLogView.t0.txt="ELRS help"\nLogView.return.txt="ElrsView"'}   # (page 67's Help, where it stands there)
-ver = add(A['hint'], n='ver', x=X, y=ok['y'] + (BTN_H - HINT_H) // 2, w=ok['x'] - GAP - X, h=HINT_H, txt=''); ver['a'] = dict(ver['a'], txt_maxl=40)   # (16 Nov 2026: the module's software, 'ExpressLRS 3.6.4 CE_LBT' - the main board writes it)
+# (16 Dec 2026, Malcolm: "enabling Wi-Fi with it still attached to the transmitter would be most convenient for a lot of people") 'Module WiFi', bottom left
+# (code 273; 272 was TEST 45's "Find model ..." and stays dead): the main board asks, with its warning, on page 91 - the box 'warn' in the wheel's place.
+WIFI_W = 160
+wb = add(A['b1'], n='b2', x=X, y=ok['y'], w=WIFI_W, h=BTN_H, txt='Module WiFi'); wb['a'] = dict(wb['a'], txt_maxl=16); wb['ev'] = code(CODE_WIFI)
+ver = add(A['hint'], n='ver', x=X + WIFI_W + GAP, y=ok['y'] + (BTN_H - HINT_H) // 2, w=ok['x'] - 2 * GAP - X - WIFI_W, h=HINT_H, txt=''); ver['a'] = dict(ver['a'], txt_maxl=40)   # (16 Nov 2026: the module's software, 'ExpressLRS 3.6.4 CE_LBT' - the main board writes it)
 n_view = page(VIEW[0], VIEW[1], comps)
 
 # ---- page 91: the picker - a wheel of the setting's choices (the main board writes them: list.path), Cancel and OK
@@ -90,9 +96,32 @@ t9 = add(P['t9'], txt='ELRS module'); t9['a'] = dict(t9['a'], txt_maxl=30)
 add(P['t11'])
 add(P['va0'])
 wheel = add(P['list'], txt='', val=0); wheel['opt'] = []; wheel['ev'] = {}
-c = add(P['b1'], txt='Cancel'); c['ev'] = code(CODE_PICK_CANCEL)
+c = add(P['b1'], txt='Cancel', x=wheel['x']); c['ev'] = code(CODE_PICK_CANCEL)   # (17 Dec 2026, Malcolm: Cancel on the extreme left, as elsewhere)
 o = add(P['b3'], txt='OK'); o['ev'] = code(CODE_PICK_OK)
+warn = add(A['tn0'], n='warn', x=wheel['x'], y=wheel['y'], w=wheel['w'], h=wheel['h'], txt='')   # (the question with a warning: hidden until the main board shows it, the wheel hidden)
+warn['a'] = dict(warn['a'], txt_maxl=255, isbr=1, style=0); warn['font'] = 6; warn['ev'] = {}
 n_pick = page(PICK[0], PICK[1], comps)
+p91 = load(91); p91['ev']['preinitialize'] += '\nvis warn,0'; json.dump(p91, open(os.path.join(PAGES, '91.json'), 'w'), indent=1)
+
+# ---- page 92: THE MODULE'S WIFI IS ON (17 Dec 2026, Malcolm: "a very large obvious red banner declaring Wi-Fi is on, how to connect, and to do nothing until
+# it's off again, and to allow any process time to finish before ending it. And it needs a big button marked end Wi-Fi now"). The whole page red; no OK and no
+# Help: the one way out is the button (code 274). The main board opens it while the WiFi is on, and ElrsView again when it is over.
+RED, WHITE, BLACK, YELLOW = 0xF800, 65535, 0, 65504
+comps = []; add = adder(comps)
+def words(n, x, y, w, h, font, txt, ink, paper, border=0, maxl=None):
+    c = add(A['hint'], n=n, x=x, y=y, w=w, h=h, font=font, txt=txt); c['c'] = {'pco': ink, 'borderc': BLACK, 'bco': paper}
+    c['a'] = dict(c['a'], style=0, borderw=border, xcen=1, ycen=1, isbr=1 if '\r\n' in txt else 0, txt_maxl=maxl or max(40, len(txt) + 1)); c['ev'] = {}
+words('red', 0, 0, 800, 480, 6, '', WHITE, RED)
+add(A['va0'])
+words('t0', 0, 6, 800, 72, 1, 'ELRS module WiFi is on', WHITE, RED)
+words('how', 40, 84, 720, 122, 0, 'Join the network: ExpressLRS TX\r\nPassword: expresslrs\r\nThen open the page: http://10.0.0.1', BLACK, WHITE, 2)
+words('home', 40, 210, 720, 28, 2, 'Not there? It may be on your home WiFi: open http://elrs_tx.local', WHITE, RED)
+words('wait', 40, 242, 720, 122, 0, 'Do nothing else on this transmitter\r\nuntil the WiFi is off again.\r\nLet any update finish before you end it.', BLACK, YELLOW, 2)
+words('hint', 40, 368, 720, 28, 2, '', WHITE, RED, 0, 70)
+# (left, clear of where page 91's OK comes up: a double tap can only reach its Cancel)
+eb = add(A['b1'], n='b2', x=40, y=400, w=420, h=70, font=0, txt='End WiFi now'); eb['a'] = dict(eb['a'], txt_maxl=16); eb['ev'] = code(CODE_WIFI_END)
+n_wifi = page(WIFI[0], WIFI[1], comps)
+assert eb['x'] + eb['w'] < o['x'], 'End WiFi now lies under the OK of its question'
 
 # ---- Model options (page 9): 'ELRS settings ...' in the bottom row's second place, hidden by the page itself. On the card
 # (compact, the style laid over it) and in hmi/originals (what pagestyle verifies against), the same part.
@@ -108,16 +137,25 @@ for folder, compact in ((PAGES, True), (os.path.join(HERE, 'originals'), False))
         pg['comps'].insert(pg['comps'].index(by['b0']) + 1, nb)
     pre = pg['ev'].get('preinitialize', '')
     if 'vis bElrs,0' not in pre: pg['ev']['preinitialize'] = (pre + '\n' if pre else '') + 'vis bElrs,0'
+    # (17 Dec 2026, Malcolm: back from "Note ..." the ELRS button had vanished) THE SCREEN DRAWS THIS PAGE AGAIN BY ITSELF when its keyboard closes, and the lines
+    # above hid the switch and the button. The main board's word is kept in elr (0: say nothing; 1: the switch; 2: the button too), and the page obeys it.
+    # On the card only, as the note's parts are (hmi/modelnote_pages.py).
+    if compact and 'elr' not in by:
+        var = copy.deepcopy(by['nov']); var.update(n='elr', i=max(c['i'] for c in pg['comps']) + 1, g='g', val=0); pg['comps'].append(var); elr_added = True
+    else: elr_added = False
+    post = pg['ev'].get('postinitialize', '')
+    if compact and 'elr.val' not in post: pg['ev']['postinitialize'] = post + ('\n' if post else '') + 'if(elr.val>0)\n{\n  vis l_t6,1\n  vis c4,1\n}\nif(elr.val==2)\n{\n  vis bElrs,1\n}'
+    if compact: nine_elr = elr_added
     json.dump(pg, open(path, 'w'), separators=(',', ':') if compact else None, indent=None if compact else 1)
     if compact: nine_added = added; slot = next(c for c in pg['comps'] if c['n'] == 'bElrs')
 
 # ---- index.json: the two pages, and page 9's count
 ix = json.load(open(INDEX))
 have = {p['id']: p for p in ix['pages']}
-for (pid, name), n in ((VIEW, n_view), (PICK, n_pick)):
+for (pid, name), n in ((VIEW, n_view), (PICK, n_pick), (WIFI, n_wifi)):
     if pid in have: have[pid].update(name=name, n=n)
     else: ix['pages'].append({'id': pid, 'name': name, 'n': n})
-have[9]['n'] += 1 if nine_added else 0   # (the count there is kept by hand, as hmi/beeper_pages.py keeps page 8's: one more for the part added)
+have[9]['n'] += (1 if nine_added else 0) + (1 if nine_elr else 0)   # (the count there is kept by hand, as hmi/beeper_pages.py keeps page 8's: one more for the part added)
 ix['pages'].sort(key=lambda p: p['id'])
 json.dump(ix, open(INDEX, 'w'), indent=1)
 print('page %d %s: %d parts, island %dx%d at %d,%d; page %d %s: %d parts; page 9: count %d in the index, the button at x %d y %d w %d; index %d pages'

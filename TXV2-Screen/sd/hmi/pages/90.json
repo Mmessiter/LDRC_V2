@@ -669,13 +669,45 @@
    }
   },
   {
-   "n": "ver",
+   "n": "b2",
    "i": 23,
+   "t": "button",
+   "g": "l",
+   "x": 80,
+   "y": 408,
+   "w": 160,
+   "h": 50,
+   "font": 6,
+   "sta": 1,
+   "c": {
+    "bco2": 54938,
+    "pco": 0,
+    "borderc": 0,
+    "bco": 54938,
+    "pco2": 65535
+   },
+   "txt": "Module WiFi",
+   "val": 0,
+   "a": {
+    "style": 4,
+    "borderw": 2,
+    "xcen": 1,
+    "ycen": 1,
+    "txt_maxl": 16,
+    "isbr": 0
+   },
+   "ev": {
+    "r": "va0.val=273<<8\nprint va0.val"
+   }
+  },
+  {
+   "n": "ver",
+   "i": 24,
    "t": "text",
    "g": "g",
-   "x": 80,
+   "x": 248,
    "y": 418,
-   "w": 472,
+   "w": 304,
    "h": 30,
    "font": 2,
    "sta": 1,
