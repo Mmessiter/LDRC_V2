@@ -271,6 +271,16 @@ The transmitter can also carry an **ExpressLRS (ELRS) transmitter module** insid
 
 **To fly a model, follow the build guide's [Connecting an ELRS model](https://messiter.com/ldrc/build.html#elrs):** what must match at both ends (the ExpressLRS version, the binding phrase, the region), ten steps in the transmitter's own words, and what to do when it does not connect.
 
+**To update the module, or change its binding phrase, leave it in the transmitter** (from release B218; tried for real on Malcolm's own, a Ranger Nano on ExpressLRS 4.1.0). On the ground only, safety on, model off:
+
+1. With a model memory set to ELRS: Model → Options → **ELRS ...** → **Module WiFi** → OK. A red page says **ELRS module WiFi is on**.
+2. On a phone or computer join the network **ExpressLRS TX**, password `expresslrs`, and open `http://10.0.0.1`. If the module knows your home WiFi it joins that instead: open `http://elrs_tx.local`.
+3. For an update, send it the file made by the [ExpressLRS Configurator](https://www.expresslrs.org/quick-start/installing-configurator/) for your exact module, with your own binding phrase and region. It can take less than a minute. Do not switch the transmitter off meanwhile.
+4. **At the end the web page may simply vanish: that is normal.** The module restarts, so its WiFi goes. The transmitter then says *The module's WiFi is off.* If its screen has gone dark, touch it.
+5. Check the settings on the **ELRS ...** page, then switch the model on and check that it connects before you fly.
+
+Nothing to update, or finished? Tap **End WiFi now**, then **OK**.
+
 **If you may want ELRS one day, add the signal wire before you build the main board in.** It is much easier now than later. A board with the wire flies LDRC exactly as before.
 
 <!-- (10 Dec 2026, Malcolm: wiring to publish = Blue's way: pin 6's track NOT cut, the 1 k wire from pin 24 straight to the module's SIGNAL.
