@@ -2213,6 +2213,7 @@ FLASHMEM static void ElrsWifiForget();
 FLASHMEM static bool ElrsWifiSecond();
 FLASHMEM static void ElrsWifiLook(uint32_t now);
 FLASHMEM static void ElrsWifiPageLook();
+FLASHMEM bool ElrsWifiStands() { return ElrsWifiOn; }
 FLASHMEM static bool ElrsWifiStill();
 FLASHMEM static void ElrsWifiAir(uint32_t now);
 static uint8_t ElrsTapRefused = 255;              // the row whose tap was refused just now (the page's line says why)

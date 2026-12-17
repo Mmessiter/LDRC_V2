@@ -59,8 +59,12 @@ http://elrs_tx.local there.|
 A new phrase? Every receiver used with this module needs the|
 same phrase, or it will not connect.|
 A red page stands while the WiFi is on. Do nothing else on the|
-transmitter until it is off again. Let any update finish, then|
-tap End WiFi now, then OK. Or switch the transmitter off and on.||
+transmitter until it is off again.|
+An update: send it a file made for this exact module, with your|
+own binding phrase and region, and wait. At the end the module|
+starts again, so the web page may vanish: that is normal. The red|
+page then goes by itself. Check the settings before you fly.|
+No update, or finished? Tap End WiFi now, then OK.||
 TO CHANGE A SETTING:|
 Tap its row, choose, then OK. The module takes the change, tells|
 the receiver and saves it. The row then shows what the module|

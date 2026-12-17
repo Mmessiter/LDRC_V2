@@ -177,6 +177,13 @@ void CheckScreenTime() // turn off screen after a timeout
         ScreenTimeTimer = millis();
         return;
     }
+#ifdef ELRS_TEST
+    if (ElrsWifiStands())
+    { // (17 Dec 2026, Malcolm: "the screen timeout should indeed be inhibited while the module is running its own Wi-Fi") the red page's warning stays in sight
+        ScreenTimeTimer = millis();
+        return;
+    }
+#endif
     if (((millis() - ScreenTimeTimer) > ScreenTimeout * 1000) && (ScreenIsOff == false))
         HideScreenAgain();
 }

@@ -5867,6 +5867,12 @@ static void xWifiPlay() {
       run(17000); CHECK(red() && x19Last("hint") == STILLON); x19Rest(30000); run(1000);
       END(); run(300); texts.clear(); SafetyON = false; airborne = true; run(1500); CHECK(lastPage().empty() && x19Last("warn") == "Put the safety on first."); SafetyON = true; airborne = false; run(6000); CHECK(red()); x19Rest(30000); run(1000);
       moduleCommitOwed = false; END(); run(400); x19Rest(60000); run(2000); CHECK(!ElrsWifiOn && !ElrsRedPage); EndElrsView(); }
+    // (u) THE SCREEN STAYS LIT while the module's WiFi is on (Malcolm, after a real update: the red page had gone blank), and keeps its time again when it is over
+    { CHECK(x19Link(0, 4, 3, false)); ScreenIsOff = false; screenHides = 0; ScreenTimeTimer = millis(); start();
+      for (int k = 0; k < 200; ++k) { run(1000); CheckScreenTime(); } CHECK(!screenHides && red());
+      END(); run(400); x19Rest(60000); run(2000); CheckScreenTime(); CHECK(!ElrsWifiOn && !screenHides);
+      { const uint32_t t0 = ScreenTimeTimer; for (int k = 0; k < 110 && !screenHides; ++k) { run(1000); CheckScreenTime(); } CHECK(!screenHides); for (int k = 0; k < 15; ++k) { run(1000); CheckScreenTime(); } CHECK(screenHides == 1 && ScreenTimeTimer == t0); }
+      EndElrsView(); }
     // (m) not from another page, nor without a link
     { CurrentView = FRONTVIEW; const int q = quiet(); ElrsWifiTapped(); run(1000); CHECK(CurrentView == FRONTVIEW && quiet() == q); xAway(); CurrentView = ELRSVIEW; ElrsWifiTapped(); run(1000); CHECK(CurrentView == ELRSVIEW && quiet() == q); CurrentView = FRONTVIEW; }
     // (n) (the second review) one answer or one asking lost, and the safety put off at any moment behind OK, a flight, the safety on again with the page still open: nothing written after the safety moved; and the words are right in the end
@@ -9834,6 +9840,10 @@ SIM = SIM.replace('// @@X16_LIFTS@@\n', X16_LIFTS).replace('X16_PY_MW', '{' + ',
 SIM = ('#define HAVE_X17 1   // (x17: the weak link on a range walk - its assertions)\n' if 'rangeLinkWeak' in BLOCK else '') + SIM
 SIM = ('#define HAVE_X16 1   // (x16: the warning of a range-check power with the safety off - its scenes; on the header before x16 only the long flight plays)\n' if 'lowPowerWarn' in BLOCK else '') + SIM
 with tempfile.TemporaryDirectory() as d:
+    # (17 Dec 2026) Utilities.h's own CheckScreenTime, beside the play of the module's WiFi
+    _cst = util[util.index('void CheckScreenTime()'):]; _cst = _cst[:_cst.index('\n}\n') + 3]
+    assert SIM.count('static void xWifiPlay() {') == 1
+    SIM = SIM.replace('static void xWifiPlay() {', '#define CRUMB_SCREENTIME 0\nstatic uint16_t ScreenTimeout = 120; static bool ScreenIsOff = false; static int screenHides = 0; static void HideScreenAgain() { ++screenHides; ScreenIsOff = true; }\n' + _cst + '\nstatic void xWifiPlay() {')
     open(os.path.join(d, 'sim.cpp'), 'w').write(SIM)
     if os.environ.get('ELRS_SIM_KEEP'): open(os.environ['ELRS_SIM_KEEP'], 'w').write(SIM)   # (to look at the play's program itself)
     r = subprocess.run(['clang++', '-std=c++17', '-O1', '-w', '-DELRS_TEST', '-DELRS_TEST_CHATTY', '-fsanitize=address,undefined', '-o', os.path.join(d, 'sim'), os.path.join(d, 'sim.cpp')], capture_output=True, text=True)

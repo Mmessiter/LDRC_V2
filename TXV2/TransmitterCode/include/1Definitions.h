@@ -28,7 +28,7 @@
 #define TXVERSION_MAJOR 2                  // first three *must* match RX but _EXTRA can be different
 #define TXVERSION_MINOR 5
 #define TXVERSION_MINIMUS 6
-#define TXVERSION_EXTRA "B218 17/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
+#define TXVERSION_EXTRA "B219 17/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
 
 // *************************************************************************************
 //          DEBUG OPTIONS (Uncomment any of these for that bit of debug info)          *
@@ -1370,6 +1370,7 @@ void ElrsRow4Tapped(); void ElrsRow5Tapped();   // (x19) codes 269, 270: "Only t
 void ElrsRow6Tapped();                          // (x20) code 271: "Rotorflight dongle" - find it, then pair it
 void ElrsWifiTapped();                          // (16 Dec 2026) code 273: "Module WiFi" - the question, with its warning
 void ElrsWifiEndTapped();                       // (17 Dec 2026) code 274: the red page's "End WiFi now"
+bool ElrsWifiStands();                          // the module runs its own WiFi: the screen stays lit (Utilities.h CheckScreenTime)
 void ElrsWifiQuestion();                        // ... its question, and the one to start: said again when the screen wakes
 void ElrsViewBack();                            // the page drawn again: behind Help, and when the screen wakes
 bool PipeCan();                                 // (x20) Parameters.h: the connected model can carry the Rotorflight pipe - an LDRC receiver that says so, or an ELRS model whose dongle is paired
