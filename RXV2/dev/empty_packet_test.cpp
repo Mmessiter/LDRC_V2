@@ -268,6 +268,8 @@ int main() {
     expect("rule: no channels, one ms over the hold (in failsafe): NOT woken", controlAliveAfterPacket(2000, 2001 + HOLD, false, HOLD), 2000);
     expect("rule: channels taken, in failsafe: alive now (the failsafe ends)", controlAliveAfterPacket(2000, 99000, true, HOLD), 99000);
     expect("rule: across the clock's wrap, alive 5 ms ago: stays alive", controlAliveAfterPacket(0xFFFFFFFEu, 3, false, HOLD), 3);
+    expect("rule: alive at 0xFFFFFF00, 240 ms later (alive + hold would wrap; the age is what counts): stays alive", controlAliveAfterPacket(0xFFFFFF00u, 0xFFFFFF00u + 240, false, HOLD) == 0xFFFFFF00u + 240, 1);
+    expect("rule: no channels 200 ms after power-on, never connected (0 is 'never', not a time): not alive", controlAliveAfterPacket(0, 200, false, HOLD), 0);
 #endif
 
     // ---------------------------------------------------------------- 1. the transmitter's packets, as it makes them
@@ -371,6 +373,41 @@ int main() {
         expect(w + ": said once in the log", n.ev.find("Transmitter heard: waiting for its channels (not connected yet)") != std::string::npos, 1);
         expect(w + ": the first channel packet is the first contact, in that pass", n.frames[ch0 - t0] == 'V' && n.aliveMillis == ch0, 1);
         if (c.proto == PROTO_SBUS) expect(w + ": (the old rule took the flags off the SBUS frames - start-up values given as a pilot's)", countOf(o.frames, 'V', 4000, 14000) > 9000, 1);
+    }
+
+    // ---------------------------------------------------------------- 4b. the first seconds after power-on (the clock at 0)
+    // Empty packets from 200 ms on: the clock is still inside the hold counted from 0, and 0 means "never".
+    for (const Cfg& c : cfgs) for (uint8_t radios : {1, 2, 3}) {
+        Cfg cc = c; cc.radios = radios; Traffic lk, none;
+        for (uint32_t t = 200; t < 9000; t += 2) lk.push_back({t, EMPTY});
+        Res n = play(lk, 0, 9500, cc, false), q = play(none, 0, 9500, cc, false), o = play(lk, 0, 9500, cc, true);
+        std::string w = std::string(c.name) + ", " + std::to_string(radios) + " radio(s), power-on at 0, empty packets from 200 ms";
+        expect(w + ": every output as if NOTHING had been sent", sameOutputs(n, q), 1);
+        expect(w + ": never alive, every packet heard and acknowledged", n.aliveMillis == 0 && n.lastMillis == 8998 && n.acks == lk.size(), 1);
+        expect(w + ": the choice of radio and the hopping as by the old rule", n.swapDigest == o.swapDigest && n.hops == o.hops, 1);
+        // (the first 100 ms of the clock are "fresh" with or without a transmitter, as they always were: age = the clock itself)
+        if (c.proto == PROTO_SBUS) expect(w + ": not one SBUS frame without its flags from 200 ms on (the old rule gave them)", countOf(n.frames, 'V', 200, 9500) == 0 && countOf(o.frames, 'V', 200, 9500) > 8000, 1);
+        lk.push_back({9600, oneChannel(5, 667)});
+        Res f = play(lk, 0, 10000, cc, false);
+        expect(w + ": then the first channel packet is the first contact", f.frames[9600] == 'V' && f.aliveMillis == 9600, 1);
+    }
+    // ---------------------------------------------------------------- 4c. three bytes with a mask: no room for a channel
+    for (const Cfg& c : cfgs) for (int state = 0; state < 2; ++state) {
+        const Bytes three = {0x01, 0x00, 0x55};
+        Traffic lk, none; sticks(2233, 1800); g_tx += 10000; const uint32_t t0 = g_tx; uint32_t a = t0 + 4000;
+        if (state) { txFly(lk, t0 + 100, t0 + 2100, 2, true); none = lk; a = lk.back().t + HOLD + 2000; }      // state 1: flown armed, then lost
+        for (uint32_t t = a; t < a + 10000; t += 2) lk.push_back({t, three});
+        Res n = play(lk, t0, a + 10500, c, false), q = play(none, t0, a + 10500, c, false);
+        std::string w = std::string(c.name) + (state ? ", in failsafe" : ", never connected") + ", 10 s of 3-byte packets with a mask";
+        expect(w + ": every output as if NOTHING had been sent", sameOutputs(n, q), 1);
+        expect(w + ": heard and acknowledged, not alive", n.lastMillis == a + 9998 && n.aliveMillis == q.aliveMillis && n.acks == lk.size(), 1);
+    }
+    {   // ... and on a live link such a packet keeps it alive like any other
+        const Bytes three = {0x01, 0x00, 0x55}; Traffic tr; sticks(2233, 1800); g_tx += 10000; const uint32_t t0 = g_tx;
+        txFly(tr, t0 + 100, t0 + 1100, 2, true);
+        for (uint32_t t = t0 + 1100; t < t0 + 21100; t += 2) tr.push_back({t, three});
+        Res n = play(tr, t0, t0 + 26000, cfgs[0], false), o = play(tr, t0, t0 + 26000, cfgs[0], true);
+        expect("20 s of 3-byte packets with a mask on a live link: as by the old rule, no failsafe in them", sameAll(n, o) && countOf(n.frames, '-', 100, 21100) == 0, 1);
     }
 
     // ---------------------------------------------------------------- 5. the edge of the hold
