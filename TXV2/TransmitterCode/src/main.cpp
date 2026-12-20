@@ -6211,6 +6211,9 @@ void Close_TX_Down()
       // written — and that's the interesting bit (Malcolm, 2026-08-02).
       // Written BEFORE the screen fade so the SD writes happen while
       // everything is still healthy.
+#ifdef ELRS_TEST
+        ElrsPowerOffSay(); // (TEST 85) an ELRS model: what the module answered in this hearing - it was written only at "given up" (ElrsCrsf.h; on the ground only)
+#endif
         char PoweredOffMsg[] = "Transmitter powered off while still connected";
         LogText(PoweredOffMsg, strlen(PoweredOffMsg), true);
         LogDisConnection(); // the end-of-session summary + LogEndLine

@@ -1480,6 +1480,111 @@ constexpr uint32_t SILENT_AGAIN_MS = 4000;
 inline bool silentSoundDue(bool green, bool silent, bool motorSwitchOn, uint32_t sinceMs) { return green && silent && motorSwitchOn && sinceMs >= SILENT_AGAIN_MS; }
 constexpr uint32_t MOTOR_OFF_GRACE_MS = 30000;
 inline bool linkHeard(const Telemetry &t, uint32_t nowMs) { return t.linkMs != 0 && (uint32_t)(nowMs - t.linkMs) < LINK_LOST_MS; }
+// ---- (TEST 84, 20 Dec 2026 - Red's bench, B220, the module on ExpressLRS 4.1.0: the receiver unplugged with the safety on, and "Connected"
+// stood for minutes, the quality frozen at 96; the module's own light pulsed = it knew it had no receiver) OLD FIGURES ARE NOT THE MODEL HEARD.
+// The module went on saying its LAST link statistics (a quality above 0) while it called itself not connected. By its source (4.1.0 tx_main.cpp
+// checkSendLinkStatsToHandset) it should say a quality of 0 no later than 3 s behind a loss; why it did not is NOT FOUND - so the cure asks nothing
+// of the reason. WHAT IS PROVEN FROM THE SOURCE (3.6.4 lua.cpp 291, 4.1.0 TXModuleParameters.cpp 376; tx_main.cpp LinkStatsFromOta, the one
+// place that writes the uplink figures): the "connected" bit of the module's state is its connectionState itself, and the four uplink figures
+// change only when a packet of the receiver's comes - which makes it "connected" within a pass of its loop. So a module that answers "no
+// receiver" time after time while its uplink figures stand still has heard nothing in all that time: the figures are old.
+// THE RULE (on the ground only - the module's state is asked nowhere else; with a safety switch in use; of a model that has been CALLED
+// connected, and no "mismatch" standing - under a wrong number the bit is known to come and go on a live link, 27 Nov 2026):
+//   STALE_LOOKS answers running without the connected bit, the first of them STALE_MS or more before the last (over the 3 s + one report of
+//   4.1's own allowance: a sound module has said its 0 by then and nothing is left to do), and not one change of the uplink figures among
+//   them. DECIDED AT AN ANSWER, never between two: with one asking a second that is five answers over four seconds - a module that says
+//   "connected" in any one of them is believed. (Answers that are lost add nothing: nothing is known then.)
+// Then the link statistics are not "heard" (ElrsService) - silent, and by the ground's rule given up. IT ENDS at the first answer WITH the
+// bit, at the first change of the uplink figures (a 0 too), when the model may fly (in the air everything is as it was: nothing is asked
+// there), and with the line. NOTHING THAT IS SENT DEPENDS ON IT. Never from repetition alone: steady figures under "connected" answers are
+// a good link, however long they stand.
+constexpr uint8_t STALE_LOOKS = 5;
+constexpr uint32_t STALE_MS = 3500;
+constexpr uint32_t STALE_NOTE_MS = 20000;   // (the log only: figures that have stood still this long under a model called connected - said, whatever the module answers; TEST 85: and again every so long while they stand)
+// (TEST 86, 20 Dec 2026 - Red's bench of TEST 85: no receiver powered, and the module's "connected" bit came back by itself, off and on, its figures still frozen. ONE
+// answer with the bit ended "old", the frozen figures were heard again, the word waited in vain: wha-wha, "NOT CALLED CONNECTED", the search.) Figures once called
+// old end only by a CHANGED FIGURE - or by this many answers WITH the bit RUNNING (the word's own count): never by one.
+constexpr uint8_t STALE_BACK_LOOKS = CLEAN_LOOKS;
+constexpr uint8_t STALE_NOTES_MAX = 30;     // (TEST 85, the card: ... but no more than so many lines of one set of figures - ten minutes of them)
+inline uint32_t upFigures(const Telemetry &t) { return ((uint32_t)(uint8_t)t.upRssi1 << 24) | ((uint32_t)(uint8_t)t.upRssi2 << 16) | ((uint32_t)t.upLq << 8) | (uint8_t)t.upSnr; }
+// (TEST 85, the review's S2: the rule's guards in one place, each tried by the test) MAY FIGURES BEGIN TO BE CALLED OLD? Only of a model that is heard and
+// CALLED connected, with a safety switch in use (without one "the ground" is not known), its word not waiting for the module's, and no mismatch standing or
+// being counted (those have their own rules, and a module says "no receiver" of a receiver on another number).
+inline bool staleMayBegin(bool heard, bool calledConnected, bool safetyInUse, bool wordWaits, bool mismatchHeard, uint8_t mismatchLooks)
+{
+    return heard && calledConnected && safetyInUse && !wordWaits && !mismatchHeard && mismatchLooks == 0;
+}
+struct StaleWatch
+{
+    bool stale = false;      // the figures are old: the link statistics are not the model heard
+    uint8_t looks = 0;       // answers running without the connected bit, the figures unchanged
+    uint8_t backs = 0;       // (TEST 86) while old: answers running WITH the bit, the figures still unchanged
+    uint32_t firstMs = 0;    // when the first of them came
+    uint32_t figures = 0;    // the uplink figures as last seen (upFigures) ...
+    uint32_t sinceMs = 0;    // ... and since when they stand
+    // (TEST 85, the log only) the "stood still" line: when it was last said (or the figures last changed), how many of this set of figures, and what has
+    // come SINCE THAT LINE: answers with the connected bit, answers without, askings sent, and the link-statistics count as it was then
+    uint32_t noteMs = 0;
+    uint8_t notes = 0;
+    uint16_t yes = 0, no = 0, asks = 0, statsThen = 0;
+    void clear() { stale = false; looks = 0; backs = 0; }
+    void counted(uint16_t nStats) { yes = no = asks = 0; statsThen = nStats; }
+    void asked() { if (asks < 65535) ++asks; }
+    // Once a pass on the ground. mayBegin: a model is called connected and heard, a safety switch in use, no mismatch standing.
+    // fresh, flags: an answer on the module's state has come in this pass. +1: the figures are old from now. 0: nothing new.
+    // No longer old: -1 by a changed figure, -2 (TEST 86) by STALE_BACK_LOOKS answers with the bit running.
+    int look(bool mayBegin, bool fresh, uint8_t flags, uint32_t figuresNow, uint32_t nowMs, uint16_t nStats = 0)
+    {
+        int r = 0;
+        if (figuresNow != figures)
+        {   // a packet of the receiver's has come (or the module has said its 0): nothing is old
+            figures = figuresNow;
+            sinceMs = nowMs;
+            looks = 0;
+            noteMs = nowMs;
+            notes = 0;
+            counted(nStats);
+            if (stale) { stale = false; r = -1; }
+        }
+        if (fresh)
+        {
+            if (flags & STATUS_CONNECTED) { if (yes < 65535) ++yes; }
+            else if (no < 65535) ++no;
+            if (flags & STATUS_CONNECTED)
+            {
+                looks = 0;
+                if (stale)
+                {   // (TEST 86: not by one answer - the bit comes and goes by itself with no receiver there)
+                    if (backs < 255) ++backs;
+                    if (backs >= STALE_BACK_LOOKS) { stale = false; r = -2; }
+                }
+            }
+            else
+            {
+                backs = 0;
+                if (looks == 0) firstMs = nowMs;
+                if (looks < 255) ++looks;
+                if (!stale && mayBegin && looks >= STALE_LOOKS && (uint32_t)(nowMs - firstMs) >= STALE_MS)
+                {
+                    stale = true;
+                    return 1;
+                }
+            }
+        }
+        if (!stale && !mayBegin)
+            looks = 0;
+        return r;
+    }
+    // (the log only) the figures of a model called connected - or figures called old - have stood still STALE_NOTE_MS: true, and (TEST 85) true again
+    // every STALE_NOTE_MS while they stand, STALE_NOTES_MAX times at most for one set of figures. Never two closer than STALE_NOTE_MS.
+    bool note(bool mayBegin, uint32_t nowMs)
+    {
+        if ((!mayBegin && !stale) || notes >= STALE_NOTES_MAX || (uint32_t)(nowMs - noteMs) < STALE_NOTE_MS) return false;
+        noteMs = nowMs;
+        ++notes;
+        return true;
+    }
+};
 // ---- (TEST 33, 1 Dec 2026 - Malcolm, 28 Nov 2026, a range test with a small receiver: "333" on the front page with a link quality of 75)
 // THE FRONT PAGE'S "PACKETS PER SECOND" FOR AN ELRS MODEL = THE PACKETS ITS RECEIVER GOT, as LDRC's figure is the acknowledgements that
 // came. Until this day it was the frames WE sent to the module while a model was heard - so it read the packet rate, 333, whatever the
@@ -2211,6 +2316,8 @@ static const uint32_t ELRS_MUTE_MS = 10000;
 static uint32_t ElrsFcFrames() { return ElrsTelem.nBattery + ElrsTelem.nRpm + ElrsTelem.nTemp + ElrsTelem.nMode + ElrsTelem.nAttitude + ElrsTelem.customFrames; }
 static bool ElrsWordOn = true; // (NOTHING IN THE TRANSMITTER WRITES THIS: it is the Mac's play's switch - its older scenes are run as they were written, the word not waiting)
 static uint8_t ElrsCleanLooks = 0;
+static int8_t ElrsStaleOwed = 0;                // (TEST 84) ... and its line for the log is owed (1 old from now, -1 no longer)
+static ElrsCrsf::StaleWatch ElrsStale;          // (TEST 84) the module says "no receiver" time after time and its last figures go on: not the model heard (ElrsCrsf::StaleWatch)
 static bool ElrsMismatchHeard = false;          // (x25) the module has said "model mismatch" under this number on this line, and has not taken it back
                                                 // (ElrsCrsf::mismatchHeard): the word is not said by default. It outlives the hearing (the second round).
 static bool ElrsMismatchHere = false;           // (x25, the third round) ... and an answer of THIS hearing said it (ElrsCrsf::mismatchHere): only then does the page say
@@ -2436,6 +2543,9 @@ static bool ElrsMayFly()
         return ElrsSafetyFlies();
     return MotorEnabled || (ElrsState.green && ElrsState.motorEverOn);
 }
+// (TEST 84) "on the ground" for the service's one question about old figures (ElrsCrsf::StaleWatch) - in flash, and asked only while figures are
+// called old: the fast memory's last block has little room (ElrsMayFly, asked there a second time, was copied into it whole: 256 bytes)
+FLASHMEM __attribute__((noinline)) static bool ElrsStaleGround() { return !ElrsMayFly(); }
 // One line into the log. On the ground it is written now (LogText empties the text it is given, so: a copy). While the
 // model may be flying it is kept, with its time, for the transmitter's own quiet moment (DeferLogText: the safety's next
 // change, the disconnection, power-off) - which keeps its first 36 characters: what may be said in the air begins with
@@ -3161,6 +3271,14 @@ FLASHMEM static void ElrsHearSay()
              (unsigned)ElrsHear.changes, list, (unsigned)ElrsHear.rxPings, (unsigned)ElrsHear.rxPingAns, (unsigned)ElrsHear.rxPieces, (unsigned)ElrsHear.rxPieceAns);
     ElrsSay(line);
 }
+// (TEST 85, the review's S1) THE POWER BUTTON, A MODEL STILL CALLED CONNECTED (main.cpp Close_TX_Down, beside its own line "powered off while still
+// connected"): the hearing's line was written only at "given up" - so a session that stayed "Connected" to the end left none of what the module had
+// answered. Said here too (ElrsHearSay's own rule stands: with a safety switch in use and not while it may fly - then nothing is written).
+FLASHMEM __attribute__((noinline)) void ElrsPowerOffSay()
+{
+    if (ElrsOn)
+        ElrsHearSay();
+}
 // (stage 2.0) THE LINE LET GO AND THE POWER OFF: the timer stopped, the line let go (a module with its power off must not be fed through its
 // signal pin), pin 10 LOW - THE ONE PLACE THAT PUTS IT LOW. These are ElrsEnd's own lines, in a routine of their own (setup's early look
 // calls it too); with them: when the power fell (THE POWER'S REST). (TEST 51: the check's ending, which shared it, and the wire's rest are gone.)
@@ -3223,6 +3341,8 @@ __attribute__((noinline)) FLASHMEM static void ElrsBegin() // (x12: noinline - b
     ElrsTally.clear(); // (x5: the Telemetry page's "since Clear" begins with the module's link)
     ElrsParser.len = 0;
     ElrsState = ElrsCrsf::LinkState();
+    ElrsStale = ElrsCrsf::StaleWatch(); // (TEST 84: a new line - nothing is called old on it yet)
+    ElrsStaleOwed = 0;                  // (TEST 85, the review's M1: ... and no line of the last one's is owed)
     noInterrupts();
     ElrsPacer = ElrsCrsf::Pacer();
     ElrsCopyMs = 0;
@@ -3322,6 +3442,8 @@ __attribute__((noinline)) FLASHMEM static void ElrsEnd() // (x12: noinline, as E
     }
     ElrsMismatchLooks = 0; // (x21)
     ElrsCleanLooks = 0;    // (x22)
+    ElrsStale.clear();     // (TEST 84)
+    ElrsStaleOwed = 0;     // (TEST 85, M1)
     ElrsMismatchHeard = ElrsMismatchHere = ElrsStateAnswered = ElrsWordHeld = false; // (x25: the line's end is the end of what was said on it - but not of what is known of THE MODULE: ElrsModuleAnswers)
     ElrsWordPending = false;
     ElrsAmsFoundMs = 0;
@@ -4119,6 +4241,32 @@ __attribute__((noinline)) FLASHMEM static void ElrsNewNumber()
     }
 }
 
+// (TEST 84) OLD FIGURES (ElrsCrsf::StaleWatch): the log's lines. what: 1 the figures are old from now; -1 no longer (a figure changed), -2 no longer (TEST 86: the bit, four times running); 0 only "they have stood still"
+// (said whatever the module answers - so that a bench where the rule did NOT act still shows what the module said. TEST 85, the review's S1: said AGAIN
+// every STALE_NOTE_MS while they stand, with what came since the last such line: the module's answers with "connected" and without, askings that
+// brought no answer, link-statistics frames. On the ground only - ElrsOnTheGround alone calls this - and never two in STALE_NOTE_MS: the card.)
+FLASHMEM __attribute__((noinline)) static void ElrsStaleSay(int what, uint32_t now)
+{
+    char line[200];
+    const unsigned long stood = (unsigned long)(now - ElrsStale.sinceMs);
+    if (what > 0)
+        snprintf(line, sizeof(line), PSTR("ELRS: OLD FIGURES - the module says no receiver is connected (flags 0x%02X, %u answers running, %lu ms) and goes on saying LQ %u%% (unchanged %lu ms): not the model heard"),
+                 (unsigned)ElrsTelem.statusFlags, (unsigned)ElrsStale.looks, (unsigned long)(now - ElrsStale.firstMs), (unsigned)ElrsTelem.upLq, stood > 999999 ? 999999 : stood);
+    else if (what == -1)
+        snprintf(line, sizeof(line), PSTR("ELRS: the module's figures are new again (flags 0x%02X, LQ %u%%): heard as they come"), (unsigned)ElrsTelem.statusFlags, (unsigned)ElrsTelem.upLq);
+    else if (what < 0) // (TEST 86)
+        snprintf(line, sizeof(line), PSTR("ELRS: the module says \"connected\" %u times running, its figures unchanged (flags 0x%02X, LQ %u%%): heard again"), (unsigned)ElrsCrsf::STALE_BACK_LOOKS, (unsigned)ElrsTelem.statusFlags, (unsigned)ElrsTelem.upLq);
+    else
+    {
+        const unsigned answers = (unsigned)ElrsStale.yes + (unsigned)ElrsStale.no;
+        snprintf(line, sizeof(line), PSTR("ELRS: figures stood still %lu s (LQ %u%%, %d dBm); since the last such line: %u answers 'connected', %u 'no receiver' (%u running), %u none; %u link frames; flags 0x%02X, %lu ms old"),
+                 stood / 1000 > 99999 ? 99999 : stood / 1000, (unsigned)ElrsTelem.upLq, (int)ElrsTelem.upRssi1, (unsigned)ElrsStale.yes, (unsigned)ElrsStale.no, (unsigned)ElrsStale.looks,
+                 (unsigned)ElrsStale.asks > answers ? (unsigned)ElrsStale.asks - answers : 0u, (unsigned)(uint16_t)(ElrsTelem.nStats - ElrsStale.statsThen), (unsigned)ElrsTelem.statusFlags,
+                 (unsigned long)(now - ElrsTelem.statusMs) > 99999 ? 99999 : (unsigned long)(now - ElrsTelem.statusMs)); // (198 characters at its longest; 'none': askings that brought no answer)
+        ElrsStale.counted(ElrsTelem.nStats);
+    }
+    ElrsSay(line);
+}
 // WHAT IS ONLY FOR THE GROUND (ElrsService calls it when the model cannot be flying - ElrsMayFly): "who is there?", the
 // reading of the module's own settings, and the bench's lines for the log. A request of ours goes out in place of ONE
 // channel frame, through the timer's one place for such a frame; a line of the log is a write to the card, and there is
@@ -4180,6 +4328,8 @@ __attribute__((noinline)) FLASHMEM static void ElrsOnTheGround(uint32_t now, boo
             ElrsPingMs = now;
         }
         ElrsStatusDue = ElrsState.green && !ElrsState.silent; // (x21: one asking for the module's state is owed - it goes below, in the first pass that may)
+        if (ElrsStale.stale)
+            ElrsStatusDue = true; // (TEST 84: ... and while its figures are called old - its answer "connected" is one of the two ways back)
         ElrsModuleLook(); // (x25: ... and is the module the one it was?)
         const uint8_t names = (uint8_t)((ElrsTelem.moduleName[0] ? 1 : 0) | (ElrsTelem.rxName[0] ? 2 : 0) | (ElrsTelem.fcName[0] ? 4 : 0));
         if (names != ElrsNamesSaid && !wrote)
@@ -4216,12 +4366,24 @@ __attribute__((noinline)) FLASHMEM static void ElrsOnTheGround(uint32_t now, boo
         ElrsWordHeldLook(now);
         if (ElrsCrsf::wordAskDue(ElrsWordPending, heard, ElrsMismatchLooks, (uint32_t)(now - ElrsStatusAskedMs)))
             ElrsStatusDue = true; // (x22: the word waits for the module's - asked at once, and again without the second's wait)
+        {   // (TEST 84) OLD FIGURES: the answer counted in the pass it came, as the mismatch's is; a model CALLED connected, a safety switch in use, no mismatch standing
+            const bool mayBegin = ElrsCrsf::staleMayBegin(heard, LedWasGreen, SafetyIsDefined(), ElrsWordPending, ElrsMismatchHeard, ElrsMismatchLooks);
+            const int st = ElrsStale.look(mayBegin, fresh, ElrsTelem.statusFlags, ElrsCrsf::upFigures(ElrsTelem), now, ElrsTelem.nStats);
+            if (st != 0)
+                ElrsStaleOwed = (int8_t)st; // (its line is a write to the card: never a second one in a pass - it is said in the first pass that has none)
+            if (!wrote && (ElrsStaleOwed != 0 || ElrsStale.note(mayBegin, now)))
+            {
+                ElrsStaleSay(ElrsStaleOwed, now);
+                ElrsStaleOwed = 0;
+                wrote = true;
+            }
+        }
     }
     // ... AND THE MODULE ASKED FOR ITS STATE, when one asking is owed: while a model is heard, and when nothing else is in hand (no
     // reading of its list, no change, no id on its way or just gone, the timer's place free) - and only into a wire that is running,
     // behind a fresh copy of the sticks, the timer not having said "the wire was silent" (N1: the id's frames come first then)
     // (x22: while the word waits, never closer than WORD_ASK_EVERY_MS - the second's asking among them: CLEAN_LOOKS answers span what they are meant to)
-    if (ElrsStatusDue && (!ElrsWordPending || (uint32_t)(now - ElrsStatusAskedMs) >= ElrsCrsf::WORD_ASK_EVERY_MS) && !ElrsWireGap && ElrsCrsf::statusAskMay(ElrsState.green && !ElrsState.silent, ElrsTelem.nModuleInfo != 0, !ElrsOtherLen, (!ElrsListBegun || list.done) && !list.ready && !ElrsListWanted && !ElrsChangeStep, ElrsIdQuietNow(now), ElrsWireMs, ElrsCopyMs, now))
+    if (ElrsStatusDue && (!ElrsWordPending || (uint32_t)(now - ElrsStatusAskedMs) >= ElrsCrsf::WORD_ASK_EVERY_MS) && !ElrsWireGap && ElrsCrsf::statusAskMay((ElrsState.green && !ElrsState.silent) || ElrsStale.stale, ElrsTelem.nModuleInfo != 0, !ElrsOtherLen, (!ElrsListBegun || list.done) && !list.ready && !ElrsListWanted && !ElrsChangeStep, ElrsIdQuietNow(now), ElrsWireMs, ElrsCopyMs, now))
     {
         uint8_t f[ElrsCrsf::PARAM_FRAME_LEN];
         ElrsCrsf::buildStatusAsk(f);
@@ -4235,6 +4397,7 @@ __attribute__((noinline)) FLASHMEM static void ElrsOnTheGround(uint32_t now, boo
         ElrsStatusAskedMs = now;
         if (ElrsStatusUnanswered < 255)
             ++ElrsStatusUnanswered;
+        ElrsStale.asked(); // (TEST 85: counted for the log's "stood still" line)
         if (ElrsHearState == 1 && ElrsHear.asked < 65535)
             ++ElrsHear.asked; // (2.1a: counted for the bench)
     }
@@ -5276,6 +5439,8 @@ FASTRUN static void ElrsService()
         heard = false; // The motor switch was refused ("please turn it off") and has not been seen off since. LDRC connects no model
                        // until it has (it sends nothing); here the sticks go on, the throttle held low, but no model is CONNECTED
                        // until then either - or the switch, still on, would start the motor at the connection.
+    if (ElrsStale.stale && ElrsStaleGround())
+        heard = false; // (TEST 84) the module says "no receiver" and repeats its last figures (ElrsCrsf::StaleWatch): ON THE GROUND they are not the model heard (it is set only with a safety switch in use)
     const bool wasHeard = ElrsState.green && !ElrsState.silent; // (x5: the Telemetry page's tally - below, behind "Connected")
     const bool wasSilent = ElrsState.silent;
     const bool ground = SafetyIsDefined() && !ElrsMayFly(); // (TEST 34: the ground has stood - with no safety switch, never: ElrsMayFly there reads ElrsState itself)
@@ -5504,6 +5669,9 @@ FASTRUN static void ElrsService()
             ElrsChangeMs = now; // (its frame HAD gone: the module has the change, and it is read back on the ground - found by review: it was called "kept" unread)
         ElrsChangeInBox = false;
         ElrsWifiAir(now); // (an asking about the module's WiFi ends here: never written again on the next ground)
+        ElrsStale.stale = false; // (TEST 84: nothing is called old while it may fly - nothing is asked there; back on the ground the count begins again)
+        ElrsStale.looks = 0;
+        ElrsStaleOwed = 0; // (TEST 85, M1: a line owed and not yet said is not said after the flight)
         if (second && CurrentView == ELRSVIEW)
             ElrsViewShow(); // (its line says why nothing can be changed)
         return;

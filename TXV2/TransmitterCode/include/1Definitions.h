@@ -28,7 +28,7 @@
 #define TXVERSION_MAJOR 2                  // first three *must* match RX but _EXTRA can be different
 #define TXVERSION_MINOR 5
 #define TXVERSION_MINIMUS 6
-#define TXVERSION_EXTRA "B220 20/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
+#define TXVERSION_EXTRA "B221 21/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
 
 // *************************************************************************************
 //          DEBUG OPTIONS (Uncomment any of these for that bit of debug info)          *
@@ -1391,6 +1391,7 @@ bool PipeRested();                              // (x20) ... the screen has had 
 bool PipeStale();                               // (x20) ... the pipe that is up was asked for another model
 bool ElrsDongleLooking();                       // (x20) ElrsCrsf.h: the page's look for a dongle is in hand (the bridge joined is not yet anybody's)
 void ElrsFlightSecond();   // (7 Dec 2026) the end-of-flight summary's figures, looked at once a second (ElrsCrsf.h)
+void ElrsPowerOffSay();    // (TEST 85) the power button with a model still called connected: the hearing's line for the log (ElrsCrsf.h)
 void ElrsFlightOver();     // (TEST 50) ... and the connection over: the flag down, the volts per cell emptied (RedLedOn)
 bool ElrsSummaryTake();    // ... true once: the connection ending now was an ELRS model's - its summary is ELRS's (LogFiles.h LogDisConnection)
 // (7 Dec 2026) the ELRS end-of-flight summary's lines (ElrsCrsf.h ElrsSummaryText; LogFiles.h writes them) - the same five here and in ElrsCrsf.h (a macro said twice the same is allowed)

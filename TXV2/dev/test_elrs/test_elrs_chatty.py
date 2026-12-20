@@ -1307,6 +1307,63 @@ int main() {
         const int f0 = fails;
         CHECK(absenceAllowed(true, false, true) && !absenceAllowed(true, false, false) && !absenceAllowed(true, true, true) && !absenceAllowed(false, false, true) && !absenceAllowed(false, true, true) && !absenceAllowed(true, true, false));
         CHECK(LINK_LOST_MS == 2000 && LINE_STALE_MS == 250 && lostNoticedBy(1000, 0) == 3000 && lostNoticedBy(1000, 5000) == 7000 && lostNoticedBy(0xFFFFFF00u, 0) == 0x000006D0u && lostNoticedBy(5, 1) == 2001);
+        {   // (TEST 84, 20 Dec 2026 - Red's bench: the receiver unplugged with the safety on, "Connected" for minutes, the quality frozen at 96) OLD FIGURES: StaleWatch
+            const uint32_t F = 0xD3D36005u, G = 0xD3D36105u, Z = 0xD3D30005u;
+            { StaleWatch w; CHECK(w.look(true, false, 0, F, 1000) == 0 && !w.stale);                           // the figures seen for the first time
+              int r = 0; for (uint32_t t = 2000; t <= 5000; t += 1000) r |= w.look(true, true, 0x00, F, t);      // four answers "no receiver", 3000 ms from the first to the last
+              CHECK(r == 0 && w.looks == 4 && !w.stale);
+              for (uint32_t t = 5001; t < 6000; t += 37) r |= w.look(true, false, 0, F, t); CHECK(r == 0 && !w.stale);   // ... and NOT between two answers, however long (answers lost: nothing is known)
+              CHECK(w.look(true, true, 0x00, F, 6000) == 1 && w.stale && w.looks == 5);                        // the fifth, 4000 ms behind the first: old
+              { StaleWatch q; q.look(true, false, 0, F, 0); int rq = 0; for (uint32_t t = 100; t <= 2500; t += 600) rq |= q.look(true, true, 0, F, t); CHECK(rq == 0 && q.looks == 5 && !q.stale && q.look(true, true, 0, F, 3599) == 0 && q.look(true, true, 0, F, 3600) == 1); }   // five in 2.4 s (asked faster): not before STALE_MS from the first
+              CHECK(w.look(false, false, 0, F, 9000) == 0 && w.stale && w.look(false, true, 0x08, F, 9500) == 0 && w.stale);   // it stands: the model given up meanwhile, "no receiver" again
+              // (TEST 86, Red's bench of TEST 85: the bit came back by itself, off and on, no receiver powered) NOT OVER BY ONE ANSWER WITH THE BIT: by STALE_BACK_LOOKS of them RUNNING
+              CHECK(STALE_BACK_LOOKS == 4 && STALE_BACK_LOOKS == CLEAN_LOOKS && w.look(false, true, 0x01, F, 10000) == 0 && w.stale && w.backs == 1 && w.looks == 0);
+              CHECK(w.look(false, true, 0x09, F, 11000) == 0 && w.look(false, true, 0x01, F, 12000) == 0 && w.stale && w.backs == 3 && w.look(false, false, 0, F, 12500) == 0 && w.backs == 3);
+              CHECK(w.look(false, true, 0x08, F, 13000) == 0 && w.stale && w.backs == 0 && w.looks == 1);          // "no receiver" between: counted from nothing again
+              { bool ever = false; for (uint32_t t = 14000; t < 600000; t += 1000) ever |= w.look(false, true, (t / 1000) % 4 ? 0x01 : 0x00, F, t) != 0 || !w.stale; CHECK(!ever); }   // three with the bit and one without, turn about, ten minutes: old throughout
+              w.look(false, true, 0x00, F, 600000); int at = 0, rr = 0; for (int k = 1; k <= 8 && !at; ++k) if ((rr = w.look(false, true, 0x01, F, 600000 + 1000 * (uint32_t)k)) != 0) at = k;
+              CHECK(at == 4 && rr == -2 && !w.stale && w.looks == 0); w.clear(); CHECK(w.backs == 0);                // the fourth running: over (-2)
+              // ... and what was counted in one spell of "old" is not the next one's: old again, three with the bit, a figure changes (over, -1), old again: four are wanted anew
+              for (uint32_t t = 700000; t <= 706000; t += 1000) w.look(true, true, 0, F, t); CHECK(w.stale); for (uint32_t t = 707000; t <= 709000; t += 1000) w.look(true, true, 1, F, t); CHECK(w.stale && w.backs == 3);
+              CHECK(w.look(true, false, 0, G, 709500) == -1 && !w.stale); for (uint32_t t = 710000; t <= 716000; t += 1000) w.look(true, true, 0, G, t); CHECK(w.stale && w.backs == 0);
+              CHECK(w.look(true, true, 1, G, 717000) == 0 && w.look(true, true, 1, G, 718000) == 0 && w.look(true, true, 1, G, 719000) == 0 && w.stale && w.look(true, true, 1, G, 720000) == -2 && !w.stale); }
+            { StaleWatch w; w.look(true, false, 0, F, 0); for (uint32_t t = 1000; t <= 6000; t += 1000) w.look(true, true, 0x08, F, t); CHECK(w.stale);   // (the armed bit is not read: only "connected")
+              CHECK(w.look(false, false, 0, G, 7000) == -1 && !w.stale);                                       // the figures change: over
+              for (uint32_t t = 8000; t <= 13000; t += 1000) w.look(true, true, 0, G, t);
+              CHECK(w.stale && w.look(true, false, 0, Z, 13100) == -1 && !w.stale); }                          // ... and a quality of 0 is a change too
+            { StaleWatch w; w.look(true, false, 0, F, 0); bool ever = false;                                     // A GOOD STEADY LINK: the figures never move, every answer says "connected" - an hour of it
+              for (uint32_t t = 1000; t <= 3600000; t += 1000) ever |= w.look(true, true, 0x01, F, t) != 0 || w.stale; CHECK(!ever && w.looks == 0); }
+            { StaleWatch w; w.look(true, false, 0, F, 0); bool ever = false;                                     // "no receiver" every time, but the figures move (a live link): never
+              for (uint32_t t = 1000; t <= 600000; t += 1000) ever |= w.look(true, true, 0, ((t / 3000) & 1) ? F : G, t) != 0 || w.stale; CHECK(!ever); }
+            { StaleWatch w; w.look(true, false, 0, F, 0); bool ever = false;                                     // three "no receiver" and one "connected", turn about, the figures steady: never
+              for (uint32_t t = 1000; t <= 600000; t += 1000) ever |= w.look(true, true, (t / 1000) % 4 == 0 ? 0x01 : 0x00, F, t) != 0 || w.stale; CHECK(!ever); }
+            { StaleWatch w; w.look(false, false, 0, F, 0); bool ever = false;                                    // not a model called connected (the word waits, a mismatch stands, no safety switch): never begun
+              for (uint32_t t = 1000; t <= 60000; t += 1000) ever |= w.look(false, true, 0, F, t) != 0 || w.stale; CHECK(!ever && w.looks == 0); }
+            { StaleWatch w; uint32_t t = 0xFFFFF000u; w.look(true, false, 0, F, t); int at = -1; for (int k = 1; k <= 8 && at < 0; ++k) { t += 1000; if (w.look(true, true, 0, F, t) == 1) at = k; }   // across the clock's roll-over
+              CHECK(at == 5); w.clear(); CHECK(!w.stale && w.looks == 0); }
+            { StaleWatch w; w.look(true, false, 0, F, 1000); CHECK(!w.note(true, 20999) && w.note(true, 21000) && !w.note(true, 30000) && !w.note(true, 40999) && w.note(true, 41000) && !w.note(true, 41001));   // (TEST 85: the log's "stood still" - every STALE_NOTE_MS while the figures stand, never two closer)
+              w.look(true, false, 0, G, 51000); CHECK(w.notes == 0 && !w.note(true, 70999) && !w.note(false, 71000) && w.note(true, 71000));                      // other figures: counted from their coming; not of a model that is not called connected ...
+              for (uint32_t t = 72000; t <= 76000; t += 1000) w.look(true, true, 0, G, t); CHECK(w.stale && !w.note(false, 90999) && w.note(false, 91000));         // ... but of figures called old, yes
+              int n = 2; for (uint32_t t = 92000; t <= 3600000; t += 1000) { static uint32_t last = 91000; if (w.note(false, t)) { CHECK(t - last >= STALE_NOTE_MS); last = t; ++n; } } CHECK(n == STALE_NOTES_MAX && STALE_NOTES_MAX == 30 && STALE_NOTE_MS == 20000); }   // (the card: no more than so many of one set of figures)
+            { StaleWatch w; w.look(true, false, 0, F, 1000, 500); w.asked(); w.asked(); w.asked(); w.look(true, true, 0x01, F, 2000, 600); w.look(true, true, 0x08, F, 3000, 700); w.look(true, true, 0x00, F, 3500, 800);   // (TEST 85) what the line counts: answers with the bit, without, askings, and the statistics' count as it was
+              CHECK(w.yes == 1 && w.no == 2 && w.asks == 3 && w.statsThen == 500 && w.looks == 2); w.counted(900); CHECK(w.yes == 0 && w.no == 0 && w.asks == 0 && w.statsThen == 900 && w.looks == 2);
+              w.asked(); w.look(true, true, 0, F, 4000, 950); w.look(true, false, 0, G, 4500, 990); CHECK(w.yes == 0 && w.no == 0 && w.asks == 0 && w.statsThen == 990 && w.looks == 0); }   // (other figures: counted from nothing)
+            // (TEST 85, the review's S2) THE GUARDS, each by itself. Inside look: four answers counted of a model that may be called old, the fifth in a pass where it may not (the word
+            // waits, a mismatch is being counted ...) - NOT old by that answer, and the count begins again; and staleMayBegin: every one of its six words is needed.
+            { StaleWatch w; w.look(true, false, 0, F, 0); for (uint32_t t = 1000; t <= 4000; t += 1000) w.look(true, true, 0, F, t); CHECK(w.looks == 4 && w.look(false, true, 0, F, 5000) == 0 && !w.stale && w.looks == 0);
+              int at = 0; for (int k = 1; k <= 8 && !at; ++k) if (w.look(true, true, 0, F, 5000 + 1000 * (uint32_t)k) == 1) at = k; CHECK(at == 5); }
+            CHECK(staleMayBegin(true, true, true, false, false, 0));
+            CHECK(!staleMayBegin(false, true, true, false, false, 0));   // not heard
+            CHECK(!staleMayBegin(true, false, true, false, false, 0));   // heard, not CALLED connected
+            CHECK(!staleMayBegin(true, true, false, false, false, 0));   // no safety switch in use
+            CHECK(!staleMayBegin(true, true, true, true, false, 0));     // the word waits
+            CHECK(!staleMayBegin(true, true, true, false, true, 0));     // a mismatch stands
+            CHECK(!staleMayBegin(true, true, true, false, false, 1) && !staleMayBegin(true, true, true, false, false, 255));   // ... or is being counted
+            { int n = 0; for (int m = 0; m < 64; ++m) n += staleMayBegin(m & 1, m & 2, m & 4, m & 8, m & 16, (uint8_t)((m & 32) ? 3 : 0)); CHECK(n == 1); }   // (of the 64 worlds: one)
+            { Telemetry t; t.upRssi1 = -45; t.upRssi2 = -47; t.upLq = 96; t.upSnr = 10; const uint32_t a = upFigures(t); t.upSnr = 9; const uint32_t b = upFigures(t); t.upSnr = 10; t.upLq = 0; const uint32_t c = upFigures(t);
+              t.upLq = 96; t.downLq = 50; t.txPower = 3; t.downRssi = -70; CHECK(a != b && a != c && ((a >> 8) & 0xFF) == 96 && upFigures(t) == a); }   // the four uplink figures only: the receiver's word (the module's own power and downlink are not)
+            CHECK(STALE_LOOKS == 5 && STALE_MS == 3500 && STALE_NOTE_MS == 20000 && STALE_MS > 3000 + 240);   // (over 4.1's own allowance and one report: a sound module has said its 0 by then)
+        }
         static const uint8_t st[] = ''' + carr(link_elrs) + r''';
         auto found = [](const std::vector<uint8_t> &v) { StatsScan sc; int n = 0; for (uint8_t b : v) if (sc.feed(b)) ++n; return n; };
         auto read = [](const std::vector<uint8_t> &v) { Parser p; Telemetry t; for (uint8_t b : v) p.feed(b, t, 77); return (int)t.nLink; };
@@ -1684,7 +1741,7 @@ else:
     # beginning and its end; the front page's part is ElrsMismatchSecond's, called once from the service.
     _MS = body('ElrsMismatchSecond') or ''
     if nocom(drv).count('ElrsCrsf::buildStatusAsk(') != 1 or nocom(GR).count('ElrsCrsf::buildStatusAsk(') != 1 \
-            or not re.search(r'if \(ElrsStatusDue && \(!ElrsWordPending \|\| \(uint32_t\)\(now - ElrsStatusAskedMs\) >= ElrsCrsf::WORD_ASK_EVERY_MS\) && !ElrsWireGap && ElrsCrsf::statusAskMay\(ElrsState\.green && !ElrsState\.silent, ElrsTelem\.nModuleInfo != 0, !ElrsOtherLen, \(!ElrsListBegun \|\| list\.done\) && !list\.ready && !ElrsListWanted && !ElrsChangeStep, ElrsIdQuietNow\(now\), ElrsWireMs, ElrsCopyMs, now\)\)\s*\{\s*uint8_t f\[ElrsCrsf::PARAM_FRAME_LEN\];\s*ElrsCrsf::buildStatusAsk\(f\);', nocom(GR)) \
+            or not re.search(r'if \(ElrsStatusDue && \(!ElrsWordPending \|\| \(uint32_t\)\(now - ElrsStatusAskedMs\) >= ElrsCrsf::WORD_ASK_EVERY_MS\) && !ElrsWireGap && ElrsCrsf::statusAskMay\(\(ElrsState\.green && !ElrsState\.silent\) \|\| ElrsStale\.stale, ElrsTelem\.nModuleInfo != 0, !ElrsOtherLen, \(!ElrsListBegun \|\| list\.done\) && !list\.ready && !ElrsListWanted && !ElrsChangeStep, ElrsIdQuietNow\(now\), ElrsWireMs, ElrsCopyMs, now\)\)\s*\{\s*uint8_t f\[ElrsCrsf::PARAM_FRAME_LEN\];\s*ElrsCrsf::buildStatusAsk\(f\);', nocom(GR)) \
             or 'inline bool mismatchSaid(uint8_t flags) { return (flags & STATUS_CONNECTED) && (flags & STATUS_MISMATCH); }' not in BLOCK \
             or 'ELRS_COLD(buildStatusAsk) inline void buildStatusAsk(uint8_t *out) { buildParamWrite(out, 0, 0); }' not in BLOCK \
             or not re.search(r'return heard && moduleKnown && placeFree && nothingInHand && idsQuiet && wireMs != 0 && \(uint32_t\)\(nowMs - wireMs\) < STATUS_WIRE_LIVE_MS\s*&& copyMs != 0 && \(uint32_t\)\(nowMs - copyMs\) < STATUS_COPY_LIVE_MS;', BLOCK) \
@@ -1693,13 +1750,29 @@ else:
             or not re.search(r'case T_ELRS_STATUS:\s*if \(n < 6 \|\| p\[1\] != ADDR_MODULE\) return;\s*t\.statusFlags = p\[5\];\s*t\.statusBad = p\[2\];\s*t\.statusGood = \(uint16_t\)\(\(\(uint16_t\)p\[3\] << 8\) \| p\[4\]\);\s*t\.statusMs = nowMs \? nowMs : 1;\s*\+\+t\.nStatus;\s*break;', nocom(BLOCK)) \
             or sorted(re.findall(r'\bElrsMismatchLooks = ([^;]+);', nocom(drv))) != sorted(['0', '0', '0', '0', '0', '0', '0, ElrsStatusUnanswered = 0', 'ElrsCrsf::mismatchCount(ElrsMismatchLooks, heard, fresh, ElrsTelem.statusFlags, ElrsStatusUnanswered)']) \
             or 'ElrsMismatchLooks = 0;' not in nocom(B) or 'ElrsMismatchLooks = 0;' not in nocom(E) or not re.match(r'\s*if \(!ElrsState\.green \|\| ElrsState\.silent\)\s*ElrsMismatchLooks = 0;\s*if \(!ElrsMayFly\(\)\)\s*ElrsMismatchAir = false;\s*else if \(!ElrsMismatchAir\)\s*\{\s*ElrsMismatchAir = true;\s*if \(!ElrsCrsf::mismatchKeptInAir\(ElrsTelem\.statusFlags, \(uint32_t\)\(now - ElrsTelem\.statusMs\)\)\)\s*ElrsMismatchLooks = 0;\s*\}\s*const bool waits = ElrsWordPending && ElrsState\.green && !ElrsState\.silent && SafetyIsDefined\(\);\s*const uint8_t told = ElrsCrsf::heldTold\(noModule, ElrsCrsf::numberSettled\(ElrsNumberChanged, \(uint32_t\)\(now - ElrsNumberMs\)\), ElrsCrsf::mismatchDue\(ElrsMismatchLooks\), ElrsAmsHolds\(\), ElrsAmsStep != 0,\s*waits && ElrsMismatchHere, waits && ElrsWordHeld, ElrsMismatchSaid, \(uint32_t\)\(now - ElrsWordMs\) >= ElrsCrsf::WORD_WAIT_MS\);\s*const bool mismatch = told == ElrsCrsf::TOLD_WRONG;', nocom(_MS)) \
-            or sorted(re.findall(r'\bElrsStatusDue = ([^;]+);', nocom(drv))) != ['ElrsState.green && !ElrsState.silent', 'false', 'false', 'false', 'true'] or sorted(re.findall(r'\bElrsStatusDue = ([^;]+);', nocom(GR))) != ['ElrsState.green && !ElrsState.silent', 'false', 'true'] \
+            or sorted(re.findall(r'\bElrsStatusDue = ([^;]+);', nocom(drv))) != ['ElrsState.green && !ElrsState.silent', 'false', 'false', 'false', 'true', 'true'] or sorted(re.findall(r'\bElrsStatusDue = ([^;]+);', nocom(GR))) != ['ElrsState.green && !ElrsState.silent', 'false', 'true', 'true'] or not re.search(r'ElrsStatusDue = ElrsState\.green && !ElrsState\.silent;\s*if \(ElrsStale\.stale\)\s*ElrsStatusDue = true;', nocom(GR)) \
             or not re.search(r'ElrsChangeMs = now;\s*ElrsMismatchLooks = 0;\s*ElrsCleanLooks = 0;\s*ElrsWordHeld = false;\s*ElrsWordMs = millis\(\);\s*ElrsStatusUnanswered = 0;\s*\}\s*else if \(ElrsChangeStep == 2 && !ElrsChangeInBox', nocom(GR)) or 'ElrsMismatchLooks = 0;' not in nocom(body('ElrsNewNumber') or '') \
             or not re.search(r'const uint32_t now = millis\(\);\s*if \(ElrsTitleOurs\)\s*ElrsTitleLook\(now\);', nocom(L)) or sorted(re.findall(r'\bElrsTitleOurs = ([^;]+);', nocom(drv))) != ['0', '0', '1', '2', '2', 'left'] \
             or not re.match(r'\s*if \(ElrsNoModuleWord \|\| ElrsMismatchWord \|\| ElrsAmsWord \|\| ElrsWifiWordStands\(\) \|\| ElrsBarTitle\(\) \|\| CurrentView != FRONTVIEW \|\| \(uint32_t\)\(now - ElrsTitleLookMs\) < 1000\)\s*return;\s*ElrsTitleLookMs = now;\s*const uint8_t left = \(uint8_t\)\(ElrsTitleOurs - 1\);\s*ElrsTitleBack\(\);\s*ElrsTitleOurs = left;\s*$', nocom(body('ElrsTitleLook') or '')) \
             or nocom(S).count('ElrsMismatchSecond(noModule, now)') != 1 or nocom(drv).count('ElrsMismatchSecond(') != 2 or 'PlaySound(WHAHWHAHMSG);' not in _MS or nocom(_MS).count('ElrsTitleSays(ElrsMismatchFlip, "WRONG MODEL NUMBER");') != 1 \
             or 'T_ELRS_STATUS' in nocom(drv) or re.search(r'statusFlags\s*=|nStatus\s*=[^=]', nocom(drv)):
         problems.append('ElrsCrsf.h: (x21) the wrong model number - the module\'s state asked in one place only (the ground\'s routine: owed, a model heard, nothing else in hand, the ids quiet, the wire running), counted there, put to nothing where the model is no longer heard and at the link\'s beginning and end; said by ElrsMismatchSecond alone (the box, the title, the sound, the log); (the second review) asked afresh behind a change written and another number, kept into the air only on a fresh answer, and a title that could not be put back is put back by ElrsTitleLook when the front page shows')
+    # (TEST 85, 20 Dec 2026 - the review of TEST 84, S1 S2 M1) OLD FIGURES, THE RULE'S EDGES IN THE TEXT: the ground's routine asks staleMayBegin with exactly these six
+    # (heard, CALLED connected, a safety switch in use, the word's wait, a mismatch said, a mismatch being counted); the watch and its owed line are put to nothing
+    # where the line begins, where it ends and where it may fly; an asking is counted in one place; and the power button says the hearing's line.
+    if nocom(GR).count('const bool mayBegin = ElrsCrsf::staleMayBegin(heard, LedWasGreen, SafetyIsDefined(), ElrsWordPending, ElrsMismatchHeard, ElrsMismatchLooks);') != 1 or len(re.findall(r'\bmayBegin\b', nocom(GR))) != 3 or len(re.findall(r'\bstaleMayBegin\(', nocom(drv))) != 1 \
+            or 'return heard && calledConnected && safetyInUse && !wordWaits && !mismatchHeard && mismatchLooks == 0;' not in BLOCK \
+            or nocom(GR).count('const int st = ElrsStale.look(mayBegin, fresh, ElrsTelem.statusFlags, ElrsCrsf::upFigures(ElrsTelem), now, ElrsTelem.nStats);') != 1 or len(re.findall(r'ElrsStale\.look\(', nocom(drv))) != 1 \
+            or sorted(re.findall(r'\bElrsStaleOwed = ([^;]+);', nocom(drv))) != ['(int8_t)st', '0', '0', '0', '0', '0'] \
+            or not re.search(r'ElrsState = ElrsCrsf::LinkState\(\);\s*ElrsStale = ElrsCrsf::StaleWatch\(\);\s*ElrsStaleOwed = 0;', nocom(body('ElrsBegin') or '')) \
+            or not re.search(r'ElrsStale\.clear\(\);\s*ElrsStaleOwed = 0;', nocom(body('ElrsEnd') or '')) \
+            or not re.search(r'ElrsWifiAir\(now\);\s*ElrsStale\.stale = false;\s*ElrsStale\.looks = 0;\s*ElrsStaleOwed = 0;\s*if \(second && CurrentView == ELRSVIEW\)\s*ElrsViewShow\(\);\s*return;', nocom(S)) \
+            or not re.search(r'\+\+ElrsStatusUnanswered;\s*ElrsStale\.asked\(\);\s*if \(ElrsHearState == 1', nocom(GR)) or len(re.findall(r'ElrsStale\.asked\(', nocom(drv))) != 1 \
+            or len(re.findall(r'\bElrsStaleSay\(', nocom(drv))) != 2 or len(re.findall(r'\bElrsStaleSay\(', nocom(GR))) != 1 \
+            or not re.search(r'if \(!wrote && \(ElrsStaleOwed != 0 \|\| ElrsStale\.note\(mayBegin, now\)\)\)\s*\{\s*ElrsStaleSay\(ElrsStaleOwed, now\);\s*ElrsStaleOwed = 0;\s*wrote = true;\s*\}', nocom(GR)) or len(re.findall(r'ElrsStale\.note\(', nocom(drv))) != 1 \
+            or not re.search(r'FLASHMEM __attribute__\(\(noinline\)\) void ElrsPowerOffSay\(\)\s*\{\s*if \(ElrsOn\)\s*ElrsHearSay\(\);\s*\}', nocom(drv)) or len(re.findall(r'\bElrsPowerOffSay\(', nocom(drv) + nocom(main))) != 2 \
+            or not re.search(r'if \(UseLog && LedWasGreen\)\s*\{\s*#ifdef ELRS_TEST\s*ElrsPowerOffSay\(\);\s*#endif\s*char PoweredOffMsg\[\] = "Transmitter powered off while still connected";\s*LogText\(PoweredOffMsg', nocom(main)):
+        problems.append('ElrsCrsf.h / main.cpp: (TEST 85) old figures - the ground\'s routine asks ElrsCrsf::staleMayBegin with heard, LedWasGreen, SafetyIsDefined(), ElrsWordPending, ElrsMismatchHeard, ElrsMismatchLooks and nothing else; the watch and its owed line are put to nothing in ElrsBegin, in ElrsEnd and in the service\'s "may fly" branch; the "stood still" line is said in one place, on the ground, behind "!wrote"; an asking of the module\'s state is counted in one place; Close_TX_Down says the hearing\'s line (ElrsPowerOffSay) before "powered off while still connected"')
     _RA = body('ElrsRxAsk') or ''   # (AMS for ELRS models: the receiver asked its number - two more places that leave a frame, in a routine of its own that only the ground's routine calls)
     if nocom(drv).count('ElrsOther[i] = f[i];') != 7 or nocom(_RA).count('ElrsOther[i] = f[i];') != 2 or nocom(GR).count('ElrsRxAsk(now, second);') != 1 or len(re.findall(r'\bElrsRxAsk\(', nocom(drv))) != 3 or nocom(GR).count('ElrsOther[i] = f[i];') != 4 or nocom(S).count('ElrsOther[i] = f[i];') != 1 or len(re.findall(_id_left, nocom(S))) != 1 \
             or _fills(drv) != sorted(['ElrsCrsf::PING_LEN', 'ElrsCrsf::PING_LEN', 'ElrsCrsf::PARAM_FRAME_LEN', 'ElrsCrsf::PARAM_FRAME_LEN', 'ElrsCrsf::PARAM_FRAME_LEN', 'ElrsCrsf::PARAM_FRAME_LEN', 'ElrsCrsf::MODEL_ID_LEN']) or _fills(_RA) != sorted(['ElrsCrsf::PING_LEN', 'ElrsCrsf::PARAM_FRAME_LEN']) or _fills(S) != ['ElrsCrsf::MODEL_ID_LEN'] or len(_fills(GR)) != 4:
@@ -2049,6 +2122,12 @@ _svc_now = body('ElrsService') or ''
 _SVC_W = re.compile(r'        else if \(ElrsWifiSecond\(\)\)\n            ; //[^\n]*\n')
 _svc_now = _SVC_W.sub('', _svc_now) if len(_SVC_W.findall(_svc_now)) == 1 and _SVC_W.sub('', _svc_now).count('Wifi') == 1 else ''
 _SVC_W2 = re.compile(r'        ElrsWifiAir\(now\); //[^\n]*\n')   # (... and, the safety off, its asking ended: one line)
+# (TEST 84, 20 Dec 2026) TWO PLACES MORE, word for word and counted: old figures are not the model heard ON THE GROUND (two lines before the tally's), and nothing is
+# called old while it may fly (two lines in the "may fly" branch). Taken out, the body is what it was; nothing else of ElrsStale stands in the service.
+_SVC_T84 = ['    if (ElrsStale.stale && ElrsStaleGround())\n        heard = false; // (TEST 84) the module says "no receiver" and repeats its last figures (ElrsCrsf::StaleWatch): ON THE GROUND they are not the model heard (it is set only with a safety switch in use)\n',
+            '        ElrsStale.stale = false; // (TEST 84: nothing is called old while it may fly - nothing is asked there; back on the ground the count begins again)\n        ElrsStale.looks = 0;\n        ElrsStaleOwed = 0; // (TEST 85, M1: a line owed and not yet said is not said after the flight)\n']
+for _t in _SVC_T84: _svc_now = _svc_now.replace(_t, '') if _svc_now.count(_t) == 1 else ''
+if 'ElrsStale' in _svc_now or 'FLASHMEM __attribute__((noinline)) static bool ElrsStaleGround() { return !ElrsMayFly(); }' not in drv: _svc_now = ''
 _svc_now = _SVC_W2.sub('', _svc_now) if len(_SVC_W2.findall(_svc_now)) == 1 else ''
 _svc_as_it_was = _svc_now.replace(_SVC_NEW, _SVC_OLD).replace(_SVC_A_NEW, _SVC_A_OLD).replace(_SVC_B_NEW, _SVC_B_OLD).replace(_SVC_C_NEW, _SVC_C_OLD).replace(_SVC_D_NEW, _SVC_D_OLD).replace(_SVC_E_NEW, _SVC_E_OLD) if (_svc_now.count(_SVC_NEW), _svc_now.count(_SVC_A_NEW), _svc_now.count(_SVC_B_NEW), _svc_now.count(_SVC_C_NEW), _svc_now.count(_SVC_D_NEW), _svc_now.count(_SVC_E_NEW)) == (1, 1, 1, 1, 1, 1) else ''
 # (B215, after the review) THREE PLACES MORE, each B215's own lines and counted: ElrsLink's first test (S2: "|| ElrsLdrcHeld"), the timer's "the id first"
@@ -2084,7 +2163,7 @@ _isr_as_it_was = _I215.sub('', _isr_now) if len(_I215.findall(_isr_now)) == 1 an
 _svc_as_it_was = _S215.sub('', _svc_as_it_was) if len(_S215.findall(_svc_as_it_was)) == 1 and 'ElrsIdFirst' not in _S215.sub('', _svc_as_it_was) else ''
 if _dg(_w25(_link_as_it_was)) != 'a8d48d89e2b703aa7b8c8a8de62d6fa62454dc4498716e9ee1f06ea327c90d27' or _dg(_w25(_svc_as_it_was)) != 'dbcbf07d771c90795c0c4a921854137f4b82cdb24464b7c4cb0ac0b183c735f8' \
         or 'ELRS test' in (body('ElrsLink') or '') + _svc_now + (body('ElrsSendIsr') or '') or _dg(_w25(_isr_as_it_was)) != '1194b49af2a527dd7ec10f7171cb2c86963b90d1f5c7a860edca3c42ba8e0571' or not _sd or _dg(_sd.group(1)) != 'f327e99512e184252e321e675a3f82efa64de81e306d47d79980ef61ec09950d':
-    problems.append('ElrsCrsf.h / transceiver.h: (stage 2.0) ElrsLink, ElrsSendIsr and SendData must be, byte for byte, the bodies of tag test25 (commit ec6cc1c) - the check of the search\'s settings is built beside them, not into them; and ElrsService that body but for FIVE places: the id owed ID_AGAIN_TIMES - 1 more times at the line\'s start, whatever the number (stage 2.0w); the return from an absence handed to ElrsAwayLook, and "NO TELEMETRY" said by ElrsSilentSay (x24); the front page\'s frame rate no longer counted there (TEST 33); the ground given to step and to ElrsGoneNow (TEST 34)')
+    problems.append('ElrsCrsf.h / transceiver.h: (stage 2.0) ElrsLink, ElrsSendIsr and SendData must be, byte for byte, the bodies of tag test25 (commit ec6cc1c) - the check of the search\'s settings is built beside them, not into them; and ElrsService that body but for FIVE places (and the two of TEST 84, word for word: old figures are not the model heard on the ground, and nothing is called old while it may fly): the id owed ID_AGAIN_TIMES - 1 more times at the line\'s start, whatever the number (stage 2.0w); the return from an absence handed to ElrsAwayLook, and "NO TELEMETRY" said by ElrsSilentSay (x24); the front page\'s frame rate no longer counted there (TEST 33); the ground given to step and to ElrsGoneNow (TEST 34)')
 # ---- (TEST 51, 10 Dec 2026 - Malcolm: "Confine automatic model selection to LDRC models ... let's be simple and search only LDRC - removing ELRS search
 # options entirely") THE ELRS SEARCH IS GONE, AND THE TEXT IS HELD TO THAT: "Find model ..." (Model options, the screen's code 272, its picker, its warning,
 # the listening search under number 62, the front page's box), "Prepare the ELRS search" and "Search check" (the write of 'Only this number: On' into the
@@ -2701,6 +2780,7 @@ void CheckMotorOff() { MotorEnabled = motorSwitchOn && !SafetyON; }
 void GetAllInputs() { ++computes; for (int i = 0; i < CHANNELSUSED; ++i) SendBuffer[i] = PreMixBuffer[i] = stick[i]; }   // (17 Dec 2026: PreMixBuffer too - the master's nudge adds it)
 void MixInputs() {} void CalculateAllOutputs() {} void SlowAnyServos() {} void MixOutputs() {} void DoTrimsAndSubtrims() {} void RerouteOutputs() {} void ServoReverse() {}
 static IntervalTimer *theTimer = nullptr;
+static bool module4xStuck = false;   // (TEST 84, 20 Dec 2026 - Red's bench) ... AND ONE THAT NEVER SAYS ITS 0: its last figures go on for as long as no receiver is connected (its state answers "no receiver")
 static bool module4x = false, module4xWas = false; static uint32_t module4xLostMs = 0; static long module4xZeros = 0, module4xGhosts = 0;   // (11 Dec 2026) THE MODULE ON ExpressLRS 4.x: its link statistics ALWAYS - a quality of 0 with no receiver connected, the last figures for up to 3 s behind a loss (tx_main.cpp checkSendLinkStatsToHandset)
 static uint8_t LINKSTATS[] = ''' + carr(link_elrs) + r''';   // (x16: no longer const - its power byte is the scene's to say: modulePower)
 // (x16, 18 Nov 2026) THE MODULE'S POWER in its link statistics (CRSF's code, byte 6 of the payload): the yellow's first link said 8 (50 mW), and the play's
@@ -3119,7 +3199,7 @@ static bool moduleTakes(const std::vector<uint8_t> &f) {
             if (conn14) ++moduleStatsSaid;
             else {   // (4.x, no receiver connected) the last figures for 0 to 3 s by the quality it had (50 % and under: none; 100 %: 3 s) - then a quality of 0
                 const uint32_t q = f[5] < 50 ? 50 : f[5] > 100 ? 100 : f[5], ghostMs = (q - 50) * 3000 / 50;
-                if (module4xLostMs && fakeMs - module4xLostMs <= ghostMs) ++module4xGhosts;
+                if (module4xStuck || (module4xLostMs && fakeMs - module4xLostMs <= ghostMs)) ++module4xGhosts;
                 else { module4xLostMs = 0; f[5] = 0; { uint8_t c = 0; for (size_t i = 2; i + 1 < f.size(); ++i) { c ^= f[i]; for (int k = 0; k < 8; ++k) c = (c & 0x80) ? (uint8_t)((c << 1) ^ 0xD5) : (uint8_t)(c << 1); } f.back() = c; } ++module4xZeros; } }
             moduleDue.push_back({fakeMs + 1, f}); } }   // only a module whose radio has started hears a model: its link statistics, 240 ms apart
     if (!(modelHeard && !statsStop && moduleRadiates() && !moduleNoRx()) && moduleNvs && moduleForeignPackets && moduleRxConnected() && fakeMs - lastStatsMs >= 240) { lastStatsMs = fakeMs; ++moduleStatsSaid; moduleDue.push_back({fakeMs + moduleSayMs, std::vector<uint8_t>(LINKSTATS, LINKSTATS + sizeof LINKSTATS)}); }   // (the review's rule 2) ... and one that calls itself connected for a packet that was not its own receiver's: the same
@@ -5618,6 +5698,170 @@ static void x41() {
     x17Fails += 0;
     printf("%s (x41) A MODULE ON ExpressLRS 4.x (link statistics always, a quality of 0 with no receiver): every scene of x41 by runs (%d failure(s))\n", xW(f0), fails - f0);
 }
+// ---- (x42, TEST 84, 20 Dec 2026 - Red's bench, B220, the module on ExpressLRS 4.1.0: the receiver unplugged with the safety on and the motor switch off -
+// "Connected" for minutes, the quality frozen at 96, the module's own light pulsing) A MODULE THAT GOES ON SAYING ITS LAST FIGURES and answers "no receiver".
+// On the ground, of a model called connected: STALE_LOOKS such answers running (five, a second apart: 4 s) with the figures unchanged = not the model heard (StaleWatch).
+static int x42Log(size_t from, const char *w) { int n = 0; for (size_t i = from; i < logLines.size(); ++i) if (logLines[i].find(w) != std::string::npos) ++n; return n; }
+static void x42() {
+    const int f0 = fails;
+    for (int v = 0; v < 2; ++v) {   // (a) THE FAULT: given up - and never connected again by the old figures; the model back: by the module's answer (v 0: the very same figures) or by the figures (v 1)
+        const int f1 = fails; const bool wordWas = ElrsWordOn; ElrsWordOn = true;   // (TEST 85, the review's M4: THE WORD WAITS, as the transmitter has it - the way back is played with it)
+        x17Begin(X16_OWNER, 0); module4x = true; module4xStuck = true; x17Link(96, -45, -45); x17Run(3000);
+        CHECK(ElrsState.green && !ElrsState.silent && LedWasGreen && Connected && ElrsTelem.upLq == 96 && !ElrsStale.stale && !ElrsWordPending);
+        const uint32_t at = fakeMs; const size_t l0 = logLines.size(); const long g0 = module4xGhosts, z0 = module4xZeros; modelHeard = false; uint32_t goneAt = 0;
+        for (int k = 0; k < 15000; ++k) { x17Pass(); if (!goneAt && !ElrsState.green) goneAt = fakeMs; }
+        CHECK(goneAt && goneAt - at >= 4000 && goneAt - at <= 6200 && !ElrsState.green && !LedWasGreen && !Connected && ElrsStale.stale && x42Log(l0, "ELRS: OLD FIGURES") == 1 && x42Log(l0, "ELRS: given up") == 1);
+        const uint32_t n0 = ElrsTelem.nStatus; bool ever = false; for (int k = 0; k < 45000; ++k) { x17Pass(); ever |= ElrsState.green || LedWasGreen || Connected; }
+        CHECK(!ever && ElrsOn && ElrsStale.stale && ElrsQuality() == 0 && ElrsPacketsGot() == 0 && module4xGhosts - g0 >= 200 && module4xZeros == z0 && ElrsTelem.upLq == 96 && (uint32_t)(ElrsTelem.nStatus - n0) >= 40);   // (the module still asked once a second: its answer is a way back)
+        CHECK(x42Log(l0, "ELRS: OLD FIGURES") == 1 && x42Log(l0, "ELRS: given up") == 1 && x42Log(l0, "stood still") == 3 && x42Log(l0, "stood still 6") == 1 && x42Log(l0, "since the last such line: 0 answers 'connected', ") == 2);   // (TEST 85: said every 20 s while they stand - of figures called old too)
+        if (v == 1) x17Link(97, -46, -45);
+        modelHeard = true; int g = 0, waited = 0; while (!LedWasGreen && ++g < 20000) { x17Pass(); waited += ElrsWordPending; } x17Run(500);
+        CHECK(waited > 100 && g < (v == 1 ? 1500 : 7000) && ElrsState.green && !ElrsState.silent && Connected && !ElrsStale.stale && x42Log(l0, "figures are new again") == (v == 1 ? 1 : 0) && x42Log(l0, "ELRS: the module says \"connected\" 4 times running, its figures unchanged") == (v == 1 ? 0 : 1));   // (TEST 86: the very same figures - by four answers with the bit, a second apart; other figures - at once, as TEST 85: 1088 ms)
+        printf("%s (x42) THE FAULT (%s): on the ground, the model switched off, a 4.x module that goes on saying LQ 96 and answers \"no receiver\" - given up %ld ms after; 45 s more of the same figures: never \"connected\" again, the module asked on (%u answers); the model on again, THE WORD WAITING for the module's clean answers as the transmitter has it (%d ms of it): connected %d ms later\n",
+               xW(f1), v ? "the model back with other figures" : "the model back with the very same figures", goneAt ? (long)(goneAt - at) : -1L, (unsigned)(ElrsTelem.nStatus - n0), waited, g);
+        module4x = module4xStuck = false; x17End(); ElrsWordOn = wordWas; }
+    for (int v = 0; v < 2; ++v) {   // (b) A REAL, STEADY LINK (the figures never move, the module answers "connected"): a minute on the ground - connected throughout, 3.x and 4.x
+        const int f1 = fails; x17Begin(X16_OWNER, 0); module4x = v == 1; const size_t l0 = logLines.size(); bool ok = true;
+        for (int k = 0; k < 60000; ++k) { x17Pass(); ok &= ElrsState.green && !ElrsState.silent && Connected && LedWasGreen && !ElrsStale.stale; }
+        CHECK(ok && ElrsStale.looks == 0 && x42Log(l0, "ELRS: OLD FIGURES") == 0 && x42Log(l0, "given up") == 0 && x42Log(l0, "stood still") == 3 && x42Log(l0, " 0 'no receiver' (0 running), ") == 3);
+        printf("%s (x42) A REAL STEADY LINK, a %s module, 60 s on the ground with not one figure moving: connected throughout (the log says every 20 s that the figures stand still, with the module's answers: all \"connected\" - and nothing follows from it)\n", xW(f1), v ? "4.x" : "3.x");
+        module4x = false; x17End(); }
+    {   // (c) A LIVE LINK WHOSE MODULE ANSWERS "NO RECEIVER": the figures move - connected throughout; and steady figures under answers that come and go - connected throughout
+        const int f1 = fails; x17Begin(X16_OWNER, 0); module4x = true; const size_t l0 = logLines.size(); bool ok = true; moduleSaysNoRx = true;
+        for (int k = 0; k < 30000; ++k) { if (k % 700 == 0) x17Link((uint8_t)(96 + (k / 700) % 3), -45, -45); x17Pass(); ok &= ElrsState.green && !ElrsState.silent && Connected && !ElrsStale.stale; }
+        CHECK(ok && x42Log(l0, "ELRS: OLD FIGURES") == 0);
+        x17Link(100, -45, -45); moduleSaysNoRx = false; x17Run(2000); bool ok2 = true;
+        for (int k = 0; k < 40000; ++k) { moduleSaysNoRx = (k % 4700) < 3200; x17Pass(); ok2 &= ElrsState.green && !ElrsState.silent && Connected && !ElrsStale.stale; }
+        moduleSaysNoRx = false; CHECK(ok2 && x42Log(l0, "ELRS: OLD FIGURES") == 0 && x42Log(l0, "given up") == 0);
+        printf("%s (x42) A LIVE LINK UNDER ANSWERS OF \"NO RECEIVER\": 30 s of them with the figures moving, then 40 s of steady figures with the answers coming and going (3.2 s without the bit, 1.5 s with): connected throughout, both\n", xW(f1));
+        module4x = false; x17End(); }
+    {   // (d) the modules that are sound: 3.x (its statistics stop) and 4.x (its 0 within 3 s) - given up as ever, and NOT by this rule
+        long gone[2] = {0, 0}; const int f1 = fails;
+        for (int v = 0; v < 2; ++v) { x17Begin(X16_OWNER, 0); module4x = v == 1; x17Run(2000); const size_t l0 = logLines.size(); const uint32_t at = fakeMs; modelHeard = false; uint32_t goneAt = 0;
+            for (int k = 0; k < 15000; ++k) { x17Pass(); if (!goneAt && !ElrsState.green) goneAt = fakeMs; }
+            gone[v] = goneAt ? (long)(goneAt - at) : -1; CHECK(goneAt && !ElrsStale.stale && x42Log(l0, "ELRS: OLD FIGURES") == 0 && x42Log(l0, "ELRS: given up") == 1);
+            modelHeard = true; int g = 0; while (!LedWasGreen && ++g < 20000) x17Pass(); CHECK(g < 20000 && Connected); module4x = false; x17End(); }
+        CHECK(gone[0] >= 1500 && gone[0] <= 2300 && gone[1] >= 3000 + 1500 && gone[1] <= 3000 + 240 + 2300);
+        printf("%s (x42) THE SOUND MODULES, on the ground, the model switched off: 3.x given up %ld ms after, 4.x %ld ms after (its 3 s of last figures, then its 0) - as before, and not by this rule (no \"old figures\" line)\n", xW(f1), gone[0], gone[1]);
+    }
+    {   // (e) IN THE AIR NOTHING IS CHANGED (nothing is asked there): the same module, the motor on - "heard" as B220 has it, for as long as it goes on; landed: given up
+        const int f1 = fails; x17Begin(X16_OWNER, 0); module4x = true; module4xStuck = true; x17Link(96, -45, -45); SafetyON = false; airborne = true; motorSwitchOn = true; x17Run(3000);
+        const size_t l0 = logLines.size(); modelHeard = false; bool as220 = true; for (int k = 0; k < 20000; ++k) { x17Pass(); as220 &= ElrsState.green && !ElrsState.silent && !ElrsStale.stale && ElrsStale.looks == 0; }
+        CHECK(as220 && x42Log(l0, "ELRS: OLD FIGURES") == 0);
+        motorSwitchOn = false; airborne = false; SafetyON = true; const uint32_t at = fakeMs; uint32_t goneAt = 0; for (int k = 0; k < 20000; ++k) { x17Pass(); if (!goneAt && !ElrsState.green) goneAt = fakeMs; }
+        CHECK(goneAt && goneAt - at >= STALE_MS && goneAt - at <= 300 + XG_MS + 6500 && ElrsStale.stale && !LedWasGreen);
+        // ... and the safety off again with the model still gone: nothing is called old while it may fly - B220's own word comes back ("heard"); the safety on: given up again
+        SafetyON = false; airborne = true; x17Run(3000); const bool back220 = ElrsState.green && !ElrsStale.stale;
+        SafetyON = true; airborne = false; const uint32_t at2 = fakeMs; uint32_t gone2 = 0; for (int k = 0; k < 20000; ++k) { x17Pass(); if (!gone2 && !ElrsState.green) gone2 = fakeMs; }
+        CHECK(back220 && gone2 && gone2 - at2 <= 300 + XG_MS + 6500 && ElrsStale.stale);
+        printf("%s (x42) IN THE AIR, THE SAME MODULE, THE MOTOR ON, THE MODEL GONE: 20 s \"heard\" exactly as B220 (nothing is asked in the air - NOT CURED THERE); landed (motor off, safety on): given up %ld ms after; the safety off again: B220's word again (%s); on again: given up %ld ms after\n",
+               xW(f1), goneAt ? (long)(goneAt - at) : -1L, back220 ? "heard" : "not heard", gone2 ? (long)(gone2 - at2) : -1L);
+        modelHeard = true; module4x = module4xStuck = false; x17Run(3000); x17End(); }
+
+    // ---- (TEST 85, 20 Dec 2026 - the review of TEST 84, S2: guards that could be taken out unnoticed) ONE SCENE A GUARD ----
+    {   // (f) NO SAFETY SWITCH IN USE: "the ground" is not known - the same fault is heard as B220 hears it, for as long as it goes on (the module is asked and answers "no receiver")
+        const int f1 = fails; x17Begin(X16_OWNER, 0); module4x = true; module4xStuck = true; x17Link(96, -45, -45); x17Run(3000);
+        safetyDefined = false; SafetyON = false; airborne = false; x17Run(1000); const size_t l0 = logLines.size(); const uint32_t n0 = ElrsTelem.nStatus; modelHeard = false; bool as220 = true, asked = true;
+        for (int k = 0; k < 20000; ++k) { x17Pass(); as220 &= ElrsState.green && !ElrsState.silent && LedWasGreen && !ElrsStale.stale && ElrsStale.looks == 0; asked &= !ElrsMayFly(); }
+        CHECK(as220 && asked && (uint32_t)(ElrsTelem.nStatus - n0) >= 15 && !(ElrsTelem.statusFlags & 1) && x42Log(l0, "ELRS: OLD FIGURES") == 0);
+        printf("%s (x42) NO SAFETY SWITCH IN USE, the same fault: 20 s, %u answers \"no receiver\" - never called old (B220's word: heard)\n", xW(f1), (unsigned)(ElrsTelem.nStatus - n0));
+        safetyDefined = true; SafetyON = true; modelHeard = true; module4x = module4xStuck = false; x17Run(3000); x17End(); }
+    {   // (g) A MISMATCH STANDS (the module said "wrong model number" under this number): that has its own rules - nothing is called old under it
+        const int f1 = fails; x17Begin(X16_OWNER, 0); module4x = true; module4xStuck = true; x17Link(96, -45, -45); moduleMismatch = true; int g = 0; while (!ElrsMismatchHeard && ++g < 8000) x17Pass(); x17Run(1000);
+        CHECK(ElrsMismatchHeard && ElrsState.green && !ElrsState.silent && LedWasGreen && !ElrsWordPending && SafetyIsDefined() && !ElrsMayFly());
+        const size_t l0 = logLines.size(); const uint32_t n0 = ElrsTelem.nStatus; modelHeard = false; bool never = true, stood = true;
+        for (int k = 0; k < 20000; ++k) { x17Pass(); never &= !ElrsStale.stale; stood &= ElrsMismatchHeard || ElrsMismatchLooks != 0; }
+        CHECK(never && stood && ElrsState.green && LedWasGreen && (uint32_t)(ElrsTelem.nStatus - n0) >= 15 && !(ElrsTelem.statusFlags & 1) && x42Log(l0, "ELRS: OLD FIGURES") == 0);
+        printf("%s (x42) A MISMATCH STANDING, the same fault: 20 s, %u answers \"no receiver\" - never called old\n", xW(f1), (unsigned)(ElrsTelem.nStatus - n0));
+        moduleMismatch = false; modelHeard = true; module4x = module4xStuck = false; x17Run(5000); x17End(); }
+    for (int v = 0; v < 2; ++v) {   // (h) THE WORD WAITS (heard, NOT CALLED CONNECTED: the module denies its receiver from the first answer on): B220's own word rule - nothing is called old.
+        // v 1: ... and the light lit meanwhile by another hand than the driver's (the test's): the word's wait alone still holds it
+        const int f1 = fails; const bool wordWas = ElrsWordOn; ElrsWordOn = true; x17Begin(X16_OWNER, 0); modelHeard = false; int g = 0; while (ElrsState.green && ++g < 9000) x17Pass(); x17Run(500);
+        CHECK(!ElrsState.green && !LedWasGreen);
+        module4x = true; module4xStuck = true; moduleSaysNoRx = true; x17Link(96, -45, -45); modelHeard = true; g = 0; while (!ElrsState.green && ++g < 9000) x17Pass(); x17Run(1500);
+        CHECK(ElrsState.green && !ElrsState.silent && ElrsWordPending && !LedWasGreen);
+        const size_t l0 = logLines.size(); const uint32_t n0 = ElrsTelem.nStatus; bool held = true;
+        for (int k = 0; k < 20000; ++k) { if (v) LedWasGreen = true; x17Pass(); held &= ElrsState.green && ElrsWordPending && !ElrsStale.stale && ElrsStale.looks == 0; }
+        if (v) LedWasGreen = false;
+        CHECK(held && (uint32_t)(ElrsTelem.nStatus - n0) >= 15 && !(ElrsTelem.statusFlags & 1) && x42Log(l0, "ELRS: OLD FIGURES") == 0);
+        moduleSaysNoRx = false; g = 0; while (!LedWasGreen && ++g < 20000) x17Pass(); x17Run(500); CHECK(g < 20000 && Connected && !ElrsWordPending && !ElrsStale.stale);
+        printf("%s (x42) THE WORD WAITS%s: heard and not called connected, 20 s of steady figures and %u answers \"no receiver\" - never called old; the module says \"connected\": connected %d ms later\n", xW(f1), v ? " (the light lit by another hand meanwhile)" : "", (unsigned)(ElrsTelem.nStatus - n0), g);
+        module4x = module4xStuck = false; x17End(); ElrsWordOn = wordWas; }
+    {   // (i) THE THREE PLACES THAT PUT IT TO NOTHING, each by itself (M1: the owed line with it): where it may fly, the line's end, the line's beginning
+        const int f1 = fails; x17Begin(X16_OWNER, 0); module4x = true; module4xStuck = true; x17Link(96, -45, -45); x17Run(3000); modelHeard = false; x17Run(9000);
+        CHECK(ElrsStale.stale && !ElrsState.green);
+        SafetyON = false; airborne = true; x17Run(100); const bool air1 = !ElrsStale.stale && ElrsMayFly(); ElrsStale.looks = 3; ElrsStaleOwed = 1; x17Pass();   // (the count and the owed line: put there by the test's hand)
+        CHECK(air1 && ElrsStale.looks == 0 && ElrsStaleOwed == 0 && !ElrsStale.stale);
+        ElrsStale.stale = true; ElrsStaleOwed = -1; x17Pass(); CHECK(!ElrsStale.stale && ElrsStaleOwed == 0);
+        SafetyON = true; airborne = false; x17Run(12000); CHECK(ElrsStale.stale && !ElrsState.green && ElrsOn);
+        const size_t l0 = logLines.size(); ElrsModel = false; ElrsStale.looks = 7; ElrsStaleOwed = -1; ElrsEnd();                                                   // THE LINE'S END
+        CHECK(!ElrsOn && !ElrsStale.stale && ElrsStale.looks == 0 && ElrsStaleOwed == 0);
+        x17Run(1000); CHECK(!ElrsOn && x42Log(l0, "figures are new again") == 0 && x42Log(l0, "ELRS: OLD FIGURES") == 0);
+        // THE LINE'S BEGINNING: whatever stood (the test's hand: called old, of the very figures a new line begins with - none - and a line owed) is put to nothing by ElrsBegin itself
+        ElrsStale.stale = true; ElrsStale.looks = 9; ElrsStale.figures = upFigures(Telemetry()); ElrsStaleOwed = 1;
+        ElrsModel = true; modelHeard = true; module4xStuck = false; int g = 0; while (!ElrsOn && ++g < 9000) x17Pass();
+        CHECK(ElrsOn && g < 9000 && !ElrsStale.stale && ElrsStale.looks == 0 && ElrsStaleOwed == 0);
+        g = 0; while (!LedWasGreen && ++g < 20000) x17Pass(); x17Run(1000); CHECK(g < 20000 && Connected && !ElrsStale.stale && x42Log(l0, "figures are new again") == 0 && x42Log(l0, "ELRS: OLD FIGURES") == 0);
+        printf("%s (x42) PUT TO NOTHING where it may fly, at the line's end and at its beginning - the watch, its count and its owed line, each place by itself; the model on a new line: connected %d ms later, no line of the old one's said\n", xW(f1), g);
+        module4x = false; x17End(); }
+    // ---- (TEST 85, S1) THE LOG, FOR A BENCH WHERE THE RULE DOES NOT ACT ----
+    {   // (j) the module says "connected" in ONE ANSWER OF FIVE and repeats its figures: never five running - "Connected" stays (as B220), and the log says every 20 s what came
+        const int f1 = fails; x17Begin(X16_OWNER, 0); module4x = true; x17Link(96, -45, -45); x17Run(1000); const uint32_t t0 = fakeMs; const int a0 = moduleStatusAnswers; uint32_t lineAt[8] = {0}; int n = 0; bool ok = true; std::string last;
+        for (int k = 0; k < 70000; ++k) { moduleSaysNoRx = ((moduleStatusAnswers - a0) % 5) != 4; const size_t before = logLines.size(); x17Pass();
+            for (size_t i = before; i < logLines.size(); ++i) if (logLines[i].find("stood still") != std::string::npos) { if (n < 8) lineAt[n] = fakeMs; ++n; last = logLines[i]; }
+            ok &= ElrsState.green && !ElrsState.silent && Connected && !ElrsStale.stale; }
+        moduleSaysNoRx = false;
+        CHECK(ok && n == 3 && lineAt[0] - t0 <= 20100 && lineAt[1] - lineAt[0] >= 20000 && lineAt[2] - lineAt[1] >= 20000 && lineAt[2] - lineAt[1] <= 20100);
+        unsigned secs = 0, lq = 0, yes = 0, no = 0, running = 9, none = 9, frames = 0, flags = 0; int dbm = 0; unsigned long old = 0; const size_t at = last.find("ELRS: figures");
+        const int got = at == std::string::npos ? 0 : sscanf(last.c_str() + at, "ELRS: figures stood still %u s (LQ %u%%, %d dBm); since the last such line: %u answers 'connected', %u 'no receiver' (%u running), %u none; %u link frames; flags 0x%X, %lu ms old",
+                                                             &secs, &lq, &dbm, &yes, &no, &running, &none, &frames, &flags, &old);
+        CHECK(got == 10 && secs >= 59 && secs <= 61 && lq == 96 && dbm == -45 && yes >= 3 && yes <= 5 && no >= 14 && no <= 17 && yes + no >= 19 && yes + no <= 21 && running <= 4 && none <= 1 && frames >= 50 && old <= 1100 && last.size() < 199);
+        // ... and a module that leaves EVERY SECOND ASKING unanswered (and says "connected" when it answers): the line counts the askings that brought no answer
+        modulePattern = "A."; modulePatternLoops = true; moduleAskN = 0; std::string last2; const size_t l2 = logLines.size();
+        for (int k = 0; k < 41000; ++k) x17Pass();
+        for (size_t i = l2; i < logLines.size(); ++i) if (logLines[i].find("stood still") != std::string::npos) last2 = logLines[i];
+        modulePattern.clear(); modulePatternLoops = false; const size_t at2 = last2.find("since the last such line: "); unsigned yes2 = 0, no2 = 9, run2 = 9, none2 = 0;
+        const int got2 = at2 == std::string::npos ? 0 : sscanf(last2.c_str() + at2, "since the last such line: %u answers 'connected', %u 'no receiver' (%u running), %u none;", &yes2, &no2, &run2, &none2);
+        CHECK(got2 == 4 && yes2 >= 8 && yes2 <= 12 && no2 == 0 && run2 == 0 && none2 >= 8 && none2 <= 12 && ElrsState.green && !ElrsStale.stale);
+        printf("%s (x42) THE MODULE SAYS \"CONNECTED\" IN ONE ANSWER OF FIVE, its figures standing, 70 s: connected throughout (as B220 - the rule wants five running); the log, every 20 s (%d lines), the last: \"%s\"; every second asking unanswered: \"%s\"\n", xW(f1), n, at == std::string::npos ? "" : last.c_str() + at, at2 == std::string::npos ? "" : last2.c_str() + at2);
+        module4x = false; x17End(); }
+    {   // (k) THE POWER BUTTON WITH A MODEL STILL CALLED CONNECTED: the hearing's line (it was written only at "given up") - once; and nothing written while it may fly
+        const int f1 = fails; x17Begin(X16_OWNER, 0); x17Run(3000); size_t l0 = logLines.size(); ElrsPowerOffSay();
+        CHECK(logLines.size() == l0 + 1 && x42Log(l0, "ELRS: heard ") == 1 && x42Log(l0, "; flags x") == 1); ElrsPowerOffSay(); CHECK(logLines.size() == l0 + 1);
+        x17End(); x17Begin(X16_OWNER, 0); SafetyON = false; airborne = true; x17Run(500); l0 = logLines.size(); const uint8_t kept = ElrsKept; ElrsPowerOffSay(); CHECK(logLines.size() == l0 && ElrsKept == kept && ElrsMayFly());
+        SafetyON = true; airborne = false; x17Run(3000);
+        printf("%s (x42) THE POWER BUTTON, a model still called connected: the hearing's line is written (once); while it may fly: nothing written, nothing kept\n", xW(f1));
+        x17End(); }
+
+    // ---- (TEST 86, 20 Dec 2026 - Red's bench of TEST 85, 21:34:35 to 21:35:07: NO RECEIVER POWERED, the module's "connected" bit back by itself, off and on) ----
+    {   // (l) THE BENCH AS IT WAS: figures frozen; "no receiver" (given up); then the bit for 0.6 s in every 1.7 s, 40 s of it. TEST 85: heard again by the first such answer, the word
+        // waited 10 s in vain - "NOT CALLED CONNECTED", wha-wha, the search. Now: old throughout - never heard, no sound, no word, no search. Then the bit steady: connected by four answers.
+        const int f1 = fails; const bool wordWas = ElrsWordOn; ElrsWordOn = true; x17Begin(X16_OWNER, 0); module4x = true; x17Link(89, -42, -42); x17Run(4000);
+        moduleSaysNoRx = true; x17Run(14000); CHECK(ElrsStale.stale && !ElrsState.green && !LedWasGreen);
+        const size_t l0 = logLines.size(), s0 = sounds.size(), x0 = texts.size(); const uint32_t t0 = fakeMs; const int a0 = moduleStatusAnswers; bool quiet = true; int withBit = 0, a1 = a0;
+        for (int k = 0; k < 40000; ++k) { moduleSaysNoRx = ((fakeMs - t0) % 1700) >= 600; x17Pass(); quiet &= ElrsStale.stale && !ElrsState.green && !LedWasGreen && !Connected && !ElrsWordPending && !ElrsWordHeld;
+            if (moduleStatusAnswers != a1) { a1 = moduleStatusAnswers; withBit += ElrsTelem.statusFlags & 1; } }
+        int search = 0; for (size_t i = x0; i < texts.size(); ++i) search += texts[i].find("Searching") != std::string::npos || texts[i].find("Asking the receiver") != std::string::npos;
+        CHECK(quiet && withBit >= 8 && a1 - a0 >= 35 && sounds.size() == s0 && search == 0 && x42Log(l0, "NOT CALLED CONNECTED") == 0 && x42Log(l0, "AMS") == 0 && x42Log(l0, "new again") == 0 && x42Log(l0, "times running") == 0 && x42Log(l0, "given up") == 0);
+        moduleSaysNoRx = false; int g = 0, old = 0; while (!LedWasGreen && ++g < 20000) { x17Pass(); old += ElrsStale.stale; } x17Run(500);
+        CHECK(g < 7000 && old >= 2000 && Connected && !ElrsStale.stale && x42Log(l0, "ELRS: the module says \"connected\" 4 times running, its figures unchanged") == 1 && x42Log(l0, "NOT CALLED CONNECTED") == 0);
+        printf("%s (x42) THE BIT COMES AND GOES BY ITSELF (0.6 s in every 1.7 s), the figures frozen, 40 s: %d answers, %d with the bit - old throughout: never heard, no sound, no \"NOT CALLED CONNECTED\", no search; the bit steady, the same figures: old for %d ms more (four answers), connected %d ms after\n", xW(f1), a1 - a0, withBit, old, g);
+        module4x = false; x17End(); ElrsWordOn = wordWas; }
+    {   // (m) WHAT REMAINS - A PHANTOM THAT HOLDS ITS BIT: no receiver, figures frozen, given up; then the bit for 8 s running, then gone again. Four answers end "old", the word's
+        // four follow: CALLED CONNECTED (the ordinary sound and words - no warning); the bit gone: old again by the rule, given up
+        const int f1 = fails; const bool wordWas = ElrsWordOn; ElrsWordOn = true; x17Begin(X16_OWNER, 0); module4x = true; x17Link(89, -42, -42); x17Run(4000);
+        moduleSaysNoRx = true; x17Run(14000); CHECK(ElrsStale.stale && !ElrsState.green && !LedWasGreen);
+        const size_t l0 = logLines.size(), s0 = sounds.size(); const uint32_t t0 = fakeMs; uint32_t upAt = 0, goneAt = 0; moduleSaysNoRx = false;
+        for (int k = 0; k < 8000; ++k) { x17Pass(); if (!upAt && LedWasGreen) upAt = fakeMs; }
+        const uint32_t t1 = fakeMs; moduleSaysNoRx = true; for (int k = 0; k < 15000; ++k) { x17Pass(); if (!goneAt && upAt && !ElrsState.green) goneAt = fakeMs; }
+        int wha = 0; for (size_t i = s0; i < sounds.size(); ++i) wha += sounds[i] == WHAHWHAHMSG;
+        CHECK(upAt && upAt - t0 >= 3000 && upAt - t0 <= 7000 && goneAt && goneAt - t1 >= STALE_MS && goneAt - t1 <= 6500 && ElrsStale.stale && !LedWasGreen && wha == 0 && x42Log(l0, "ELRS: OLD FIGURES") == 1 && x42Log(l0, "given up") == 1 && x42Log(l0, "NOT CALLED CONNECTED") == 0);
+        printf("%s (x42) WHAT REMAINS: a phantom that HOLDS its bit (8 s, no receiver, the figures frozen) is called connected %ld ms after the bit came (%d sound(s), none the warning), for %ld ms; the bit gone: given up %ld ms after\n",
+               xW(f1), upAt ? (long)(upAt - t0) : -1L, (int)(sounds.size() - s0), goneAt && upAt ? (long)(goneAt - upAt) : -1L, goneAt ? (long)(goneAt - t1) : -1L);
+        moduleSaysNoRx = false; module4x = false; x17Run(8000); x17End(); ElrsWordOn = wordWas; }
+    x17Fails += 0;
+    printf("%s (x42) A MODULE THAT GOES ON SAYING ITS LAST FIGURES (TEST 84, TEST 85, TEST 86): every scene of x42 by runs (%d failure(s))\n", xW(f0), fails - f0);
+}
 static void x17Ends() {
     const int f0 = fails;
     for (int k = 0; k < 6; ++k) {
@@ -5675,7 +5919,7 @@ static void xX17Play() {
     printf("X17SND x16's scenes (x17's rule watched): warning sounds at %s | x17's due by the play's own rule at %s (ms from %u)\n", x17Times(soundsAt(WHAHWHAHMSG, x17S0), x17T0).c_str(), x17Times(x17WantAll, x17T0).c_str(), (unsigned)x17T0);
     const int f0 = fails; const size_t sAll = sounds.size(); const uint32_t tAll = fakeMs; x17WantAll.clear();
     { const bool ok = LINKSTATS[3] == 206 && LINKSTATS[4] == 209 && LINKSTATS[5] == 92; const uint8_t c = LINKSTATS[sizeof LINKSTATS - 1]; x17LinkPlay(); CHECK(ok && c == LINKSTATS[sizeof LINKSTATS - 1]); }   // (the play's figures and its CRC: Python's frame)
-    x17Good(); x17Weak(); x17Flicker(); x17SafetyOff(); x17Flying(); x17Ends(); x17Cost(); x41();
+    x17Good(); x17Weak(); x17Flicker(); x17SafetyOff(); x17Flying(); x17Ends(); x17Cost(); x41(); x42();
     printDigest("after x17's scenes");
     printf("X17SND all of x17's scenes: warning sounds at %s | x17's due by the play's own rule at %s (ms from %u)\n", x17Times(soundsAt(WHAHWHAHMSG, sAll), tAll).c_str(), x17Times(x17WantAll, tAll).c_str(), (unsigned)tAll);
     x17Cap();   // (x17's header only, after the lines cmp17.py compares)
@@ -11579,7 +11823,7 @@ _n21 = re.sub(r'\s+', ' ', _nc(hdr)); _d21 = _nc(drv)
 _h21 = {n: _norm(body(n) or '') for n in ('ElrsHearBegin', 'ElrsHearEnd', 'ElrsHearForwarded', 'ElrsHearAnswer', 'ElrsHearRx', 'ElrsHearSay')}
 if any(t not in _n21 for t in ['constexpr uint16_t LISTEN_SLOWEST_HZ = 25;', "inline uint16_t rateHzOf(const char *words) { while (*words && (*words < '0' || *words > '9')) ++words; uint32_t hz = 0; for (uint8_t i = 0; i < 5 && *words >= '0' && *words <= '9'; ++i) hz = hz * 10 + (uint32_t)(*words++ - '0'); return (hz >= LISTEN_SLOWEST_HZ && hz <= 2000 && !(*words >= '0' && *words <= '9')) ? (uint16_t)hz : 0; }", 'inline uint16_t settingRateHz(const Setting &rate, uint8_t idRead, uint8_t linkId) { if (!rate.known || rate.cut || idRead != linkId) return 0; char o[40]; return optionText(rate.options, rate.value, o, sizeof(o)) ? rateHzOf(o) : 0; }']) or len(re.findall(r'\bsettingRateHz\(', _d21)) != 1 or len(re.findall(r'\brateHzOf\(', _d21)) != 0 \
         or any(_h21[n] != w for n, w in [('ElrsHearAnswer', 'if (ElrsHearState != 1) return; if (ElrsHear.answered < 65535) ++ElrsHear.answered; const uint8_t flags = ElrsTelem.statusFlags; if (ElrsHear.changes && flags == ElrsHear.lastFlags) return; ElrsHear.lastFlags = flags; if (ElrsHear.changes < 5) { const uint32_t at = (uint32_t)(now - ElrsHear.heardMs), stats = ElrsTelem.linkMs ? (uint32_t)(now - ElrsTelem.linkMs) : 9999, fwd = ElrsHear.forwardedMs ? (uint32_t)(now - ElrsHear.forwardedMs) : 9999; auto &c = ElrsHear.change[ElrsHear.changes]; c.flags = flags; c.atMs = (uint16_t)(at > 65535 ? 65535 : at); c.statsAgeMs = (uint16_t)(stats > 9999 ? 9999 : stats); c.sinceForwardedMs = (uint16_t)(fwd > 9999 ? 9999 : fwd); } if (ElrsHear.changes < 255) ++ElrsHear.changes;'), ('ElrsHearBegin', 'memset(&ElrsHear, 0, sizeof(ElrsHear)); ElrsHear.heardMs = now; ElrsHearState = 1;'), ('ElrsHearEnd', 'if (ElrsHearState != 1) return; const uint32_t secs = (uint32_t)(millis() - ElrsHear.heardMs) / 1000; ElrsHear.endedSecs = (uint16_t)(secs > 9999 ? 9999 : secs); ElrsHearState = 2;'), ('ElrsHearForwarded', 'if (ElrsHearState == 1) ElrsHear.forwardedMs = now ? now : 1;'), ('ElrsHearRx', 'if (ElrsHearState != 1) return; const uint32_t pieces = ElrsHear.rxPieces + (ElrsRxBegun ? ElrsTelem.rx.asked : 0), came = ElrsHear.rxPieceAns + (ElrsRxBegun ? ElrsTelem.rx.chunks : 0); ElrsHear.rxPieces = (uint16_t)(pieces > 9999 ? 9999 : pieces); ElrsHear.rxPieceAns = (uint16_t)(came > 9999 ? 9999 : came); const uint16_t pings = (uint16_t)(ElrsHear.rxPings + ElrsRxPings); ElrsHear.rxPings = (uint8_t)(pings > 255 ? 255 : pings); if (ElrsRxBegun && ElrsHear.rxPingAns < 255) ++ElrsHear.rxPingAns;'), ('ElrsHearSay', 'if (!ElrsHearState) return; const uint32_t lasted = ElrsHearState == 2 ? ElrsHear.endedSecs : (uint32_t)(millis() - ElrsHear.heardMs) / 1000; ElrsHearState = 0; if (!SafetyIsDefined() || ElrsMayFly()) return; char line[200], list[100]; list[0] = 0; size_t w = 0; for (uint8_t k = 0; k < ElrsHear.changes && k < 5 && w + 20 <= sizeof(list); ++k) w += (size_t)snprintf(list + w, sizeof(list) - w, PSTR(" %02X@%u/%u/%u"), (unsigned)ElrsHear.change[k].flags, (unsigned)ElrsHear.change[k].atMs, (unsigned)ElrsHear.change[k].statsAgeMs, (unsigned)ElrsHear.change[k].sinceForwardedMs); snprintf(line, sizeof(line), PSTR("ELRS: heard %lu s: state %u/%u; flags x%u%s; rx ping %u/%u piece %u/%u"), (unsigned long)(lasted > 9999 ? 9999 : lasted), (unsigned)ElrsHear.asked, (unsigned)ElrsHear.answered, (unsigned)ElrsHear.changes, list, (unsigned)ElrsHear.rxPings, (unsigned)ElrsHear.rxPingAns, (unsigned)ElrsHear.rxPieces, (unsigned)ElrsHear.rxPieceAns); ElrsSay(line);')]) \
-        or {n: len(re.findall(r'\b' + n + r'\(', _d21)) for n in _h21} != {'ElrsHearBegin': 2, 'ElrsHearEnd': 2, 'ElrsHearForwarded': 4, 'ElrsHearAnswer': 2, 'ElrsHearRx': 2, 'ElrsHearSay': 4} \
+        or {n: len(re.findall(r'\b' + n + r'\(', _d21)) for n in _h21} != {'ElrsHearBegin': 2, 'ElrsHearEnd': 2, 'ElrsHearForwarded': 4, 'ElrsHearAnswer': 2, 'ElrsHearRx': 2, 'ElrsHearSay': 5} \
         or re.search(r'ElrsHear(?!d)', _nc(S) + _nc(L) + _nc(I)) or len(re.findall(r'ElrsHear(?!d)', _nc(E))) != 1 or not re.match(r'\s*ElrsHearEnd\(\);', _nc(E)) \
         or 'DMAMEM static ElrsHearing ElrsHear;' not in drv or 'static uint8_t ElrsHearState = 0;' not in drv or sorted(re.findall(r'\bElrsHearState = ([^;]+);', _d21)) != ['0', '0', '1', '2'] \
         or any(('FLASHMEM __attribute__((noinline)) static void ' + n + '(') not in drv for n in ('ElrsHearBegin', 'ElrsHearEnd', 'ElrsHearForwarded', 'ElrsHearAnswer', 'ElrsHearRx')) or 'FLASHMEM static void ElrsHearSay()\n{' not in drv \
@@ -11588,7 +11832,7 @@ if any(t not in _n21 for t in ['constexpr uint16_t LISTEN_SLOWEST_HZ = 25;', "in
         or re.search(r'[?:] "', ' '.join(_h21.values())) \
         or len('ELRS: heard 9999 s: state 65535/65535; flags x255' + 5 * ' FF@65535/9999/9999' + '; rx ping 255/255 piece 9999/9999') > 199 \
         or 'starts in 0.3 s"));' not in drv or 'chatty log (ELRS test build)"));' not in drv or _nc(drv).count('ELRS test') != 1 or _nc(drv).count('log (ELRS test build') != 1 or 'quiet log' in _nc(drv):
-    problems.append('(stage 2.1a; TEST 51) the text: the rate from the row held word for word, asked in one place (the summary); the hearing\'s six routines in flash, held word for word, said in two places each beside a line said anyway - not in ElrsEnd, not from the door, the timer or the service; no bare text; every line fits; (B215) the release\'s line at a switch-on of the module carries no sign, the chatty test build\'s reads "ELRS test build", and nothing else of the driver holds the mark')
+    problems.append('(stage 2.1a; TEST 51) the text: the rate from the row held word for word, asked in one place (the summary); the hearing\'s six routines in flash, held word for word, said in two places each beside a line said anyway (TEST 85: and by ElrsPowerOffSay, beside the power button\'s own line) - not in ElrsEnd, not from the door, the timer or the service; no bare text; every line fits; (B215) the release\'s line at a switch-on of the module carries no sign, the chatty test build\'s reads "ELRS test build", and nothing else of the driver holds the mark')
 else: print('PASS (stage 2.1a; TEST 51: the long rest, the version\'s rule and the check are gone) the text: the rate from the row held word for word and asked by the summary alone; the hearing\'s line: six routines in flash, said in two places beside lines said anyway, its store in the second memory; no bare text; (B215) a release\'s switch-on line has no test build\'s sign, the chatty build\'s has it')
 # ---- (x26, 26 Nov 2026) "STOP FLYING" THE MOMENT THE PACK IS PULLED: on the ground the model's first low-battery warning waits for a second low look at a NEW
 # reading; in the air nothing changes. The transmitter's own routines (CheckRXVolts, CheckBatteryStates, item 5's lines, RadiosMustBeOff), lifted whole, built
