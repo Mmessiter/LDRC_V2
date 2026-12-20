@@ -105,6 +105,10 @@ static std::string Trace(size_t from = 0, size_t to = (size_t)-1) { std::string 
 // ---- the transmitter's state
 static uint8_t CurrentView = FRONTVIEW, CurrentMode = NORMAL, PupilIsAlive = 7, MasterIsAlive = 7;
 static uint32_t ModelNumber = 3, PreviousModelNumber = 3, LastTimeRead = 99, LastShowTime = 99;
+#ifndef BUDDY_OFF
+#define BUDDY_OFF 0
+#endif
+static uint8_t BuddyState = BUDDY_OFF; // (17 Dec 2026: EndBuddyView - Master off, the pupil is no longer flying)
 static bool BuddyPupilOnWireless = false, BuddyMasterOnWireless = false, WirelessBuddy = false, LedWasGreen = false, GPS_RX_FIX = true, ModelMatched = false, BoundFlag = false;
 static bool CentreNotePending = false, ModelMatchFailed = true, BankSoundHeld = false, QuestionOvertaken = false;
 static uint8_t Buddy_Low_Position = 0, Buddy_Mid_Position = 1, Buddy_Hi_Position = 2, PreviousBank = 1;
@@ -229,6 +233,8 @@ static void OldScenes()
     Fresh(MODELSVIEW); ModelNumber = 5; ModelViewEnd(); T("models, another model chosen"); CHECK(CurrentView == FRONTVIEW && !ModelMatchFailed && CentreNotePending && ModelNumber == 5);
     Fresh(MODELSVIEW); ModelNumber = 5; confirmAnswer = false; ModelViewEnd(); T("models, another model refused"); CHECK(CurrentView == FRONTVIEW && !ModelMatchFailed && !CentreNotePending && ModelNumber == 3);
     Fresh(BUDDYVIEW); EndBuddyView(); T("buddy"); CHECK(CurrentView == FRONTVIEW);
+    Fresh(BUDDYVIEW); BuddyState = 2; box["BuddyM"] = 0; EndBuddyView(); CHECK(BuddyState == BUDDY_OFF);              // Master unticked with the switch held: nobody flies but the sticks here
+    Fresh(BUDDYVIEW); BuddyState = 2; box["BuddyM"] = 1; confirmAnswer = true; EndBuddyView(); CHECK(BuddyState == 2); BuddyState = BUDDY_OFF; // ... still ticked: as it was
     Fresh(BUDDYVIEW); boxAnswer = 0; box["BuddyM"] = 1; confirmAnswer = false; EndBuddyView(); T("buddy, the question refused"); CHECK(CurrentView == BUDDYVIEW);
     Fresh(PONGVIEW); CurrentMode = PONGMODE; F48(); T("pong"); CHECK(CurrentView == FRONTVIEW);
     Fresh(RXSETUPVIEW); F48(); T("the Model menu's OK"); CHECK(CurrentView == FRONTVIEW);
@@ -625,7 +631,7 @@ check('ELRS' not in vr.upper().replace('#IFDEF ELRS_TEST', ''), 'ViewReturn.h do
 gf = main[main.find('\nvoid GotoFrontView()\n{'):][:400]
 check(re.search(r'void GotoFrontView\(\)\n\{\n    char FrontView_Connected\[\] = "Connected";\n    ViewCallClear\(\);', gf) is not None, 'main.cpp GotoFrontView: ViewCallClear() is its first act')
 gfw = lift(blank(main), r'\nvoid GotoFrontView\(\)\s*\{')
-check('if (CurrentView == PONGVIEW)\n        ReadOneModel(ModelNumber);' in gfw and 'if (CurrentMode != LISTENMODE)\n        CurrentMode = NORMAL;' in gfw and 'if (BuddyPupilOnWireless)\n        StartBuddyListen();' in gfw
+check('if (CurrentView == PONGVIEW)\n        ReadOneModel(ModelNumber);' in gfw and 'if (CurrentMode != LISTENMODE)\n        CurrentMode = NORMAL;' in gfw and re.search(r'if \(BuddyPupilOnWireless\)\n    \{\n        if \(!WasBuddyPupilOnWireless\)\n            PupilBegins\(\);[^\n]*\n        StartBuddyListen\(\);\n    \}', gfw)
       and gfw.index('PupilIsAlive = 0;') < gfw.index('ReadOneModel(ModelNumber);') < gfw.index('CurrentMode = NORMAL;') < gfw.index('SendCommand(pFrontView);') < gfw.index('StartBuddyListen();'),
       'main.cpp GotoFrontView: what it does for Pong, in the order FrontViewOrCaller copies (the counts, the model read back, the mode, the page, a pupil\'s listening)')
 # function 48, and the header in its place

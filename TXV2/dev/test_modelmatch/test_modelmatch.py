@@ -39,6 +39,13 @@ def lift(text, head):
 # (3 Dec 2026) the buddy PUPIL'S search for the master's model (BuddyWireless.h LoadCorrectModel): the same rule, the same three ways
 BNOW = lift(src('include/BuddyWireless.h'), 'bool LoadCorrectModel(uint64_t ModelID)'); BWAS = lift(open(os.path.join(HERE, 'buddy_as_test39.h'), encoding='utf-8').read(), 'bool LoadCorrectModel(uint64_t ModelID)')
 BPLAIN = without_elrs(BNOW)
+# (17 Dec 2026) an ELRS master sends its model's id MARKED: the marks are the firmware's own lines (ElrsCrsf.h)
+_E = src('include/ElrsCrsf.h').split('\n')
+def line(head):
+    g = [l for l in _E if l.startswith(head)]; assert len(g) == 1, head; return g[0] + '\n'
+# (the search itself would take a memory with no id for a marked id of none: its ONE caller keeps that from it - and dev/test_buddypair runs it)
+_B = src('include/BuddyWireless.h'); assert len(re.findall(r'(?<!bool )LoadCorrectModel\(', _B)) == 1 and 'if (marked ? (bare && !(ElrsModel && bare == ModelsMacUnionSaved.Val64)) : (bare != ModelsMacUnionSaved.Val64))' in _B, "no search for an ELRS master's model with no id"
+MARKS = 'namespace ElrsCrsf {\n' + line('constexpr uint64_t BUDDY_ID_BYTE7') + ''.join(line('inline ' + h) for h in ('uint64_t buddyMarked(', 'bool buddyIsMarked(', 'uint64_t buddyBare(')) + '}\n' + ''.join(line('FLASHMEM ' + h) for h in ('uint64_t ElrsBuddyMark(', 'bool ElrsBuddyIsMarked(', 'uint64_t ElrsBuddyBare('))
 assert '#ifdef ELRS_TEST' in BNOW and 'Elrs' not in BWAS and BPLAIN.split() == BWAS.split(), "the pupil's search in a build without the driver is the old one, word for word"
 assert 'Elrs' not in PLAIN and 'ELRS' not in PLAIN, 'a build without the driver holds no word of ELRS'
 PROG = r'''
@@ -80,6 +87,7 @@ static void GotoFrontView() { said += "front;"; }
 static bool RadiosMustBeOff() { return radiosOff; }
 static void CheckModelName() { said += "checkname;"; } static void ShowModelImage() { said += "image;"; }
 static bool held = false;   // an LDRC model has been connected and may still be flying (the driver's latch)
+''' + MARKS + r'''
 namespace was {
 ''' + BWAS + r'''
 ''' + WAS + r'''
@@ -90,6 +98,7 @@ namespace plain {
 }
 namespace now {
 static bool ElrsLdrcFlies() { return held; }
+bool ElrsLookRefused() { return false; }   // (20 Dec 2026: the look for an LDRC model is not the one that heard the receiver in these cases - its own are dev/test_ldrclook)
 ''' + BNOW + r'''
 ''' + NOW + r'''
 }
@@ -242,6 +251,16 @@ int main() {
         const int cur = 1 + r() % 90; world(cur, true); const uint64_t id = 0x7300000000ull + t * 3u; const int n = r() % 3; for (int q = 0; q < n; ++q) mem[1 + r() % 90].mac = id; ReadOneModel(cur);
         const bool ok = now::LoadCorrectModel(id);
         CHECK(ok ? (!mem[ModelNumber].elrs && mem[ModelNumber].mac == id) : ModelNumber == cur);
+    }
+    // =========== D. AN ELRS MASTER: ITS ID COMES MARKED (17 Dec 2026): only a memory set to ELRS with that id will do; no id, none; a transmitter without the rule finds nothing ===========
+    CHECK(ElrsBuddyIsMarked(ElrsBuddyMark(0x7400000000ull)) && !ElrsBuddyIsMarked(0x7400000000ull) && ElrsBuddyBare(ElrsBuddyMark(0xD000007400000003ull)) == 0xD000007400000003ull && ElrsBuddyBare(0xD000007400000003ull) == 0xD000007400000003ull);
+    for (int t = 0; t < 3000; ++t) {
+        const int cur = 1 + r() % 90; int k, j; do k = 1 + r() % 90; while (k == cur); do j = 1 + r() % 90; while (j == cur || j == k);
+        const int kind = r() % 4; const uint64_t id = 0x7400000000ull + t * 3u + (r() & 1 ? 0xD000000000000000ull : 0ull);
+        world(cur, false); if (kind & 1) { mem[k].mac = id; mem[k].elrs = true; } if (kind & 2) mem[j].mac = id; ReadOneModel(cur); const State s0 = keep();
+        const bool ok = now::LoadCorrectModel(ElrsBuddyMark(id));
+        CHECK(ok == ((kind & 1) != 0) && ModelNumber == (ok ? k : cur) && ElrsModel == ok && !memcmp(mem, s0.m, sizeof(mem)));
+        put(s0); CHECK(!was::LoadCorrectModel(ElrsBuddyMark(id)) && ModelNumber == cur);
     }
     printf("test_modelmatch: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

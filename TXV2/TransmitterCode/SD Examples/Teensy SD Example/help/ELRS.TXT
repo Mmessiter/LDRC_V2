@@ -42,6 +42,24 @@ This model memory is set to ELRS, but no module answers.|
 Fit the module. Or, WITH THE SAFETY ON, choose another model|
 memory, or switch ELRS receiver off in Model options. Until the|
 safety is on the transmitter sends nothing by LDRC either.||
+AN LDRC MODEL SWITCHED ON:|
+With an ELRS memory loaded, switch an LDRC model on. The|
+transmitter finds it, loads its own memory and ends the ELRS|
+link. It is connected in about two seconds.|
+It looks only on the front page, with AMS on, the safety on|
+(motor off), and no ELRS model connected.|
+Once an ELRS model has been heard it looks no more. To make it|
+look again: switch the transmitter off and on. Or choose an|
+LDRC memory, then the ELRS one again.|
+An LDRC model still switched on? An ELRS memory chosen by hand|
+is undone a few seconds later: that model's memory comes back.|
+Switch the LDRC model off first.|
+One 'not found' sound: no memory holds that model's ID. Choose|
+its memory on the Models page.|
+The model's receiver needs firmware 0.9.930 or later. The older|
+V1 receivers are not found: choose their memory by hand.|
+A NEXUS-XR (ELRS built in): fit an LDRC receiver to it only if|
+that is its primary receiver. Otherwise use a dongle.||
 TWO TRANSMITTERS:|
 Each transmitter's module keeps its own settings for a number.|
 Set the four rows, and Only this number, on each transmitter|

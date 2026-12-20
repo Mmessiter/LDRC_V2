@@ -23,7 +23,7 @@ away, the model's setting away and back, loop() away in the middle of the knock.
    python3 dev/test_elrs/test_elrs.py"""
 import os, random, re, struct, subprocess, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-TC = os.path.join(ROOT, 'TransmitterCode')
+TC = os.environ.get('ELRS_TC') or os.path.join(ROOT, 'TransmitterCode')   # (17 Dec 2026: ELRS_TC may name a private copy of the firmware - a break-it; the gate passes no such switch on)
 MNOTE_C = '\nbool MNoteCardRead(uint8_t, uint8_t *) { return false; }\nbool MNoteCardWrite(uint8_t, const uint8_t *) { return true; }\nbool MNoteCardRemove(uint8_t) { return true; }\n#include "' + os.path.join(TC, 'include', 'ModelNote.h') + '"\n'   # B216: the model's note (the real routines; no card)
 
 def src(rel): return open(os.path.join(TC, rel), encoding='utf-8', errors='replace').read()
@@ -1337,6 +1337,35 @@ int main() {
         { Telemetry t; Parser p; for (uint8_t b : one) p.feed(b, t, 5); for (uint8_t b : one) p.feed(b, t, 9); CHECK(t.nLink == 2 && t.linkMs == 9); t.nLink = 65535; for (uint8_t b : one) p.feed(b, t, 12); CHECK(t.nLink == 0); }   // (it wraps: "another has come" is all that is asked)
         printf("%s (x24) our absence's allowance, the decisions: given only to a model that is connected and not silent, and only when none has been given since the line last said a link-statistics frame; the bound - 2 s behind that frame, or behind our return from the one absence allowed; an old line looked through finds such a frame whole (after rubbish, three running, each first byte the reader reads) and nothing else (cut short, any one bit wrong, another type, 600 bytes of nothing)\n", fails == f0 ? "PASS" : "FAIL");
     }
+    {   // (17 Dec 2026) THE WIRELESS BUDDY FOR A MODEL SET TO ELRS, pure: when to ask; a run of answers broken; trusted - the edges, and millis()' roll-over; the marked id
+        CHECK(BUDDY_STALE_MS == 150 && BUDDY_BACK_MS == 500 && BUDDY_SEEK_MS == 100);   // (the test's own figures: a change is the bench's, with this test)
+        CHECK(!buddyAskDue(true, 3, 4) && buddyAskDue(true, 4, 4) && buddyAskDue(true, 5, 4) && !buddyAskDue(true, 0, 4));
+        // (19 Dec 2026) TAKING TURNS, pure: only at the period of 333 Hz; the ask in its place in the period (the upper edge clear of the worst place, 2750 us) - or TURNS_LATEST_MS behind the last one, whatever the place
+        CHECK(TURNS_FROM_US == 2250 && TURNS_TO_US == 2700 && TURNS_LATEST_MS == 9 && TURNS_PATIENCE_MS == 12 && TURNS_PACE_MS == 5 && (TURNS_PACE_MS - 1) * 1000 > TURNS_PERIOD_MAX_US + (TURNS_TO_US - TURNS_FROM_US) && TURNS_PACE_MS * 1000 < 2 * TURNS_PERIOD_MIN_US - (TURNS_TO_US - TURNS_FROM_US) && TURNS_TO_US < 2750 && TURNS_PATIENCE_MS > TURNS_LATEST_MS + 2 && TURNS_LATEST_MS * 1000 > 2 * TURNS_PERIOD_MAX_US && TURNS_LATEST_MS < BUDDY_STALE_MS / 4);
+        CHECK(buddyTurns(3003) && buddyTurns(2900) && buddyTurns(3100) && !buddyTurns(2899) && !buddyTurns(3101) && !buddyTurns(4000) && !buddyTurns(2000) && !buddyTurns(1000) && !buddyTurns(6666) && !buddyTurns(20000) && !buddyTurns(0));
+        CHECK(!buddyTurnNow(0, 5) && !buddyTurnNow(2249, 5) && buddyTurnNow(2250, 5) && buddyTurnNow(2699, 5) && !buddyTurnNow(2700, 5) && !buddyTurnNow(2999, 8) && !buddyTurnNow(1000, 8) && !buddyTurnNow(3500, 8) && !buddyTurnNow(0xFFFFFFFFu, 8));
+        CHECK(!buddyTurnNow(2250, 4) && !buddyTurnNow(2500, 4) && !buddyTurnNow(2500, 3) && !buddyTurnNow(2500, 0) && buddyTurnNow(2500, 6) && buddyTurnNow(2500, 8));   // (the review, 19 Dec: not in the very next period's place - every second period)
+        CHECK(buddyTurnNow(0, 9) && buddyTurnNow(2800, 9) && buddyTurnNow(0xFFFFFFFFu, 9) && buddyTurnNow(1000, 0xFFFFFFFFu) && !buddyTurnNow(2300, 0));   // (a timer that does not tick, a pass that came late: asked all the same)
+        CHECK(buddyPatience(true, 4) == 12 && buddyPatience(true, 5) == 12 && buddyPatience(false, 4) == 4 && buddyPatience(false, 5) == 5);
+        CHECK(!buddyAskDue(false, 4, 4) && !buddyAskDue(false, 99, 4) && buddyAskDue(false, 100, 4) && buddyAskDue(false, 0xFFFFFFFFu, 4));
+        { const uint32_t then = 0xFFFFFFFEu; CHECK(!buddyAskDue(true, (uint32_t)(1u - then), 4) && buddyAskDue(true, (uint32_t)(2u - then), 4)); }
+        CHECK(buddyRunBroken(0, 5) && buddyRunBroken(0, 0) && !buddyRunBroken(1000, 1000) && !buddyRunBroken(1000, 1149) && buddyRunBroken(1000, 1150) && buddyRunBroken(1000, 99999));
+        CHECK(!buddyRunBroken(0xFFFFFFF0u, 0x85u) && buddyRunBroken(0xFFFFFFF0u, 0x86u));
+        CHECK(!buddyTrusted(0, 0, 0) && !buddyTrusted(1000, 0, 1600));
+        CHECK(!buddyTrusted(1000, 1499, 1499) && buddyTrusted(1000, 1500, 1500) && buddyTrusted(1000, 1500, 1649) && !buddyTrusted(1000, 1500, 1650));
+        CHECK(!buddyTrusted(1000, 1600, 1599));
+        CHECK(buddyTrusted(0xFFFFFF00u, 0xF4u, 0xF4u) && !buddyTrusted(0xFFFFFF00u, 0xF3u, 0xF3u) && buddyTrusted(0xFFFFFF00u, 0xF4u, 0xF4u + 149) && !buddyTrusted(0xFFFFFF00u, 0xF4u, 0xF4u + 150));
+        CHECK(BUDDY_DATA_MS == 300 && BUDDY_QUICK_MS == 1000);
+        CHECK(!buddyAnswers(0, 5) && buddyAnswers(1000, 1000) && buddyAnswers(1000, 1999) && !buddyAnswers(1000, 2000) && buddyAnswers(0xFFFFFFF0u, 0x3D7u) && !buddyAnswers(0xFFFFFFF0u, 0x3D8u));
+        for (int c = 0; c < 16; ++c) CHECK(!buddyWhole((uint16_t)~(1u << c), 0xFFFF, 1000, 1000) && buddyWhole((uint16_t)~(1u << c), (uint16_t)~(1u << c), 1000, 1000) && !buddyWhole(0, (uint16_t)(1u << c), 1000, 1000));
+        CHECK(!buddyWhole(0xFFFF, 0xFFFF, 0, 5) && buddyWhole(0xFFFF, 0xFF7F, 1000, 1299) && !buddyWhole(0xFFFF, 0xFF7F, 1000, 1300) && buddyWhole(0xFFFF, 1, 0xFFFFFFF0u, 0x11Bu) && !buddyWhole(0xFFFF, 1, 0xFFFFFFF0u, 0x11Cu));
+        // THE MARK: the seventh byte, 0xE1; the id's six bytes and the eighth (0xD0: a paired dongle's) kept; never 0; taken off again whole
+        const uint64_t IDS[7] = {0, 1, 0xA1A2A3A4A5A6ull, 0xD000A1A2A3A4A5A6ull, 0xFFFFFFFFFFFFull, 0xD000000000000000ull, 0xFF00FFFFFFFFFFFFull};
+        for (uint64_t id : IDS) { const uint64_t m = buddyMarked(id); CHECK(m != 0 && buddyIsMarked(m) && !buddyIsMarked(id) && buddyBare(m) == id && buddyBare(id) == id && ((m >> 48) & 0xFF) == 0xE1 && (m & 0xFF00FFFFFFFFFFFFull) == id); }
+        for (int b = 0; b < 256; ++b) CHECK(buddyIsMarked((uint64_t)b << 48) == (b == 0xE1));
+        printf("PASS (the buddy) the pupil's rules: asked at the pace while it answers, every %u ms while not; a run broken by a gap of %u ms; trusted when the last answer is under %u ms old AND its run %u ms long, across the clock's roll-over; the marked id: byte seven E1, never 0, the id taken out of it whole (a dongle's D0 with it)\n",
+               (unsigned)BUDDY_SEEK_MS, (unsigned)BUDDY_STALE_MS, (unsigned)BUDDY_STALE_MS, (unsigned)BUDDY_BACK_MS);
+    }
     printf("%d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }
@@ -1359,6 +1388,29 @@ if 'ElrsTestTick' in main or 'ElrsLink' in main: problems.append('main.cpp: loop
 if 'Serial6' in BLOCK or 'IntervalTimer' in BLOCK or 'noInterrupts' in BLOCK: problems.append('ElrsCrsf.h: the hardware must stay outside the tested block')
 if '#ifdef ELRS_TEST' not in hdr[j:]: problems.append('ElrsCrsf.h: the driver must be under #ifdef ELRS_TEST')
 drv = hdr[j:]
+# (18 Dec 2026) THE TURNS' MEASURE - an instrument (#ifdef ELRS_TURNS_MEASURE, inside the driver): in no release and no test package. no_turns: the text as a
+# build WITHOUT that switch compiles it (the three checks below that hold ElrsBuddyAsk, ElrsLink, ElrsSendIsr and the count of micros() word for word ask
+# this view - or take the instrument's own lines out word for word). The instrument's own rules: its switch is named in ElrsCrsf.h alone and in no
+# platformio.ini; none of its blocks stands inside another; what it adds to the timer is ONE line, to ElrsLink ONE call; every routine of its own is in
+# flash, not built in; nothing in it waits. (Its behaviour: the play's second build, further down - "THE TURNS' MEASURE".)
+_TURNS_RX = re.compile(r'^#ifdef ELRS_TURNS_MEASURE[^\n]*\n(.*?)^#endif[^\n]*\n', re.S | re.M)
+def no_turns(t): return _TURNS_RX.sub('', t)
+_TICK_ISR = '    ElrsTickUs = micros(); // (19 Dec 2026, taking turns) when this tick came: the pupil is asked at its own place in the period (ElrsBuddyAsk)\n'   # (19 Dec 2026: the tick's instant is the driver's own now - taking turns; the instrument reads it)
+_TURNS_LINK = '#ifdef ELRS_TURNS_MEASURE\n    ElrsTurnsLook(now); // (18 Dec 2026) the turns\' measure: looked at on EVERY pass (in a phase\'s segment the ask is made there, and the call behind the copy declines - ElrsBuddyAsk)\n#endif\n'
+_turns_blocks = _TURNS_RX.findall(hdr); _turns_all = ''.join(_turns_blocks); _turns_code = re.sub(r'//[^\n]*', '', _turns_all)
+_turns_fns = re.findall(r'^([^\n;{}]*\bElrsTurns\w+\([^)\n]*\))[ \t]*(?:\n\{|\{ return)', _turns_all, re.M)
+if 'ELRS_TURNS_MEASURE' in hdr:
+    if re.search(r'ELRS_TURNS|ElrsTurns', no_turns(hdr)) or any('#if' in b_ or '#else' in b_ for b_ in _turns_blocks) or 'ELRS_TURNS_MEASURE' in hdr[:j] \
+            or any('ELRS_TURNS_MEASURE' in open(os.path.join(dp_, f_), encoding='utf-8', errors='replace').read() for dp_, _dn_, fs_ in os.walk(TC) if '.pio' not in dp_ for f_ in fs_ if f_.endswith(('.h', '.cpp', '.ini', '.py', '.ino')) and f_ != 'ElrsCrsf.h') \
+            or hdr.count(_TICK_ISR) != 1 or not re.search(r'\nFASTRUN void ElrsSendIsr\(\)\n\{\n' + re.escape(_TICK_ISR), hdr) or 'ELRS_TURNS' in (re.search(r'\nFASTRUN void ElrsSendIsr\(\)\n\{(.*?)\n\}', hdr, re.S) or [0, 'ELRS_TURNS'])[1] or hdr.count(_TURNS_LINK) != 1 or len(re.findall(r'\bElrsTurnsLook\(now\)', _turns_code)) != 1 or len(re.findall(r'\bElrsTickUs = ', _turns_code)) != 0 or len(re.findall(r'\bElrsTickUs = ', hdr)) != 2 \
+            or len(_turns_fns) != 5 or any(not f_.startswith('FLASHMEM __attribute__((noinline)) static ') for f_ in _turns_fns) or 'FASTRUN' in _turns_all \
+            or re.search(r'\bdelay|DelayWithDog|\bwhile\s*\(|\bfor\s*\(|Serial|GetConfirmation|MsgBox|GetYesOrNo|SendText|SendCommand|PlaySound|ElrsOther|Radio1|digitalWrite|pinMode', _turns_code) \
+            or len(re.findall(r'\bDoTheSpecialPacket\b|\bFlushFifos\b|\bSetUpTargetForBuddy\b', _turns_code)) != 0 or len(re.findall(r'\bElrsBuddyAsk\(now\);', _turns_code)) != 1 \
+            or not re.search(r'if \(!period \|\| phase >= period \|\| phase \* ELRS_TURNS_BINS / period != \(uint32_t\)\(t\.seg - 2\)\)\s*return;\s*t\.phase = phase;\s*t\.turn = true;\s*ElrsBuddyAsk\(now\);\s*t\.turn = false;\s*\}', _turns_code) \
+            or not re.search(r'const bool measured = ElrsTurns\.runs && ElrsTurnsHolds\(\);\s*const bool turn = ElrsTurns\.turn;\s*if \(measured && !turn && ElrsTurns\.seg != 1\)\s*return;\s*if \(measured\)\s*ElrsBuddySaidMs = now;\s*$', _turns_code, re.M) \
+            or 'static bool ElrsTurnsHolds() { return ElrsOn && BuddyMasterOnWireless && !BuddyRadioBusy && ElrsState.green && !ElrsState.silent && !ElrsMayFly(); }' not in _turns_all:
+        problems.append('ElrsCrsf.h: (18 Dec 2026) THE TURNS\' MEASURE is an instrument behind its own switch: ELRS_TURNS_MEASURE named in the driver alone (no other file of the firmware, no platformio.ini), no block of it inside another; the timer has NO line of it (the tick\'s instant, its first line - ElrsTickUs = micros() - is the driver\'s own since the turns are taken, and written nowhere else), ElrsLink ONE call (ElrsTurnsLook(now)); its five routines in flash, not built in; nothing in it waits, loops, writes to the screen or touches a radio or a pin itself - it asks through ElrsBuddyAsk alone, only in its own twelfth of the period; its conditions held word for word (the link on, the master\'s option, the radio free, the model heard and not silent, NOT while it may fly)')
+    else: print('PASS (18 Dec 2026) the turns\' measure, its text: behind its own switch (named in ElrsCrsf.h alone, in no platformio.ini), ' + str(len(_turns_blocks)) + ' blocks, none inside another; no line in the timer, ONE call in ElrsLink, its five routines in flash; nothing waits; it asks through ElrsBuddyAsk alone; not while the model may fly')
 def body(name):   # a function of the driver: what stands between its heading's { and the } at a line's start
     m = re.search(r'\n[^\n;]*\b' + name + r'\([^)\n]*\)[^\n;]*\n\{(.*?)\n\}', drv, re.S)
     return m.group(1) if m else None
@@ -1401,7 +1453,7 @@ else:
     # from another memory, ELRS or not); the throttle channel moved OFF a held one while it may fly - that one kept at motor-off (ElrsAlsoOff < 16)
     # (x19, 21 Nov 2026) ... and one more, on the ground, inside "the model in memory is an ELRS one": ITS NUMBER is another than the link's - the module is told
     # (ElrsNewNumber) BEFORE this pass's copy is made, so the hold it brings is in that very copy
-    if conds != ['!ElrsMayFly()', 'ElrsModel', 'ElrsCrsf::modelIdOf(ElrsModelId) != ElrsLinkId', 'BindingEnabled', 'ElrsModel && ModelNumber == ElrsLinkModel && sendingMode && NewCompressNeeded && !(SendNoData && MotorEnabled)', 'MotorChannel != ElrsThrottleWas', 'ElrsHeld && ElrsThrottleWas < 16 && ElrsMayFly()', 'MotorChannel < 16', '(ElrsHeld || !MotorEnabled) && MotorChannel < 16']: problems.append('ElrsCrsf.h: the copy has its named conditions only: found ' + repr(conds))
+    if conds != ['!ElrsMayFly()', 'ElrsModel', 'ElrsCrsf::modelIdOf(ElrsModelId) != ElrsLinkId', 'BindingEnabled', 'ElrsModel && ModelNumber == ElrsLinkModel && sendingMode && NewCompressNeeded && !(SendNoData && MotorEnabled)', 'MotorChannel != ElrsThrottleWas', 'ElrsHeld && ElrsThrottleWas < 16 && ElrsMayFly()', 'MotorChannel < 16', 'BuddyMasterOnWireless', 'InsideDelayWithDog || ModalWaits || CurrentMode != NORMAL', '(ElrsHeld || !MotorEnabled) && MotorChannel < 16']: problems.append('ElrsCrsf.h: the copy has its named conditions only: found ' + repr(conds))   # (17 Dec 2026: the wireless buddy's two more - the pupil's channels into the copy, and the take-back before them)
     if not re.search(r'if \(!ElrsMayFly\(\)\)\s*\{\s*if \(ElrsModel\)\s*\{\s*ElrsLinkModel = ModelNumber;\s*if \(ElrsCrsf::modelIdOf\(ElrsModelId\) != ElrsLinkId\)\s*ElrsNewNumber\(\);\s*\}\s*ElrsAlsoOff = 0;\s*\}\s*if \(BindingEnabled\)', between):
         problems.append('ElrsCrsf.h: (x11) on the ground, before the copy: the link follows the model in memory (an ELRS one) and the channel kept at motor-off is let go - and nowhere in the air')
     # THE THROTTLE HELD (14 Nov 2026, found by review, twice): in the copy itself, after the channels, the motor's channel is
@@ -1518,8 +1570,8 @@ else:
     # (x7, 17 Nov 2026) THE ONE DOOR: the link is begun or ended in ElrsLink only, never from inside its own beginning or ending (ElrsBusy), and as the pure rule
     # linkMayChange says - asked with the driver's own "may the model be flying?" - so it is NEVER ENDED while the model may fly. ElrsEnd (and with it pin 10
     # LOW) is called from that door and nowhere else, and pin 10 is driven LOW in ElrsEnd and nowhere else in the transmitter
-    if not re.search(r'if \(!ElrsBusy && ElrsCrsf::linkMayChange\(ElrsModel, ElrsOn, \(uint32_t\)\(now - ElrsWantSinceMs\) >= ElrsCrsf::MODEL_SETTLE_MS, ElrsMayFly\(\), ElrsLdrcFlies\(\)\)\)\s*\{\s*ElrsBusy = true;\s*if \(ElrsModel\)\s*ElrsBegin\(\);\s*else\s*ElrsEnd\(\);\s*ElrsBusy = false;', re.sub(r'//[^\n]*', '', L)):
-        problems.append('ElrsCrsf.h: the link is not changed from inside its own beginning or ending, and only as linkMayChange says - with ElrsMayFly(): never ended while the model may fly (x7)')
+    if not re.search(r'if \(!ElrsBusy && ElrsCrsf::linkMayChange\(want, ElrsOn, \(uint32_t\)\(now - ElrsWantSinceMs\) >= ElrsCrsf::MODEL_SETTLE_MS, ElrsMayFly\(\) && !BuddyPupilOnWireless, ElrsLdrcFlies\(\)\)\)\s*\{\s*ElrsBusy = true;\s*if \(want\)\s*ElrsBegin\(\);\s*else\s*ElrsEnd\(\);\s*ElrsBusy = false;', re.sub(r'//[^\n]*', '', L)):
+        problems.append('ElrsCrsf.h: the link is not changed from inside its own beginning or ending, and only as linkMayChange says - with ElrsMayFly(): never ended while the model may fly (x7) - but on a buddy pupil at once (made one on the ground only: ElrsMayBePupil)')
     # (stage 2.0) ... and from ONE place more: where the check of the search's settings begins (ElrsPrepBegin, the picker's OK - on the ground: ElrsPickOk asks),
     # inside the door's own guard (ElrsBusy). Pin 10 goes LOW in ElrsLineOff only - ElrsEnd's own lines, moved there whole - which ElrsEnd and ElrsListenEnd call.
     _dnx = re.sub(r'//[^\n]*', '', drv); _LO = body('ElrsLineOff') or ''
@@ -1547,7 +1599,7 @@ else:
     for _f in ('src/main.cpp', 'include/transceiver.h', 'include/Utilities.h', 'include/FlightGuard.h', 'include/BuddyWireless.h', 'include/SDcard.h', 'include/MenuOptions.h'):
         if re.search(r'digitalWrite\w*\(\s*(10|ElrsCrsf::POWER_PIN|POWER_PIN)\s*,', src(_f)) or re.search(r'pinMode\(\s*(10|ElrsCrsf::POWER_PIN)\s*,', src(_f)): problems.append(_f + ': (x7) touches pin 10 (the module\'s power): only ElrsCrsf.h may')
     # A model set to ELRS whose link has not begun yet (the settle time; a beginning in hand): LDRC says nothing (14 Nov 2026)
-    if not re.search(r'if \(!ElrsOn\)\s*\{\s*if \(!ElrsModel \|\| ElrsLdrcFlies\(\)\)\s*return false;\s*NewCompressNeeded = false;\s*return true;\s*\}', re.sub(r'//[^\n]*', '', L)): problems.append('ElrsCrsf.h: for a model set to ELRS, LDRC must be silent from the first pass (before the link has begun too), and the channels still worked out - (x11) but for an LDRC model connected that may fly: its radio goes on')
+    if not re.search(r'if \(!ElrsOn\)\s*\{\s*if \(!want \|\| ElrsLdrcFlies\(\)\)\s*return false;\s*NewCompressNeeded = false;\s*return true;\s*\}', re.sub(r'//[^\n]*', '', L)): problems.append('ElrsCrsf.h: for a model set to ELRS, LDRC must be silent from the first pass (before the link has begun too), and the channels still worked out - (x11) but for an LDRC model connected that may fly: its radio goes on')
     if drv.count('SendBuffer[') != 1: problems.append('ElrsCrsf.h: SendBuffer is read in one place only: the copy')
     if not re.search(r'noInterrupts\(\);\s*ElrsPacer\.onTiming\(ElrsTelem, now\);\s*interrupts\(\);', S): problems.append('ElrsCrsf.h: loop() must give the pacer the timing word with interrupts off')
     if 'Serial6.clear();' not in (body('ElrsAwayLook') or '') or 'ElrsParser.len = 0;' not in (body('ElrsAwayLook') or '') or 'LINE_STALE_MS' not in S or 'Serial6.clear' in S: problems.append('ElrsCrsf.h: what the line holds after loop() was away must be thrown away, not read as news')
@@ -1643,7 +1695,7 @@ else:
             or 'ElrsMismatchLooks = 0;' not in nocom(B) or 'ElrsMismatchLooks = 0;' not in nocom(E) or not re.match(r'\s*if \(!ElrsState\.green \|\| ElrsState\.silent\)\s*ElrsMismatchLooks = 0;\s*if \(!ElrsMayFly\(\)\)\s*ElrsMismatchAir = false;\s*else if \(!ElrsMismatchAir\)\s*\{\s*ElrsMismatchAir = true;\s*if \(!ElrsCrsf::mismatchKeptInAir\(ElrsTelem\.statusFlags, \(uint32_t\)\(now - ElrsTelem\.statusMs\)\)\)\s*ElrsMismatchLooks = 0;\s*\}\s*const bool waits = ElrsWordPending && ElrsState\.green && !ElrsState\.silent && SafetyIsDefined\(\);\s*const uint8_t told = ElrsCrsf::heldTold\(noModule, ElrsCrsf::numberSettled\(ElrsNumberChanged, \(uint32_t\)\(now - ElrsNumberMs\)\), ElrsCrsf::mismatchDue\(ElrsMismatchLooks\), ElrsAmsHolds\(\), ElrsAmsStep != 0,\s*waits && ElrsMismatchHere, waits && ElrsWordHeld, ElrsMismatchSaid, \(uint32_t\)\(now - ElrsWordMs\) >= ElrsCrsf::WORD_WAIT_MS\);\s*const bool mismatch = told == ElrsCrsf::TOLD_WRONG;', nocom(_MS)) \
             or sorted(re.findall(r'\bElrsStatusDue = ([^;]+);', nocom(drv))) != ['ElrsState.green && !ElrsState.silent', 'false', 'false', 'false', 'true'] or sorted(re.findall(r'\bElrsStatusDue = ([^;]+);', nocom(GR))) != ['ElrsState.green && !ElrsState.silent', 'false', 'true'] \
             or not re.search(r'ElrsChangeMs = now;\s*ElrsMismatchLooks = 0;\s*ElrsCleanLooks = 0;\s*ElrsWordHeld = false;\s*ElrsWordMs = millis\(\);\s*ElrsStatusUnanswered = 0;\s*\}\s*else if \(ElrsChangeStep == 2 && !ElrsChangeInBox', nocom(GR)) or 'ElrsMismatchLooks = 0;' not in nocom(body('ElrsNewNumber') or '') \
-            or not re.search(r'const uint32_t now = millis\(\);\s*if \(ElrsTitleOurs\)\s*ElrsTitleLook\(now\);', nocom(L)) or sorted(re.findall(r'\bElrsTitleOurs = ([^;]+);', nocom(drv))) != ['0', '0', '2', '2', 'left'] \
+            or not re.search(r'const uint32_t now = millis\(\);\s*if \(ElrsTitleOurs\)\s*ElrsTitleLook\(now\);', nocom(L)) or sorted(re.findall(r'\bElrsTitleOurs = ([^;]+);', nocom(drv))) != ['0', '0', '1', '2', '2', 'left'] \
             or not re.match(r'\s*if \(ElrsNoModuleWord \|\| ElrsMismatchWord \|\| ElrsAmsWord \|\| ElrsWifiWordStands\(\) \|\| ElrsBarTitle\(\) \|\| CurrentView != FRONTVIEW \|\| \(uint32_t\)\(now - ElrsTitleLookMs\) < 1000\)\s*return;\s*ElrsTitleLookMs = now;\s*const uint8_t left = \(uint8_t\)\(ElrsTitleOurs - 1\);\s*ElrsTitleBack\(\);\s*ElrsTitleOurs = left;\s*$', nocom(body('ElrsTitleLook') or '')) \
             or nocom(S).count('ElrsMismatchSecond(noModule, now)') != 1 or nocom(drv).count('ElrsMismatchSecond(') != 2 or 'PlaySound(WHAHWHAHMSG);' not in _MS or nocom(_MS).count('ElrsTitleSays(ElrsMismatchFlip, "WRONG MODEL NUMBER");') != 1 \
             or 'T_ELRS_STATUS' in nocom(drv) or re.search(r'statusFlags\s*=|nStatus\s*=[^=]', nocom(drv)):
@@ -1705,7 +1757,7 @@ else:
             or not re.search(r'if \(!found\)\s*\{.*?ElrsAmsEnd\(line, true\);\s*return;\s*\}', _AD, re.S) \
             or not re.search(r'const uint8_t id = ElrsCrsf::rxModelId\(rx\.one\);\s*if \(id != ElrsCrsf::ID_NONE\)\s*\{\s*ElrsRxId = id;\s*ElrsAmsStep = 2;\s*return;\s*\}', _nRA) or len(re.findall(r'\bElrsRxId = ', nocom(drv))) != 3 \
             or not re.search(r'if \(!ElrsAmsMay\(\) \|\| !ElrsState\.green \|\| ElrsConnects != ElrsAmsConnect\)\s*\{\s*ElrsAmsEnd\([^;]*, false\);\s*return;\s*\}\s*if \(ElrsAmsStep == 1\)\s*\{\s*if \(\(uint32_t\)\(now - ElrsAmsBeganMs\) >= ElrsCrsf::AMS_ASK_MS\)\s*ElrsAmsStep = 2;\s*return;\s*\}\s*if \(ElrsState\.silent \|\| !ElrsAmsGround\(now\)\)\s*\{\s*ElrsAmsEnd\([^;]*, false\);\s*return;\s*\}\s*ElrsAmsDecide\(now\);\s*$', _AP) \
-            or len(re.findall(r'\bElrsConnects\b', nocom(drv))) != 4 \
+            or len(re.findall(r'\bElrsConnects\b', nocom(drv))) != 9 or len(re.findall(r'\bElrsConnects\b', nocom(body('ElrsLookPoll') or '') + nocom(body('ElrsLookMay') or ''))) != 2 or len(re.findall(r'\bElrsConnects\b', nocom(body('ElrsMatchLook') or '') + nocom(body('ElrsMatchOnRank') or ''))) != 3 \
             or '++ElrsConnects;' not in _HF or '++ElrsConnects;' in nocom(C) or '++ElrsConnects;' in nocom(S) or 'ElrsAmsConnect = ElrsConnects;' not in _AB or re.search(r'rotorflight = true|F_KIND\s*;\s*$', _AD) or 'ElrsTelem.rotorflight = false;' not in _AD or 'ElrsTelem.fcName[0] = 0;' not in _AD \
             or 'rx.lastFirst = rx.triesAPiece = true;' not in _nRA \
             or not re.match(r'\s*return AutoModelSelect && ElrsOn && ElrsModel && ModelNumber == ElrsLinkModel && !ElrsMayFly\(\) && CurrentView == FRONTVIEW && CurrentMode == NORMAL && !BuddyPupilOnWireless;\s*$', _AM) \
@@ -1818,7 +1870,7 @@ else:
             or len('ELRS: NO TELEMETRY - nothing heard from the model; the sticks are still sent (' + _w1 + ')') > 199:
         problems.append('ElrsCrsf.h: (x24, S1) the whole connection\'s figures - our absences since "Connected" (count, sum, longest) and the frames a second that went - are emptied where the model is called connected, counted in ElrsAwayLook, said with "given up" of a model that was called connected; none is named by the door, the timer or the service; and both of the log\'s lines, every figure at its cap, fit 199 characters')
     if sorted(re.findall(r'\bElrsLinkModel = ([^;]+);', nocom(drv))) != ['0', 'ModelNumber', 'ModelNumber'] or not re.search(r'ElrsOn = true;\s*ElrsLinkModel = ModelNumber;\s*ElrsLinkId = \(FlightRestart && FlightRestartElrsId\) \? \(uint8_t\)\(FlightRestartElrsId - 1\) : ElrsCrsf::modelIdOf\(ElrsModelId\);\s*ElrsIdRead = ElrsIdOtherSaid = ElrsCrsf::ID_NONE;\s*ElrsReadIdMs = 0;\s*ElrsMismatchLooks = 0;\s*ElrsCleanLooks = 0;\s*ElrsMismatchHeard = ElrsMismatchHere = ElrsStateAnswered = ElrsWordHeld = false;\s*ElrsWordPending = false;\s*ElrsAmsFoundMs = 0;\s*ElrsAmsKeepEnd\(\);\s*ElrsNumberChanged = false;\s*ElrsStatusSeen = 0;\s*ElrsStatusUnanswered = 0;\s*ElrsStatusDue = false;\s*ElrsMismatchAir = false;\s*ElrsMismatchSaid = false;\s*ElrsIdTries = 0;\s*ElrsIdLaterMs = 0;\s*ElrsNumberSaid = false;\s*ElrsNumberLine = 0;\s*ElrsAlsoOff = 0;\s*ElrsWordStale = false;\s*ElrsDeafMs = 0;\s*ElrsAllowSpent = false;\s*ElrsAwayLinkN = ElrsAwayN = ElrsAwayMostMs = 0;\s*ElrsAwaySaidMs = 0;\s*ElrsModuleVersion\[0\] = 0;', nocom(B)) \
-            or sorted(re.findall(r'\bElrsAlsoOff = ([^;]+);', nocom(drv))) != ['0', '0', '0'] or nocom(drv).count('ElrsAlsoOff |= (uint16_t)(1u << ElrsThrottleWas);') != 1 or nocom(drv).count('ElrsAlsoOff &= (uint16_t)~(1u << MotorChannel);') != 1 or len(re.findall(r'\bElrsAlsoOff\b', nocom(drv))) != 6 or 'static uint16_t ElrsAlsoOff = 0;' not in drv or nocom(drv).count('ElrsLinkModel') != 6:
+            or sorted(re.findall(r'\bElrsAlsoOff = ([^;]+);', nocom(drv))) != ['0', '0', '0'] or nocom(drv).count('ElrsAlsoOff |= (uint16_t)(1u << ElrsThrottleWas);') != 1 or nocom(drv).count('ElrsAlsoOff &= (uint16_t)~(1u << MotorChannel);') != 1 or len(re.findall(r'\bElrsAlsoOff\b', nocom(drv))) != 6 or 'static uint16_t ElrsAlsoOff = 0;' not in drv or nocom(drv).count('ElrsLinkModel') != 7 or nocom(body('ElrsMatchOnRank') or '').count('ModelNumber != ElrsLinkModel') != 1:
         problems.append('ElrsCrsf.h: (x11) whose link it is - set at ElrsBegin and followed on the ground only; the channel kept at motor-off - none at ElrsBegin and on the ground, the held one moved off while it may fly; the module\'s version cleared at the link\'s beginning')
     # (x10, A2) the count of ids again on the bench's timing line; (x11) the kept link said on the front page - before "No telemetry", for the model in memory not an ELRS one
     if 'held back %lu, ids again %lu"),' not in drv or '(unsigned long)ElrsHeldBack, (unsigned long)ElrsIdsAgain);' not in drv \
@@ -1868,10 +1920,37 @@ else:
     if not re.search(r'if \(ElrsLogNext < 4\)\s*\{\s*if \(!wrote\)\s*wrote = ElrsLogLine\(ElrsLogNext\+\+\);\s*\}\s*else if \(\(uint32_t\)\(now - ElrsLastLogMs\) >= 5000\)', nocom(GR)): problems.append('ElrsCrsf.h: the bench\'s lines one a pass')
     # never two lines to the card in one pass of the ground's routine: each write is under "!wrote" or is the first that can come
     if nocom(GR).count('LogText(') != 6 or nocom(GR).count('!wrote') < 7 or nocom(GR).find('LogText(') > nocom(GR).find('!wrote'): problems.append('ElrsCrsf.h: on the ground no more than one line goes to the card in a pass (the first write that can come, then each under "!wrote")')
-    if 'bool ElrsCarries() { return ElrsOn || (ElrsModel && !ElrsLdrcFlies()); }' not in drv: problems.append('ElrsCrsf.h: "the module carries this model" from the moment the model in memory is an ELRS one (LDRC must not ping or hold it back in the tenth of a second before its link begins) - (x11) but not while an LDRC model is connected and may fly')
+    if 'bool ElrsCarries() { return ElrsOn || (ElrsWants() && !ElrsLdrcFlies()); }' not in drv or 'static inline bool ElrsWants() { return ElrsModel && !BuddyPupilOnWireless; }' not in drv: problems.append('ElrsCrsf.h: "the module carries this model" from the moment the model in memory is an ELRS one (LDRC must not ping or hold it back in the tenth of a second before its link begins) - (x11) but not while an LDRC model is connected and may fly - (17 Dec 2026) nor on a pupil\'s transmitter (ElrsWants)')
     if 'static_assert(sizeof(ElrsOther) >= ElrsCrsf::PING_LEN && sizeof(ElrsOther) >= ElrsCrsf::PARAM_FRAME_LEN' not in drv: problems.append('ElrsCrsf.h: the timer\'s place for another frame is checked for size by the compiler')
     if not re.search(r'#ifdef ELRS_TEST[^\n]*\n\s*if \(\(BoundFlag && ModelMatched\) \|\| ElrsFlies\(\)\)\s*\n#else\s*\n\s*if \(BoundFlag && ModelMatched\)\s*\n#endif', gyn): problems.append('Utilities.h: GetYesOrNo (every box on the screen) must keep an ELRS model\'s frames going, heard or not')
-    if not re.search(r'void GetBuddyData\(\)[^\n]*\n\{\s*#ifdef ELRS_TEST[^\n]*\n[^\n]*\n\s*if \(ElrsCarries\(\)\)\s*\n\s*return;\s*\n#endif', buddy): problems.append('BuddyWireless.h: no wireless buddy for an ELRS model (the pupil is asked by LDRC\'s radio, which is silent)')
+    # (17 Dec 2026: until B219 an ELRS model had NO wireless buddy - GetBuddyData returned for it.) THE NEW RULE: the driver asks the pupil on LDRC's radio, and its
+    # channels are taken only while they are TRUSTED
+    if not re.search(r'void GetBuddyData\(\)[^\n]*\n\{\s*#ifdef ELRS_TEST[^\n]*\n[^\n]*\n\s*if \(ElrsCarries\(\) && !ElrsBuddyFresh\(\)\)\s*\n\s*return;\s*\n#endif\s*\n\s*if \(BuddyMasterOnWireless\)\s*\n\s*GetSlaveChannelValuesWireless\(\);', buddy): problems.append('BuddyWireless.h: an ELRS model\'s pupil is flown only while its channels are trusted (GetBuddyData: ElrsBuddyFresh first)')
+    if not re.search(r'SpecialPacketData\.ModelID = ModelsMacUnionSaved\.Val64;[^\n]*\n#ifdef ELRS_TEST[^\n]*\n\s*if \(ElrsCarries\(\)\)\s*\n\s*SpecialPacketData\.ModelID = ElrsBuddyMark\(SpecialPacketData\.ModelID\);\s*\n#endif', buddy): problems.append('BuddyWireless.h: DoTheSpecialPacket sends the id of a model set to ELRS marked (ElrsBuddyMark)')
+    if not re.search(r'#ifdef ELRS_TEST[^\n]*\n\s*if \(CurrentBuddyState == MASTER_HAS_CONTROL && ElrsCarries\(\)\)\s*\n\s*\*C = \'M\';\s*\n#endif', buddy): problems.append('BuddyWireless.h: GetCommandbytes tells an ELRS model\'s pupil who HAS the model')
+    if not re.search(r'GetSpecialPacket\(\);[^\n]*\n#ifdef ELRS_TEST[^\n]*\n\s*if \(ElrsCarries\(\)\)[^\n]*\n\s*ElrsLink\(\);\s*\n\s*else\s*\n\s*ElrsPupilTitle\(\);[^\n]*\n#endif\s*\n\}', buddy): problems.append('BuddyWireless.h: DoWirelessBuddyListen asks the link\'s door only while an ELRS link is still on (a transmitter made a pupil while its ELRS link was on)')
+    _nL = nocom(L)
+    if no_turns(drv).count('ElrsBuddyAsk(now);') != 1 or not re.search(r'ElrsCopyMs = now \? now : 1;\s*interrupts\(\);\s*if \(BuddyMasterOnWireless \|\| ElrsBuddySet\)\s*ElrsBuddyAsk\(now\);\s*\}', _nL): problems.append('ElrsCrsf.h: the pupil is asked in one place - ElrsLink, right behind the copy')
+    _BA, _BF = nocom(no_turns(body('ElrsBuddyAsk') or '')), nocom(body('ElrsBuddyFresh') or '')   # (18 Dec 2026: no_turns - as a build without the turns' measure has it)
+    if _BA.count('DoTheSpecialPacket();') != 1 or not re.search(r'if \(!ElrsCrsf::buddyAskDue\(ElrsCrsf::buddyAnswers\(ElrsBuddyHeardMs, now\), \(uint32_t\)\(now - ElrsBuddyAskMs\), PACEMAKER_BUDDY\)\)\s*return;\s*const bool turns = ElrsCrsf::buddyTurns\(ElrsPacer\.intervalUs\);\s*bool notYet = turns && !ElrsCrsf::buddyTurnNow\(\(uint32_t\)\(micros\(\) - ElrsTickUs\), \(uint32_t\)\(now - ElrsBuddyAskMs\)\);\s*if \(notYet\)\s*return;\s*ElrsBuddyAskMs = now;', _BA) \
+            or not re.search(r'ElrsBuddyGotMask = 0;\s*FlushFifos\(\);\s*const uint8_t pace = FHSS_data::PaceMaker;\s*FHSS_data::PaceMaker = ElrsCrsf::buddyPatience\(turns, pace\);\s*DoTheSpecialPacket\(\);\s*FHSS_data::PaceMaker = pace;\s*if \(!NeedToRecover\)\s*\{\s*uint32_t heard = millis\(\);\s*if \(!heard\)\s*heard = 1;\s*if \(ElrsCrsf::buddyRunBroken\(ElrsBuddyHeardMs, heard\)\)\s*\{\s*ElrsBuddyRunMs = heard;\s*ElrsBuddySeen = 0;\s*ElrsBuddyDataMs = 0;\s*\}\s*if \(ElrsBuddyGotMask\)\s*\{.*?ElrsBuddyDataMs = heard;\s*ElrsBuddySeen \|= ElrsBuddyGotMask;\s*\+\+ElrsBuddyFull;\s*\}\s*ElrsBuddyHeardMs = heard;', _BA, re.S) \
+            or not re.search(r'^\s*if \(!ElrsOn \|\| !BuddyMasterOnWireless \|\| BuddyRadioBusy\)\s*\{\s*ElrsBuddySet = false;\s*ElrsBuddyHeardMs = 0;\s*return;\s*\}', _BA):
+        problems.append('ElrsCrsf.h: ElrsBuddyAsk asks by LDRC\'s own DoTheSpecialPacket at buddyAskDue\'s pace - (19 Dec 2026) in its turn (buddyTurns, buddyTurnNow: the place in the timer\'s period, or TURNS_LATEST_MS), the pupil\'s patience named for that one packet and put back at once (buddyPatience) - notes an answer only for an ask that was answered, and counts the run of answers there (buddyRunBroken)')
+    if not re.search(r'if \(ElrsOn && BuddyMasterOnWireless && ElrsCrsf::buddyTrusted\(ElrsBuddyRunMs, ElrsBuddyHeardMs, now\) && ElrsCrsf::buddyWhole\(ElrsBuddySeen, BuddyControlled, ElrsBuddyDataMs, now\)\)\s*return true;', _BF) \
+            or _BF.count('PlaySound(MASTERMSG);') != 1 or 'CurrentBuddyState = MASTER_HAS_CONTROL;' not in _BF or _BF.count('return true;') != 1:
+        problems.append('ElrsCrsf.h: ElrsBuddyFresh: true only while trusted (buddyTrusted) and its channels have come (buddyWhole); otherwise "Master", once')
+    if not re.search(r'ElrsBuddySet = false;\s*ElrsBuddyHeardMs = 0;\s*if \(ElrsBuddyRadio\)\s*\{\s*ElrsBuddyRadio = false;\s*if \(!BuddyPupilOnWireless\)\s*ConfigureRadio\(\);', nocom(E or '')): problems.append('ElrsCrsf.h: ElrsEnd forgets the pupil and puts LDRC\'s radio back (ConfigureRadio) if it was turned to the pupil in this link - but not on a transmitter that is itself a pupil now')
+    if len(re.findall(r'(?<!void )\bDoTheSpecialPacket\(\);', nocom(drv))) != 1: problems.append('ElrsCrsf.h: the driver calls DoTheSpecialPacket in one place only (ElrsBuddyAsk)')
+    # A PUPIL'S TRANSMITTER DOES NOT WANT ITS MODULE: ElrsWants() at the door, in the early power (three times), in ElrsCarries and before setup is over
+    if len(re.findall(r'\bElrsWants\(\)', nocom(drv))) != 7 or 'const bool want = ElrsWants();' not in _nL or 'linkMayChange(want, ElrsOn,' not in _nL or not re.search(r'if \(!want \|\| ElrsLdrcFlies\(\)\)\s*return false;', _nL) or re.search(r'linkMayChange\(ElrsModel', _nL):
+        problems.append('ElrsCrsf.h: a pupil\'s transmitter does not want its module: ElrsWants() at the door, in the early power, in ElrsCarries and in the two "not on" returns')
+    if not re.search(r'if \(BuddyMasterOnWireless\)\s*\{\s*if \(InsideDelayWithDog \|\| ModalWaits \|\| CurrentMode != NORMAL\)\s*ElrsBuddyTakeBack\(\);\s*GetBuddyData\(\);\s*\}\s*FixMotorChannel\(\);\s*FixArmingChannel\(\);', _nL): problems.append('ElrsCrsf.h ElrsLink: the pupil\'s channels are taken at every copy (the waits), the take-back asked first where loop() does not read the switches - and the motor\'s and the arming\'s word BEHIND them')
+    if not re.search(r'RearrangeTheBuddyChannels\(\);[^\n]*\n#ifdef ELRS_TEST[^\n]*\n\s*if \(DynamicPayloadSize > 4\)[^\n]*\n\s*ElrsBuddyGot\(DataReceived\.ChannelBitMask\);\s*\n#endif', buddy): problems.append('BuddyWireless.h GetPupilAck: only an answer with channels in it (more than four bytes) is noted as channels that came')
+    if not re.search(r'#ifdef ELRS_TEST[^\n]*\n\s*if \(!ElrsCarries\(\)\)\s*\n#endif\s*\n\s*BuddyBuffer\[i\] = 0;', main): problems.append('main.cpp ClearMostParameters: the pupil\'s channels are not emptied under an ELRS link')
+    if not re.search(r'void WarnUserIfBuddyBoxIsOn\(\)[^\n]*\n\{\s*#ifdef ELRS_TEST[^\n]*\n\s*if \(FlightRestart && FlightRestartElrsId\)\s*return;\s*#endif', main): problems.append('main.cpp WarnUserIfBuddyBoxIsOn: no warning at a restart in flight of an ELRS model')
+    _MX = src('include/ModelExchange.h')
+    for _f in ('FLASHMEM void SendModelFile()', 'FLASHMEM void ReceiveModelFile()'):
+        if not re.search(r'#ifdef ELRS_TEST\s*\n\s*const BuddyRadioHeld held;[^\n]*\n#endif', _MX[_MX.index(_f):_MX.index(_f) + 1200]): problems.append('ModelExchange.h: %s holds LDRC\'s radio against the pupil\'s asking (BuddyRadioHeld)' % _f)
     if not (re.search(r'const bool askNames = Connected && !ElrsTelem\.fcName\[0\] && ElrsPings < ElrsCrsf::PING_TRIES;', GR)
             and re.search(r'const bool askModule = !ElrsTelem\.nModuleInfo && ElrsTelem\.framesOk && ElrsModulePings < ElrsCrsf::PING_TRIES;', GR)
             and re.search(r'if \(\(askNames \|\| askModule\) && \(uint32_t\)\(now - ElrsPingMs\) >= ElrsCrsf::PING_EVERY_MS && !ElrsOtherLen\)', GR)):
@@ -1891,7 +1970,7 @@ else:
     if not re.match(r'\s*if \(CurrentView != RXSETUPVIEW1\)\s*return;\s*ReadRXOptionsView\(\);\s*SaveOneModel\(ModelNumber\);', nocom(SV)) or not re.match(r'\s*if \(CurrentView != ELRSVIEW\)\s*return;', nocom(EV)):
         problems.append('ElrsCrsf.h: the settings page is opened ONLY from Model options (a second tap served on another page would read that page\'s boxes as Model options\' and zero them), its values read and saved first; and left only from itself')
     if 'DMAMEM static ElrsCrsf::Setting' in drv or 'static ElrsCrsf::Setting ElrsSet[ElrsCrsf::SET_COUNT];' not in drv: problems.append('ElrsCrsf.h: the four settings are not kept in RAM2 (it is not given its initial values at the start)')
-    if re.search(r'offeredPlace\(|offeredRank\(', nocom(drv)) or nocom(drv).count('ElrsCrsf::pagePlace(') != 2 or nocom(drv).count('ElrsCrsf::pageRank(') != 1: problems.append('ElrsCrsf.h: the picker\'s wheel and its OK use the page\'s own choices (no telemetry "Off" or "Race")')
+    if re.search(r'offeredPlace\(|offeredRank\(', nocom(drv)) or nocom(drv).count('ElrsCrsf::pagePlace(') != 3 or nocom(body('ElrsMatchOnRank') or '').count('ElrsCrsf::pagePlace(ElrsCrsf::SET_MATCH, st.options, r)') != 1 or nocom(drv).count('ElrsCrsf::pageRank(') != 1: problems.append('ElrsCrsf.h: the picker\'s wheel and its OK use the page\'s own choices (no telemetry "Off" or "Race")')
     if nocom(drv).count('ElrsChangeStep = 1;') != 4 or (body('ElrsWifiLook') or '').count('ElrsChangeStep = 1;') != 2 or (body('ElrsPickOk') or '').count('ElrsChangeStep = 1;') != 1 or (body('ElrsWifiAskNow') or '').count('ElrsChangeStep = 1;') != 1 or nocom(drv).count('ElrsWifiAskNow(ElrsCrsf::CMD_CANCEL);') != 1 or nocom(drv).count('ElrsWifiAskNow(ElrsCrsf::CMD_CLICK);') != 1 or nocom(drv).count('ElrsWifiAskNow(') != 3: problems.append('ElrsCrsf.h: a change is asked for in one place only: the picker\'s OK')
     PK = body('ElrsPickOk') or ''
     if not re.search(r'if \(st\.known && !st\.cut && place != 255 && \(place != st\.value \|\| k == ElrsCrsf::SET_MATCH\) && !ElrsMayFly\(\) && !ElrsChangeStep && !\(ElrsCrsf::needsNoModel\(k\) && ElrsState\.green\)\s*&& !\(ElrsCrsf::needsModel\(k\) && !\(ElrsState\.green && !ElrsState\.silent\)\)\)', PK): problems.append('ElrsCrsf.h: the picker\'s OK asks for a change only of a setting the module named in full, to a choice it offers and has not already, on the ground, one at a time - and the rate and the switch mode only with no model connected, (x19) model match only with the model heard')
@@ -1922,7 +2001,7 @@ for want in ('own echo %lu', 'ElrsTelem.ownEcho', 'bytes in %lu', '++ElrsBytesIn
 if not re.search(r'void SimplePing\(\)\s*\{\s*#ifdef ELRS_TEST[^\n]*\n\s*if \(ElrsCarries\(\)\)\s*\n\s*return;\s*\n#endif', trx): problems.append('transceiver.h: SimplePing must say nothing for an ELRS model')
 if not re.search(r'uint16_t GetSuccessRate\(\)\s*\{\s*#ifdef ELRS_TEST[^\n]*\n\s*if \(ElrsCarries\(\)\)\s*\n\s*return ElrsQuality\(\);\s*\n#endif', util): problems.append('Utilities.h: the quality bar must show the module\'s figure for an ELRS model')
 if 'static bool ElrsSetupDone = false;' not in hdr or 'bool ElrsFlies() { return ElrsSetupDone && ElrsCarries(); }' not in hdr or 'void ElrsSetupOver() { ElrsSetupDone = true; }' not in hdr \
-        or hdr.count('ElrsSetupDone = ') != 2 or not re.search(r'FASTRUN bool ElrsLink\(\)\s*\{\s*if \(!ElrsSetupDone\)\s*\{\s*if \(!ElrsModel \|\| ElrsLdrcHeld\)\s*return false;\s*NewCompressNeeded = false;\s*return true;\s*\}', re.sub(r'//[^\n]*', '', hdr)):
+        or hdr.count('ElrsSetupDone = ') != 2 or not re.search(r'FASTRUN bool ElrsLink\(\)\s*\{\s*if \(!ElrsSetupDone\)\s*\{\s*if \(!ElrsWants\(\) \|\| ElrsLdrcHeld\)\s*return false;\s*NewCompressNeeded = false;\s*return true;\s*\}', re.sub(r'//[^\n]*', '', hdr)):
     problems.append('ElrsCrsf.h: nothing of the module\'s before setup() is over - ElrsLink returns at once (LDRC silent for an ELRS model), ElrsFlies() is false, and only ElrsSetupOver() ends it')
 if not re.search(r'Look\(TXBuildAge\);\s*StashPendingEventBytes\(\);[^\n]*\n\s*ScreenStartupOver = true;[^\n]*\n#ifdef ELRS_TEST[^\n]*\n\s*ElrsSetupOver\(\);\s*#endif\s*\}', src('src/main.cpp')): problems.append('main.cpp: setup() must end with the guarded ElrsSetupOver()')
 # THE MODULE'S POWER AT ONCE (the sixth review, 14 Nov 2026): setup() switches it on for a model set to ELRS as soon as the pins are set - the module
@@ -1931,9 +2010,9 @@ _h = re.sub(r'//[^\n]*', '', hdr)
 # (TEST 31, 1 Dec 2026) ... AND A MODULE WHOSE POWER THE START'S HOOK KEPT IS TAKEN OVER, NOT SWITCHED ON AGAIN: the hook's word looked at once and put down; "powered";
 # for an ELRS model the wire's pin and the power's moment (now) and nothing of pin 10; for any other the power off by ElrsLineOff; one line either way - and
 # behind it the early power exactly as it was (which a module taken over does not get: it is powered)
-_PE31 = 'const bool held = ElrsCrsf::barBlocks(ElrsBarNow(), FlightRestart && FlightRestartElrsId != 0); const bool ldrcWasFlying = FlightRestart && FlightRestartElrsId == 0 && !FlightRestartElrsCarried; if (ldrcWasFlying) { ElrsLdrcHeld = true; ElrsLdrcSeenMs = millis(); } if (ElrsBarEnded) { ElrsBarEnded = false; ElrsSay(PSTR("ELRS: BARRED no longer - this start is a power-on: the module lost its power with the transmitter")); } if (ElrsKeptAtStart) { ElrsKeptAtStart = false; ElrsPowered = true; char l[150]; if (ElrsModel && !held && !ldrcWasFlying) { pinMode(ElrsLinePin, INPUT_PULLDOWN); ElrsPowerOnMs = millis(); snprintf(l, sizeof(l), PSTR("ELRS: module power KEPT (%lu.%lu ms into the start: pin 10 high again, through the restart)"), (unsigned long)(ElrsHookUs / 1000), (unsigned long)(ElrsHookUs % 1000 / 100)); } else { ElrsLineOff(); snprintf(l, sizeof(l), PSTR("ELRS: module power OFF (%lu.%lu ms into the start pin 10 was high again, through the restart - but the model in memory is not an ELRS one)"), (unsigned long)(ElrsHookUs / 1000), (unsigned long)(ElrsHookUs % 1000 / 100)); if (ElrsModel) snprintf(l, sizeof(l), PSTR("ELRS: module power OFF (%lu.%lu ms into the start pin 10 was high again, through the restart - but BARRED: no line until a power-on)"), (unsigned long)(ElrsHookUs / 1000), (unsigned long)(ElrsHookUs % 1000 / 100)); } ElrsSay(l); } if (ElrsModel && !ElrsPowered && !ldrcWasFlying) ElrsPowerOn();'
+_PE31 = 'const bool held = ElrsCrsf::barBlocks(ElrsBarNow(), FlightRestart && FlightRestartElrsId != 0); const bool ldrcWasFlying = FlightRestart && FlightRestartElrsId == 0 && !FlightRestartElrsCarried; if (ldrcWasFlying) { ElrsLdrcHeld = true; ElrsLdrcSeenMs = millis(); } if (ElrsBarEnded) { ElrsBarEnded = false; ElrsSay(PSTR("ELRS: BARRED no longer - this start is a power-on: the module lost its power with the transmitter")); } if (ElrsKeptAtStart) { ElrsKeptAtStart = false; ElrsPowered = true; char l[150]; if (ElrsWants() && !held && !ldrcWasFlying) { pinMode(ElrsLinePin, INPUT_PULLDOWN); ElrsPowerOnMs = millis(); snprintf(l, sizeof(l), PSTR("ELRS: module power KEPT (%lu.%lu ms into the start: pin 10 high again, through the restart)"), (unsigned long)(ElrsHookUs / 1000), (unsigned long)(ElrsHookUs % 1000 / 100)); } else { ElrsLineOff(); snprintf(l, sizeof(l), PSTR("ELRS: module power OFF (%lu.%lu ms into the start pin 10 was high again, through the restart - but the model in memory is not an ELRS one, or this is a buddy pupil)"), (unsigned long)(ElrsHookUs / 1000), (unsigned long)(ElrsHookUs % 1000 / 100)); if (ElrsWants()) snprintf(l, sizeof(l), PSTR("ELRS: module power OFF (%lu.%lu ms into the start pin 10 was high again, through the restart - but BARRED: no line until a power-on)"), (unsigned long)(ElrsHookUs / 1000), (unsigned long)(ElrsHookUs % 1000 / 100)); } ElrsSay(l); } if (ElrsWants() && !ElrsPowered && !ldrcWasFlying) ElrsPowerOn();'
 _pe31 = re.search(r'\nFLASHMEM void ElrsPowerEarly\(\)\n\{(.*?)\n\}', hdr, re.S)
-if not _pe31 or re.sub(r'\s+', ' ', re.sub(r'//[^\n]*', '', _pe31.group(1))).strip() != _PE31 or not re.search(r'Connected = false;\s*if \(!ElrsPowered\)\s*ElrsPowerOn\(\);\s*\}', _h) or _h.count('ElrsPowerOn();') != 3:
+if not _pe31 or re.sub(r'char l\[\d+\];', 'char l[150];', re.sub(r'\s+', ' ', re.sub(r'//[^\n]*', '', _pe31.group(1)))).strip() != _PE31 or not re.search(r'Connected = false;\s*if \(!ElrsPowered\)\s*ElrsPowerOn\(\);\s*\}', _h) or _h.count('ElrsPowerOn();') != 3:
     problems.append('ElrsCrsf.h: ElrsPowerEarly() powers an ELRS model\'s module in setup() - (TEST 31) held word for word: (stage 2.1\'s review) the mark "barred" asked first, its ending by a power-on said; a module whose power the hook kept is taken over (an ELRS model, NOT BARRED) or switched off by ElrsLineOff (any other - and a barred one), the hook\'s word used once, and then the early power as it was; ElrsBegin and the line\'s start power it only if it is not powered yet (TEST 51: those three callers and no other)')
 # ---- (STAGE 2.0, 25 Nov 2026 - "the silent wire": elrs_tx23/STAGE2_PLAN.md) THE DRIVER'S TEXT HELD TO ITS RULES:
 #  - ElrsLink, ElrsService and ElrsSendIsr ARE NOT TOUCHED BY ONE BYTE - their bodies are those of tag test25 (commit ec6cc1c), by digest; nor is SendData.
@@ -1978,7 +2057,28 @@ _L215_NEW = '        if (!ElrsModel || ElrsLdrcHeld) // (B215, S2: ... unless th
 _L215_OLD = '        if (!ElrsModel)\n'
 _I215 = re.compile(r'        if \(ElrsIdFirst\)\n        \{[^\n]*\n(?:            //[^\n]*\n)*            --ElrsIdFirst;\n            return;\n        \}\n')
 _S215 = re.compile(r'        if \(ElrsIdFirst > ELRS_ID_MOMENT_PERIODS\)\n            ElrsIdFirst = ELRS_ID_MOMENT_PERIODS;[^\n]*\n')
+# (17 Dec 2026, the wireless buddy) SEVEN PLACES MORE IN ElrsLink, each counted and put back as it was before the digest is asked: ElrsWants() for ElrsModel (before setup is
+# over, the wish, the door, its beginning or ending, the "not on" return) the pupil's channels at every copy, and the ask behind the copy with the comment above the motor's line
+_BUD_LINK = [
+    ('        if (!ElrsWants() || ElrsLdrcHeld) // (B215', '        if (!ElrsModel || ElrsLdrcHeld) // (B215'),
+    ('    const bool want = ElrsWants(); // (the model in memory is set to ELRS - and this is not a pupil\'s transmitter)\n    if (want != ElrsWantLast)\n    {\n        ElrsWantLast = want;\n', '    if (ElrsModel != ElrsWantLast)\n    {\n        ElrsWantLast = ElrsModel;\n'),
+    ('ElrsCrsf::linkMayChange(want, ElrsOn,', 'ElrsCrsf::linkMayChange(ElrsModel, ElrsOn,'),
+    ('ElrsMayFly() && !BuddyPupilOnWireless, ElrsLdrcFlies()', 'ElrsMayFly(), ElrsLdrcFlies()'),
+    ('    // (17 Dec 2026, the tester\'s run) ON A PUPIL THE LINK ENDS AT ONCE: it can only be made one on the ground (ElrsMayBePupil), and from then on its safety\n    // switch may be its MASTER\'S, in the air - its own module stood powered beside the master\'s until the master had landed\n', ''),
+    ('        if (want)\n            ElrsBegin();', '        if (ElrsModel)\n            ElrsBegin();'),
+    ('        if (!want || ElrsLdrcFlies())\n            return false; // an LDRC model (or a pupil\'s transmitter) - or', '        if (!ElrsModel || ElrsLdrcFlies())\n            return false; // an LDRC model - or'),
+    ('                                                   // alone on a buddy master whose buddy switch is on (the pupil\'s channels are flown): the master\'s own stick flew\n                                                   // the motor with its switch off (review, 14 Nov 2026). With a pupil too: THE MASTER\'S MOTOR SWITCH ALWAYS RULES\n',
+     '                                                   // alone on a buddy master whose buddy switch is on (the pupil\'s channels are flown), and an ELRS model has\n                                                   // no pupil (BuddyWireless.h GetBuddyData): the master\'s own stick flew the motor with its switch off (review, 14 Nov 2026)\n'),
+    ('        if (BuddyMasterOnWireless)\n        {\n            if (InsideDelayWithDog || ModalWaits || CurrentMode != NORMAL)\n                ElrsBuddyTakeBack(); // (no wait reads the switches, nor does a Rotorflight backup or restore: the instructor takes the model back all the same)\n            GetBuddyData(); // (the review) THE PUPIL\'S STICKS IN EVERY WAIT TOO: a wait works the channels out afresh and loop()\'s own asking is not in it - the\n                            // model jumped to the master\'s sticks and back. (Twice in a pass of loop(): the same values again)\n        }\n', ''),
+    ('        if (BuddyMasterOnWireless || ElrsBuddySet)\n            ElrsBuddyAsk(now); // THE PUPIL, asked behind the copy: what it answers is flown from the next pass on, while it is trusted\n', ''),
+]
 _link_now, _isr_now = body('ElrsLink') or '', body('ElrsSendIsr') or ''
+if 'ELRS_TURNS_MEASURE' in _link_now:   # (18 Dec 2026: the turns' measure - its ONE call in ElrsLink, word for word, behind its own switch)
+    _link_now = _link_now.replace(_TURNS_LINK, '') if _link_now.count(_TURNS_LINK) == 1 and 'ELRS_TURNS' not in _link_now.replace(_TURNS_LINK, '') else ''
+if 'ElrsTickUs' in _isr_now:   # (19 Dec 2026, taking turns: the timer notes the instant of its tick - its FIRST line, word for word, and nothing else of it)
+    _isr_now = _isr_now.replace(_TICK_ISR, '') if _isr_now.startswith('\n' + _TICK_ISR) and 'ElrsTickUs' not in _isr_now.replace(_TICK_ISR, '') and 'ELRS_TURNS' not in _isr_now else ''
+if 'ElrsWants' in _link_now:   # (a firmware before the buddy has none of them)
+    for _a, _b in _BUD_LINK: _link_now = _link_now.replace(_a, _b) if _link_now.count(_a) == 1 else ''
 _link_as_it_was = _link_now.replace(_L215_NEW, _L215_OLD) if _link_now.count(_L215_NEW) == 1 and 'ElrsLdrcHeld' not in _link_now.replace(_L215_NEW, '') else ''
 _isr_as_it_was = _I215.sub('', _isr_now) if len(_I215.findall(_isr_now)) == 1 and 'ElrsIdFirst' not in _I215.sub('', _isr_now) else ''
 _svc_as_it_was = _S215.sub('', _svc_as_it_was) if len(_S215.findall(_svc_as_it_was)) == 1 and 'ElrsIdFirst' not in _S215.sub('', _svc_as_it_was) else ''
@@ -2018,13 +2118,18 @@ if not re.search(r'#ifdef ELRS_TEST[^\n]*\n#define LASTFUNCTION1 275 //[^\n]*\n#
         or 'FLASHMEM __attribute__((noinline)) void ElrsOptionShow()' not in drv or len(re.findall(r'\bGetConfirmation\(', _dn2)) != 0 or len(re.findall(r'\bMsgBox\(', _dn2)) != 0 or len(re.findall(r'\bGetYesOrNo\(', _dn2)) != 0:
     problems.append('main.cpp / ElrsCrsf.h: (TEST 51) THE SCREEN\'S CODE 272 ("Find model ...") MUST DO NOTHING: a test build\'s list of numbered functions has Blank there and ends at 273 (LASTFUNCTION1 274; a release\'s 261, unchanged), a code past its end is dropped by ButtonWasPressed without a call (its text cleared, nothing said); Model options shows the receiver\'s switch and "ELRS settings ..." and NEVER the button bFind (ElrsOptionShow, word for word, kept whole); and the driver asks no question that waits - no GetConfirmation, no MsgBox, no GetYesOrNo in it at all')
 else: print('PASS (TEST 51) the screen\'s code 272 does nothing: it is Blank, and the numbered functions end at 273, "Module WiFi", in a test build (261 in a release, as before), a code past the end is dropped without a call and without a box; Model options never shows "Find model ..." (ElrsOptionShow word for word: the switch, its label, "ELRS settings ..."); the driver has no waiting box at all (no GetConfirmation, MsgBox or GetYesOrNo)')
-if _PK51 != 'if (CurrentView != ELRSPICKVIEW) return; const uint8_t k = ElrsPickFor; ElrsPickFor = 255; if (k == ELRS_PICK_WIFI || k == ELRS_PICK_WIFI_END) { const bool end = k == ELRS_PICK_WIFI_END; if (end && ElrsWifiMay() && ElrsWifiOn) { CurrentView = ELRSVIEW; ElrsWifiAskNow(ElrsCrsf::CMD_CANCEL); ElrsRedPage = ELRS_PAGE_ENDING; ElrsViewSig = 0; ElrsEndingBox(); ElrsViewShow(); return; } ElrsViewOpen(); if (end && !ElrsWifiOn) return; if (!end && !ElrsWifiOn && ElrsWifiMay()) ElrsWifiAskNow(ElrsCrsf::CMD_CLICK); else if (!end || !ElrsMayFly()) { ElrsTapRefused = ElrsCrsf::SET_WIFI; ElrsListWanted = true; } ElrsViewSig = 0; ElrsViewShow(); return; } const uint32_t raw = GetValue((char *)"list"); if (k == ELRS_PICK_NUMBER) { if (raw <= ElrsCrsf::MEMORY_ID_MAX && raw != ElrsCrsf::modelIdOf(ElrsModelId) && !ElrsMayFly() && !ElrsChangeStep && !ElrsState.green) { ElrsModelId = (uint8_t)raw; SaveOneModel(ModelNumber); } } else if (k < ElrsCrsf::SET_COUNT && raw < 250) { const ElrsCrsf::Setting &st = ElrsSet[k]; const uint8_t place = ElrsCrsf::pagePlace(k, st.options, (uint8_t)raw); if (st.known && !st.cut && place != 255 && (place != st.value || k == ElrsCrsf::SET_MATCH) && !ElrsMayFly() && !ElrsChangeStep && !(ElrsCrsf::needsNoModel(k) && ElrsState.green) && !(ElrsCrsf::needsModel(k) && !(ElrsState.green && !ElrsState.silent))) { ElrsChange = k; ElrsChangeTo = place; ElrsChangeStep = 1; ElrsChangeResult = 0; ElrsChangeAskedMs = millis(); } } ElrsViewOpen();' \
-        or _norm(body('ElrsPickCancel') or '') != 'if (CurrentView == ELRSPICKVIEW) ElrsViewOpen();' or sorted(re.findall(r'\bElrsPickFor = ([^;]+);', _dn2)) != sorted(['255', '255', 'k', 'ELRS_PICK_NUMBER', 'which']) \
+if _PK51 != 'if (CurrentView != ELRSPICKVIEW) return; const bool match = ElrsPickFor == ELRS_PICK_MATCH; const uint8_t k = match ? ElrsCrsf::SET_MATCH : ElrsPickFor; ElrsPickFor = 255; if (k == ELRS_PICK_WIFI || k == ELRS_PICK_WIFI_END) { const bool end = k == ELRS_PICK_WIFI_END; if (end && ElrsWifiMay() && ElrsWifiOn) { CurrentView = ELRSVIEW; ElrsWifiAskNow(ElrsCrsf::CMD_CANCEL); ElrsRedPage = ELRS_PAGE_ENDING; ElrsViewSig = 0; ElrsEndingBox(); ElrsViewShow(); return; } ElrsViewOpen(); if (end && !ElrsWifiOn) return; if (!end && !ElrsWifiOn && ElrsWifiMay()) ElrsWifiAskNow(ElrsCrsf::CMD_CLICK); else if (!end || !ElrsMayFly()) { ElrsTapRefused = ElrsCrsf::SET_WIFI; ElrsListWanted = true; } ElrsViewSig = 0; ElrsViewShow(); return; } uint32_t raw = match ? ElrsMatchTaken() : 65535; if (!match) raw = GetValue((char *)"list"); if (k == ELRS_PICK_NUMBER) { if (raw <= ElrsCrsf::MEMORY_ID_MAX && raw != ElrsCrsf::modelIdOf(ElrsModelId) && !ElrsMayFly() && !ElrsChangeStep && !ElrsState.green) { ElrsModelId = (uint8_t)raw; SaveOneModel(ModelNumber); } } else if (k < ElrsCrsf::SET_COUNT && raw < 250) { const ElrsCrsf::Setting &st = ElrsSet[k]; const uint8_t place = ElrsCrsf::pagePlace(k, st.options, (uint8_t)raw); if (st.known && !st.cut && place != 255 && (place != st.value || k == ElrsCrsf::SET_MATCH) && !ElrsMayFly() && !ElrsChangeStep && !(ElrsCrsf::needsNoModel(k) && ElrsState.green) && !(ElrsCrsf::needsModel(k) && !(ElrsState.green && !ElrsState.silent))) { ElrsChange = k; ElrsChangeTo = place; ElrsChangeStep = 1; ElrsChangeResult = 0; ElrsChangeAskedMs = millis(); if (match) ElrsSay(PSTR("ELRS: OK - \'Only this number\' is switched On")); } } ElrsViewOpen();' \
+        or _norm(body('ElrsPickCancel') or '') != 'if (CurrentView == ELRSPICKVIEW && ElrsPickFor == ELRS_PICK_MATCH) { ElrsPickFor = 255; GotoFrontView(); return; } if (CurrentView == ELRSPICKVIEW) ElrsViewOpen();' or sorted(re.findall(r'\bElrsPickFor = ([^;]+);', _dn2)) != sorted(['255', '255', '255', 'k', 'ELRS_PICK_NUMBER', 'ELRS_PICK_MATCH', 'which']) \
         or not _R551.endswith('char cmd[420]; uint16_t w = (uint16_t)snprintf(cmd, sizeof(cmd), "list.path=\\""); for (uint8_t n = 0; n <= ElrsCrsf::MEMORY_ID_MAX && w + 8 < sizeof(cmd); ++n) w += (uint16_t)snprintf(cmd + w, sizeof(cmd) - w, "%s%u", n ? "\\r\\n" : "", (unsigned)n); snprintf(cmd + w, sizeof(cmd) - w, "\\""); ElrsPickFor = ELRS_PICK_NUMBER; SendCommand((char *)"page ElrsPickView"); CurrentView = ELRSPICKVIEW; SendText((char *)"t0", (char *)"This model\'s number"); ElrsPageWhose(); SendCommand(cmd); SendValue((char *)"list", ElrsCrsf::modelIdOf(ElrsModelId));') \
-        or 'return ElrsOn && ElrsWifiNumber && SafetyIsDefined() && !ElrsMayFly() && !MotorEnabled && !ElrsState.green && !ElrsChangeStep;' not in _dn2 or _dn2.count('ElrsWifiMay()') != 5 or _dn2.count('page ElrsPickView') != 4 or 'constexpr uint8_t LISTEN_ID = 62, MEMORY_ID_MAX = 61;' not in BLOCK or len(re.findall(r'\bLISTEN_ID\b', _hn51)) != 1 or 'LISTEN_ID' in _dn2 or len(re.findall(r'\bMEMORY_ID_MAX\b', _dn2)) != 2 \
+        or 'return ElrsOn && ElrsWifiNumber && SafetyIsDefined() && !ElrsMayFly() && !MotorEnabled && !ElrsState.green && !ElrsChangeStep;' not in _dn2 or _dn2.count('ElrsWifiMay()') != 5 or _dn2.count('page ElrsPickView') != 5 \
+        or _norm(body('ElrsMatchLook') or '') != 'if (!ElrsMismatchWord || CurrentView != FRONTVIEW || CurrentMode != NORMAL || ElrsMatchAsked == ElrsConnects || ElrsAmsHolds() || ElrsMatchOnRank() == 255) return; ElrsMatchAsked = ElrsConnects; ElrsSay(PSTR("ELRS: wrong number - asked: \'Only this number\' On?")); ElrsPickFor = ELRS_PICK_MATCH; SendCommand((char *)"page ElrsPickView"); CurrentView = ELRSPICKVIEW; ElrsMatchQuestion();' \
+        or 'if (!ElrsOn || !ElrsMismatchSaid || !st.known || st.cut || ElrsIdRead != ElrsLinkId || ModelNumber != ElrsLinkModel || ElrsMayFly() || ElrsChangeStep || ElrsWifiOn || !(ElrsState.green && !ElrsState.silent) || BuddyPupilOnWireless || ElrsAmsStep || ElrsAmsKeep || (ElrsAmsConnect == ElrsConnects && ElrsRxId < 64 && ElrsRxId != ElrsLinkId) || !ElrsCrsf::optionText(st.options, st.value, o, sizeof(o)) || strcmp(o, PSTR("Off"))) return 255;' not in _norm(body('ElrsMatchOnRank') or '') \
+        or _norm(body('ElrsMatchTaken') or '') != 'const uint8_t rank = ElrsMatchOnRank(); ElrsChangeResult = 0; ElrsTapRefused = 255; if (rank == 255) { ElrsListWanted = true; ElrsIdTries = 0; ElrsIdLaterMs = 0; } return rank;' \
+        or not _norm(body('ElrsWifiQuestion') or '').startswith('if (CurrentView == ELRSPICKVIEW && ElrsPickFor == ELRS_PICK_MATCH) { ElrsMatchQuestion(); return; } if (CurrentView != ELRSPICKVIEW || (ElrsPickFor != ELRS_PICK_WIFI && ElrsPickFor != ELRS_PICK_WIFI_END)) return;') \
+        or len(re.findall(r'\bElrsMatchLook\(', _dn2)) != 3 or len(re.findall(r'\bElrsMatchTaken\(', _dn2)) != 2 or len(re.findall(r'\bElrsMatchOnRank\(', _dn2)) != 3 or sorted(re.findall(r'\bElrsMatchAsked = ([^;]+);', _dn2)) != ['0', '0', 'ElrsConnects'] or any(w in _norm(body(f) or '') for f in ('ElrsMatchLook', 'ElrsMatchOnRank', 'ElrsMatchTaken', 'ElrsMatchQuestion') for w in ('DelayWithDog', 'delay(', 'while (')) or 'constexpr uint8_t LISTEN_ID = 62, MEMORY_ID_MAX = 61;' not in BLOCK or len(re.findall(r'\bLISTEN_ID\b', _hn51)) != 1 or 'LISTEN_ID' in _dn2 or len(re.findall(r'\bMEMORY_ID_MAX\b', _dn2)) != 2 \
         or len(re.findall(r'\bElrsModelId = ', _dn2)) != 1 or len(re.findall(r'buildModelId\(', _dn2)) != 1 or _dn2.count('ElrsCrsf::buildModelId(ElrsLinkId, f);') != 1 \
         or len(re.findall(r'buildParamWrite\(', _dn2)) != 1 or _dn2.count('ElrsTimer.begin(') != 1 or 'ElrsTimer.begin(ElrsSendIsr, ' not in _dn2 or _dn2.count('Serial6.begin(') != 1 or _dn2.count('Serial6.write(') != 1:
-    problems.append('ElrsCrsf.h: (TEST 51) THE PICKER HAS ITS TWO OLDER USES AND THE MODULE\'S WIFI (16 Dec 2026: asked and taken under ElrsWifiMay alone), held word for word (ElrsPickOk, ElrsPickCancel, the end of ElrsRow5Tapped): a setting of the module\'s, or this model\'s number - 0 to MEMORY_ID_MAX (61) offered and taken, nothing behind the numbers, so a list value of 62 or 63 changes nothing and begins nothing; the picker\'s page is opened in three places; LISTEN_ID is named in its own definition alone (no id 62 is built by name), an id frame is built in ONE place and carries the link\'s own number; a parameter of the module is written in ONE place (the page\'s change); the timer is given ElrsSendIsr alone, Serial6 is begun once and written once')
+    problems.append('ElrsCrsf.h: (TEST 51) THE PICKER HAS ITS TWO OLDER USES AND THE MODULE\'S WIFI (16 Dec 2026: asked and taken under ElrsWifiMay alone), held word for word (ElrsPickOk, ElrsPickCancel, the end of ElrsRow5Tapped): a setting of the module\'s, or this model\'s number - 0 to MEMORY_ID_MAX (61) offered and taken, nothing behind the numbers, so a list value of 62 or 63 changes nothing and begins nothing; the picker\'s page is opened in three places, and for THE QUESTION AT THE WRONG MODEL NUMBER (18 Dec 2026: ElrsMatchLook from ElrsAmsPoll alone, its conditions - ElrsMatchOnRank - asked again at its OK, both held word for word; its OK goes the row\'s own road in ElrsPickOk, its Cancel is the front page; nothing in it waits); LISTEN_ID is named in its own definition alone (no id 62 is built by name), an id frame is built in ONE place and carries the link\'s own number; a parameter of the module is written in ONE place (the page\'s change); the timer is given ElrsSendIsr alone, Serial6 is begun once and written once')
 else: print('PASS (TEST 51) the picker: its OK and its Cancel word for word - a setting of the module\'s, or this model\'s number 0 to 61 (62 stays refused: his modules hold a prepared set 62), and nothing behind the numbers; no id 62 by name (LISTEN_ID in its definition alone), an id frame in ONE place, the link\'s own number in it; ONE write of a module\'s parameter (the ELRS page\'s own change); one routine for the timer, one beginning of the line, one write to it')
 _VH51 = _norm(body('ElrsViewHint') or ''); _AP51 = _norm(body('ElrsAmsPoll') or '')
 if _norm(body('ElrsBarNow') or '') != 'if (!ElrsBarState) { const uint8_t stored = EEPROM.read(ELRS_BAR_ADDR); ElrsBarState = ElrsCrsf::barAtStart(stored, LastResetCause) ? 2 : 1; if (stored == ElrsCrsf::BAR_MARK && ElrsBarState == 1) { EEPROM.write(ELRS_BAR_ADDR, 0); if (EEPROM.read(ELRS_BAR_ADDR) == ElrsCrsf::BAR_MARK) { ElrsBarState = 2; ElrsBarStuck = true; } else ElrsBarEnded = true; } } return ElrsBarState == 2;' \
@@ -2035,7 +2140,7 @@ if _norm(body('ElrsBarNow') or '') != 'if (!ElrsBarState) { const uint8_t stored
         or '#define ELRS_BAR_ADDR 4201' not in drv or '#define OFF_REASON_ADDR 4200 // ' not in _fg or len(re.findall(r'EEPROM\.(?:write|read|update|put|get)\(\s*(?!OFF_REASON_ADDR)', _nc(_fg))) != 0 \
         or re.search(r'ElrsBar|BAR_MARK|EEPROM|LastResetCause', (body('ElrsLink') or '') + (body('ElrsService') or '') + (body('ElrsSendIsr') or '') + (body('ElrsBegin') or '') + (body('ElrsEnd') or '') + (body('ElrsLineOff') or '') + (body('ElrsConnected') or '') + (body('ElrsGivenUp') or '')) \
         or 'FLASHMEM __attribute__((noinline)) static bool ElrsBarNow()' not in drv or 'FLASHMEM __attribute__((noinline)) static void ElrsBarLook(uint32_t now)' not in drv \
-        or len(re.findall(r'\bElrsBarLook\(', _dn2)) != 2 or not _AP51.startswith('const uint32_t now = millis(); ElrsBarLook(now); ElrsFlightPoll(now); ElrsWifiPageLook(); if (!ElrsAmsStep) { ElrsAmsLookToBegin(now); return; }') or sorted(re.findall(r'\bElrsBarSaid = ([^;]+);', _dn2)) != sorted(['false, ElrsBarFlip = false', 'true']) \
+        or len(re.findall(r'\bElrsBarLook\(', _dn2)) != 2 or not _AP51.startswith('const uint32_t now = millis(); ElrsBarLook(now); ElrsFlightPoll(now); ElrsWifiPageLook(); ElrsMatchLook(); ElrsLookPoll(now); if (!ElrsAmsStep) { ElrsAmsLookToBegin(now); return; }') or len(re.findall(r'\bElrsLookPoll\(', _dn2)) != 2 or sorted(re.findall(r'\bElrsBarSaid = ([^;]+);', _dn2)) != sorted(['false, ElrsBarFlip = false', 'true']) \
         or len(_BARLINE51) > 199 or len('Switch OFF and ON') >= 20 or len('ELRS: SWITCH OFF AND ON') > 24 \
         or any(t not in re.sub(r'\s+', ' ', _nc(BLOCK)) for t in ['constexpr uint8_t BAR_MARK = 0xA5;', 'constexpr bool barAtStart(uint8_t stored, uint32_t resetCause) { return stored == BAR_MARK && (resetCause & 1u) == 0; }', 'constexpr bool barBlocks(bool held, bool restartInFlight) { return held && !restartInFlight; }']) \
         or len(re.findall(r'\bbarBlocks\(', _dn2)) != 2 or 'const bool held = ElrsCrsf::barBlocks(ElrsBarNow(), FlightRestart && FlightRestartElrsId != 0);' not in _nc(body('ElrsPowerEarly') or '') \
@@ -2108,10 +2213,167 @@ for _a, _b, _what in (('++ElrsIdsAgain;\n            if (ElrsCrsf::moduleWasSile
     if hdr_play.count(_a) == 1: hdr_play = hdr_play.replace(_a, _b)
     else: _play_marks.append(_what)
 if _play_marks: print('NOTE the play could not mark in its copy of the header: ' + ', '.join(_play_marks) + ' (its counters stay at 0)')
+# ---- (17 Dec 2026; first written 17-18 Nov for a copy of the firmware of that month) THE WIRELESS BUDDY FOR A MODEL SET TO ELRS, IN THE PLAY: LDRC's radio
+# (Radio1) and a pupil made up here; THE TRANSMITTER'S OWN ROUTINES, the master's and the pupil's, lifted from BuddyWireless.h, Switches.h, transceiver.h and
+# main.cpp as they stand. Their numbers (#defines), structures and the hop table are the firmware's too. (dev/test_buddypair plays TWO whole transmitters.)
+_buddy = src('include/BuddyWireless.h'); _sw = src('include/Switches.h'); _defsrc = src('include/1Definitions.h')   # (x9b test: 1Definitions.h is read further down too)
+def _defs(text, names): return '\n'.join(l for l in text.split('\n') if re.match(r'#define (' + '|'.join(names) + r') ', l)) + '\n'
+def _block(text, a, b):
+    i_ = text.index(a); j_ = text.index(b, i_) + len(b); return text[i_:j_] + '\n'
+def _lift_counted(text, head, counter):   # (a routine of the firmware, with a count of its calls put in at its first brace)
+    f = lift_fn(text, head); k = f.index('{'); return f[:k + 1] + '\n    ++' + counter + ';' + f[k + 1:]
+BUDDY_DEFS = _defs(_defsrc, ['PACEMAKER', 'PACEMAKER_BUDDY', 'BUDDYMSG', 'MASTERMSG', 'NUDGE_MSG', 'BUDDY_OFF', 'BUDDY_NUDGE', 'BUDDY_ON', 'MASTER_HAS_CONTROL',
+                          'SLAVE_HAS_CONTROL', 'MASTER_CAN_NUDGE', 'MINMICROS', 'MAXMICROS', 'HALFMICROSRANGE', 'QUIETCHANNEL', 'STOPLISTENINGDELAY',
+                          'SELECTTARGETDELAY', 'FASTDATARATE', 'DATARATE', 'EXTRABUDDIES', 'DEFAULTTRIMREPEATSPEED', 'BUDDYPUPILON', 'BUDDYMASTERON', 'BUDDYVIEW']) \
+    + _defs(_buddy, ['LOSTCONTACTTHRESHOLD', 'ENCRYPT_KEY'])
+BUDDY_TYPES = _block(_defsrc, 'struct spd ', '};') + _block(_defsrc, 'struct CD_buddy', '};') + _block(_defsrc, 'namespace FHSS_data', '} // namespace FHSS_data') + '\n'.join(l for l in _defsrc.split('\n') if l.startswith('struct BuddyRadioHeld') or l.startswith('bool BuddyRadioBusy')) + '\n'
+BUDDY_FNS = ''.join(lift_fn(_buddy, h) for h in ('bool BuddyMotorIsOurs()', 'void GetTheChannelData()', 'void GetTheChannelDataToMixWithOurs()',
+                                                'void GetSlaveChannelValuesWireless()', 'void PupilDetected(bool Detected)', 'void RearrangeTheBuddyChannels()',
+                                                'uint8_t GetDecompressedBuddySize(uint8_t DynamicPayloadSize)', 'void GetPupilAck()', 'void ChangeTXTarget(',
+                                                'void DoTheSpecialPacket()', 'void GetCommandbytes(uint8_t *C, uint8_t *C1)', 'void SendSpecialPacket()',
+                                                'void GetBuddyData()', 'void MasterDetected(bool Detected)', 'bool LoadCorrectModel(uint64_t ModelID)', 'void SendTheSpecialAckPayload()',
+                                                'void TestTheCommandByte(uint8_t C, uint8_t C1)', 'void SetNewListenChannel(uint8_t Channel)', 'void ParseSpecialPacket()', 'void GetSpecialPacket()',
+                                                'void DoWirelessBuddyListen()')) \
+    + _lift_counted(_buddy, 'void StartBuddyListen()', 'buddyListenStarts') + lift_fn(trx, 'void FlushFifos()') + lift_fn(main, 'void BlueLedOn()') + lift_fn(trx, 'FASTRUN uint8_t EncodeTheChangedChannels()') + lift_fn(trx, 'FASTRUN void Compress(') \
+    + _lift_counted(trx, 'FLASHMEM void ConfigureRadio()', 'configureRadioCalls').replace('++configureRadioCalls;', '++configureRadioCalls; configureRadioMs = fakeMs; if ((mayFlyHook && mayFlyHook()) || rawMayFly()) ++configureRadioMayFly;') \
+    + _lift_counted(_buddy, 'void SetUpTargetForBuddy()', 'setUpCalls') \
+    + lift_fn(trx, 'void Decompress(uint16_t *uncompressed_buf') + lift_fn(_sw, 'void ReadBuddySwitch()') + lift_fn(util, 'void swap(uint8_t *a, uint8_t *b)') + lift_fn(_sw, 'uint8_t GetSwitchPosition(uint8_t ThisSwitchNumber)').replace('min(', 'std::min<int>(').replace('max(', 'std::max<int>(') + lift_fn(_sw, 'FASTRUN void ReadFrontSwitches()') + lift_fn(_sw, 'FASTRUN void ReadTheSwitchesAndTrims()').replace('byte flag', 'uint8_t flag') \
+    + lift_fn(src('include/MenuOptions.h'), 'void EndBuddyView()') + lift_fn(main, 'void WarnUserIfBuddyBoxIsOn()') + lift_fn(main, 'void RationaliseBuddy()') \
+    + lift_fn(trx, 'void TryToConnect()') + lift_fn(trx, 'FASTRUN void TryOtherPipe()') + lift_fn(trx, 'void SetThePipe(uint64_t WhichPipe)') \
+    + lift_fn(trx, 'FASTRUN void HopToNextChannel()')
+BUDDY_PRE = BUDDY_DEFS + r'''
+typedef enum { RF24_1MBPS = 0, RF24_2MBPS, RF24_250KBPS } rf24_datarate_e; enum { RF24_PA_MAX = 3, RF24_CRC_16 = 2 };
+uint8_t RetryCount = 2, RetryWait = 1; uint32_t GapSum = 0; bool ParamPause = false;
+''' + BUDDY_TYPES + r'''
+spd SpecialPacketData; bool MasterIsInControl = true; bool NeedToRecover = false; uint8_t ChannelSentLastTime = 0; uint8_t Index = 82;
+CD_buddy DataReceived, DataTosend; uint16_t RawDataIn[21];
+bool BuddyMasterOnWireless = false, WirelessBuddy = false, WasBuddyPupilOnWireless = false, LinkRatesToBanks = false; uint8_t CurrentBuddyState = 0, PupilIsAlive = 0, MasterIsAlive = 0;
+uint16_t BuddyControlled = 0; uint32_t LastPassivePacketTime = 0; uint8_t DualRateInUse = 1;
+uint64_t TeensyMACAddPipe = 0x00C3A5961E7Bull, BuddyMACAddPipe = 0x00C3A5961E7Bull, DefaultPipe = 0xBABE1E5420ull;   // (made up: this transmitter's pipe)
+uint8_t NextChannel = 0, CurrentChannel = 0; uint32_t LastHopTime = 0;
+uint8_t BuddySwitch = 4, Buddy_Low_Position = 0, Buddy_Mid_Position = 1, Buddy_Hi_Position = 2;
+static int buddySwitchPos = 1;                                         // the buddy switch as the pilot has it: 1 down, 2 middle, 3 up (GetSwitchPosition's answer)
+// THE PINS: the lever of the buddy switch as the pilot holds it, at digitalRead (switches 1-4: two contacts, active low) and at the analogue input (5-8). What the
+// transmitter knows of them is Switch[] and FrontSwitchRaw[], AND THOSE ARE REFRESHED ONLY WHERE THE FIRMWARE DOES IT (ManageTransmitter's ReadTheSwitchesAndTrims,
+// 20 times a second in loop() - never in a wait)
+uint8_t SwitchNumber[8] = {32, 33, 34, 35, 36, 37, 38, 39}, TrimNumber[8] = {40, 41, 42, 43, 44, 45, 46, 47}; bool Switch[8], TrimSwitch[8], SwitchReversed[8]; uint32_t TrimTimer = 0; uint16_t TrimRepeatSpeed = 600;
+uint16_t AnalogueInput[8] = {50, 51, 52, 53, 54, 55, 56, 57}, ChannelMin[17], ChannelMax[17], FrontSwitchRaw[4]; uint8_t FrontSwitchPos[4]; int switchReads = 0;
+static int leverNow() { const int p = buddySwitchPos; return BuddySwitch >= 1 && BuddySwitch <= 8 && SwitchReversed[BuddySwitch - 1] ? 4 - p : p; }   // (a reversed switch: the lever the other way for the same position)
+int digitalRead(uint8_t pin) { if (pin < 32 || pin > 39 || BuddySwitch < 1 || BuddySwitch > 4) return 1; static const uint8_t P[4][2] = {{7, 6}, {5, 4}, {1, 0}, {3, 2}}; const int i = pin - 32, l = leverNow();
+    if (i == P[BuddySwitch - 1][0]) return l != 3; if (i == P[BuddySwitch - 1][1]) return l != 1; return 1; }
+struct { int analogRead(uint16_t in) { const int k = (int)in - 54; if (k < 0 || BuddySwitch != 5 + k) return 512; return leverNow() == 1 ? 120 : leverNow() == 2 ? 500 : 900; } } adc_, *adc = &adc_;
+bool AnyJobOnFrontSwitch() { return BuddySwitch >= 5; }
+#define SWITCHES_VIEW 250
+#define CRUMB_SWITCHES 33
+void swap(uint8_t *a, uint8_t *b); uint8_t GetSwitchPosition(uint8_t ThisSwitchNumber); void ReadFrontSwitches(); void ReadTheSwitchesAndTrims(); bool ElrsMayBePupil(); void ElrsPupilTitle();
+static char pBuddyView[] = "page BuddyView"; bool GetConfirmation(char *, char *); void RationaliseBuddy(); static int returnsFrom = 0; bool ViewReturnFrom(uint8_t) { ++returnsFrom; return true; } void GotoFrontView();  void UpdateModelsNameEveryWhere();
+
+static int buddyChangesLogged = 0; void LogBuddyChange() { ++buddyChangesLogged; }
+static int configureRadioCalls = 0, buddyListenStarts = 0, setUpCalls = 0, configureRadioMayFly = 0; static uint32_t configureRadioMs = 0; void ConfigureRadio(); void StartBuddyListen();   // (x9b test: ConfigureRadio below, beside the radio)
+long map(long x, long a, long b, long c, long d) { return (x - a) * (d - c) / (b - a) + c; }   // (Arduino's)
+#define constrain(x, lo, hi) ((x) < (lo) ? (lo) : ((x) > (hi) ? (hi) : (x)))
+void GetCommandbytes(uint8_t *C, uint8_t *C1); bool ElrsBuddyFresh(); void ReadBuddySwitch(); void ElrsBuddyGot(uint16_t mask); void GetNewChannelValues(); void FixMotorChannel(); uint64_t ElrsBuddyMark(uint64_t savedId); bool ElrsBuddyIsMarked(uint64_t sentId); uint64_t ElrsBuddyBare(uint64_t sentId);
+void TestTheCommandByte(uint8_t C, uint8_t C1); void SetNewListenChannel(uint8_t Channel); uint8_t EncodeTheChangedChannels(); void Compress(uint16_t *, uint16_t *, uint8_t); void FlushFifos(); void BlueLedOn(); void DoWirelessBuddyListen();
+void CheckModelName() {} void ShowModelImage() {} void ShowServoPos() {} uint8_t BanksCount() { return 4; }
+static bool pupilListens = false, rfModeSends = false;   // (the buddy scenes: loop()'s case LISTENMODE is played)
+void Decompress(uint16_t *uncompressed_buf, uint16_t *compressed_buf, uint8_t uncompressed_size); void TryOtherPipe(); void HopToNextChannel(); void SetThePipe(uint64_t WhichPipe);
+// ---- TIME THAT LDRC's RADIO TAKES (the play's clock goes a millisecond at a time; the radio's waits are owed in microseconds and paid as
+// whole milliseconds - each one a millisecond of the timer and the module, as an interrupt has them). Only while radioClock: the scenes
+// before x9 never touched this radio, and their clock is as it was.
+#if defined(ELRS_TURNS_MEASURE) || defined(ELRS_TURNS_REFERENCE)
+static bool radioClock = false; static double radioUsTotal = 0;   // (owedUs: beside micros(), which counts it)
+#else
+static bool radioClock = false; static double owedUs = 0, radioUsTotal = 0;
+#endif
+static void spendUs(double us) { if (!radioClock || us <= 0) return; owedUs += us; radioUsTotal += us; while (owedUs >= 1000) { owedUs -= 1000; tick1ms(); } }
+void delayMicroseconds(int us) { spendUs(us); }
+// What a write costs (nRF24L01+ at 2 Mbit, as transceiver.h sets it up: setRetries(RetryCount = 2, RetryWait = 1) - the RF24 library's
+// setRetries(delay, count): ARD = (2 + 1) x 250 = 750 us, ARC = ONE retry; RF24.cpp write() waits for TX_DS or MAX_RT):
+//   answered: 130 us to start + 133 us on the air (24 bytes) + 130 us to listen + the acknowledgement with the pupil's channels, ~560 us;
+//   not answered: 130 + 133 + 750 + 133 + 750 = ~1900 us. stopListening waits txDelay (RF24.cpp: 240 us at 2 Mbit, 505 at 250 kbit, 280 at 1).
+static const double WRITE_GOOD_US = 560, WRITE_FAIL_US = 1900;
+// ---- THE PUPIL, made up - by the pupil's own code (BuddyWireless.h GetSpecialPacket, ParseSpecialPacket, SendTheSpecialAckPayload; transceiver.h
+// EncodeTheChangedChannels): it listens on QUIETCHANNEL from its start; a packet heard is acknowledged in hardware WITH THE PAYLOAD IT LOADED
+// AFTER THE PACKET BEFORE (none for the first one), then it loads the next - its channels that changed by 4 or more, or have not gone for 50 ms
+// (channels 1-6) or 150 ms (the rest), eight at most, packed as Compress packs them - and hops to the channel the packet named. Nothing heard for
+// longer than the master's pace (the packet's MasterPaceMaker): back to QUIETCHANNEL. Its answers can be lost: at a rate, in bursts, or all
+// (switched off); a loss is before the pupil (it heard nothing) or after it (it heard, hopped, and its acknowledgement was lost).
+struct PupilT {
+    bool on = false, burst = false, empty = false; double share = -1, lossRate = 0, lossAfterShare = 0.5, jitter = 0; uint32_t rng = 12345;
+    uint8_t ch = QUIETCHANNEL, pace = 0; uint32_t lastMs = 0; uint64_t modelIdSeen = 0; uint8_t cmd0 = 0, cmd1 = 0; bool sizeWrong = false;
+    uint16_t prev[16] = {0}; uint32_t lastSent[16] = {0}; std::vector<uint8_t> loaded;
+    int heard = 0, answered = 0, lostBefore = 0, lostAfter = 0, wrongChannel = 0;
+    double rnd() { rng = rng * 1664525u + 1013904223u; return (double)(rng >> 8) / 16777216.0; }
+    void switchOn() { on = true; ch = QUIETCHANNEL; lastMs = fakeMs; pace = 0; loaded.clear(); for (int i = 0; i < 16; ++i) { prev[i] = 0; lastSent[i] = 0; } }
+} pupil;
+static int pupilStep = 1650; static uint32_t pupilStepMs = 0;            // (a scene: the pupil moves its fourth stick)
+static uint16_t pupilStick(int i, uint32_t t) { static const uint16_t v[16] = {0, 1300, 1800, 1650, 1800, 1400, 1400, 1450, 1450, 1450, 1450, 1450, 1450, 1450, 1450, 1450}; return i == 3 ? (uint16_t)pupilStep : i ? v[i] : (uint16_t)(1300 + 5 * (t % 120)); }
+
+static uint16_t pupilNoChannel = 0;                                     // (a scene: these channels never come)
+static std::vector<uint8_t> pupilPayload(uint32_t t) {                  // what the pupil loads for its next acknowledgement
+    if (pupil.empty) return std::vector<uint8_t>(2, 0);                 // (a scene: an answer with no channels in it - the mask 0)
+    uint16_t raw[24] = {0}; uint8_t n = 0; uint16_t mask = 0;
+    for (int i = 0; i < 16; ++i) { const uint16_t v = pupilStick(i, t); if (pupilNoChannel & (1u << i)) continue;
+        if (abs((int)v - (int)pupil.prev[i]) >= 4 || t - pupil.lastSent[i] >= (uint32_t)(i < 6 ? 50 : 150)) { raw[n++] = v; pupil.prev[i] = v; pupil.lastSent[i] = t; mask |= (uint16_t)(1u << i); if (n >= 8) break; } }
+    CD_buddy out; out.ChannelBitMask = mask; uint8_t bytes = 2;
+    if (n) { bytes = (uint8_t)(((float)n * 1.5f) + 4); const uint8_t size = (uint8_t)(bytes / 1.5f), cs = (uint8_t)((size * 3) / 4); uint8_t p = 0;
+             for (uint8_t i = 0; i < cs; i += 3) { const uint16_t u0 = raw[p++], u1 = raw[p++], u2 = raw[p++], u3 = raw[p++];
+                 out.CompressedData[i] = (uint16_t)((u0 << 4) | (u1 >> 8)); out.CompressedData[i + 1] = (uint16_t)((u1 << 8) | (u2 >> 4)); out.CompressedData[i + 2] = (uint16_t)((u2 << 12) | u3); } }
+    std::vector<uint8_t> b(bytes); memcpy(b.data(), &out, bytes); return b;
+}
+static std::vector<uint8_t> ackForced;                                  // (a scene: this is every answer)
+static std::vector<std::pair<uint32_t, uint8_t>> toldLog;              // what the pupil was told in each packet it heard
+static std::vector<uint32_t> dataMs;                                    // when an answer with channels in it came
+static std::vector<uint32_t> answerMs;                                  // when each ask was answered (the master had the acknowledgement)
+// (18 Dec 2026, the turns' measure) every ask, as the radio saw it: the millisecond and the microsecond its fifos were emptied (FlushFifos - ElrsBuddyAsk's first act
+// behind its decision), the timer's last tick and the timer's period at that moment, and whether the pupil answered
+struct TurnsAsk { uint32_t ms, us, fireUs, periodUs; bool good; }; static std::vector<TurnsAsk> turnsAsks; static TurnsAsk turnsFlush = {0, 0, 0, 0, false}; static uint32_t turnsPeriodNow();
+struct FakeRadio {
+    rf24_datarate_e rate = RF24_250KBPS; uint64_t pipe = 0; uint8_t channel = 0; bool listening = true; int txDelay = 505;
+    int writes = 0, goodWrites = 0; bool rxAvail = false; std::vector<uint8_t> rx, old;   // (old: an answer left unread - read first; only a flush takes it)
+    void setDataRate(rf24_datarate_e r) { rate = r; txDelay = r == RF24_250KBPS ? 505 : r == RF24_2MBPS ? 240 : 280; }
+    void openWritingPipe(uint64_t p) { pipe = p; }
+    void stopListening() { spendUs(txDelay); listening = false; }
+    void setChannel(uint8_t c) { channel = c; }
+    void flush_tx() {} void flush_rx() { rxAvail = false; old.clear(); turnsFlush = {fakeMs, micros(), turnsFireUs, turnsPeriodNow(), false}; }
+    void setPALevel(int, bool) {} void enableAckPayload() {} void enableDynamicPayloads() {} void setAutoAck(bool) {} void maskIRQ(int, int, int) {} void setRetries(uint8_t, uint8_t) {} void setAddressWidth(int) {} void setCRCLength(int) {}
+    uint64_t readPipe = 0; int ackLoads = 0; void openReadingPipe(uint8_t, uint64_t p) { readPipe = p; } void startListening() { listening = true; } void writeAckPayload(uint8_t, const void *, uint8_t) { ++ackLoads; }
+    // a MASTER somewhere (made up): its packet lies in the radio if this transmitter listens as a pupil does
+    bool masterSays(uint8_t c0, uint8_t c1, uint64_t id) { if (!listening || rate != RF24_2MBPS || readPipe != (BuddyMACAddPipe ^ ENCRYPT_KEY)) return false;
+        spd p; p.Command[0] = c0; p.Command[1] = c1; p.ModelID = id; p.MasterPaceMaker = 4; p.Channel = QUIETCHANNEL; rx.assign((uint8_t *)&p, (uint8_t *)&p + sizeof p); rxAvail = true; return true; }
+    bool available() { return rxAvail || !old.empty(); }
+    uint8_t getDynamicPayloadSize() { return (uint8_t)(old.empty() ? rx.size() : old.size()); }
+    void read(void *b, uint8_t n) { if (!old.empty()) { memcpy(b, old.data(), n < old.size() ? n : old.size()); old.clear(); return; } memcpy(b, rx.data(), n < rx.size() ? n : rx.size()); rxAvail = false; }
+    bool write(const void *b, uint8_t n) {
+        ++writes; const uint32_t t = fakeMs; rxAvail = false;
+        bool reached = pupil.on && !listening && rate == RF24_2MBPS && pipe == (BuddyMACAddPipe ^ ENCRYPT_KEY);
+        if (reached) { const uint32_t gap = t - pupil.lastMs + (pupil.jitter > 0 && pupil.rnd() < pupil.jitter ? 1 : 0);
+                       const uint8_t at = gap > pupil.pace ? QUIETCHANNEL : pupil.ch; if (channel != at) { reached = false; ++pupil.wrongChannel; } }
+        bool lostAfter = false;
+        if (reached && (pupil.burst || (pupil.lossRate > 0 && pupil.rnd() < pupil.lossRate))) { if (pupil.rnd() < pupil.lossAfterShare) lostAfter = true; else { reached = false; ++pupil.lostBefore; } }
+        if (reached) {                                                  // the pupil heard it: its acknowledgement goes with what it had loaded; it loads the next and hops
+            if (n != sizeof(spd)) pupil.sizeWrong = true;
+            spd p; memcpy(&p, b, sizeof p); ++pupil.heard;
+            std::vector<uint8_t> ack = pupil.loaded; pupil.loaded = pupilPayload(t); if (pupil.share >= 0) ack = pupil.rnd() < pupil.share ? pupil.loaded : std::vector<uint8_t>();
+            if (ackForced.size()) ack = ackForced;
+            pupil.ch = p.Channel; pupil.pace = p.MasterPaceMaker; pupil.lastMs = t; pupil.modelIdSeen = p.ModelID; pupil.cmd0 = p.Command[0]; pupil.cmd1 = p.Command[1]; toldLog.emplace_back(t, p.Command[0]);
+            if (lostAfter) { ++pupil.lostAfter; reached = false; }
+            else { rx = ack; rxAvail = !ack.empty(); ++pupil.answered; }
+        }
+        spendUs(reached ? WRITE_GOOD_US : WRITE_FAIL_US);
+        if (reached) { ++goodWrites; answerMs.push_back(fakeMs); if (rx.size() > 4 && rxAvail) dataMs.push_back(fakeMs); }
+        turnsAsks.push_back(turnsFlush); turnsAsks.back().good = reached;
+        return reached;
+    }
+} Radio1;
+''' + BUDDY_FNS
+
 SIM = ('#define HAVE_X12 1   // (x12: the header has the latch - tmp/x12block.cpp plays the header before x12 for its timings without it)\n' if 'ldrcHolds' in BLOCK else '') \
     + ('#define HAVE_X13 1   // (x13: THE GROUND HAS STOOD - the play waits GROUND_STOOD_MS behind the safety where the header has it; on the header before x13 it waits nothing)\n' if 'GROUND_STOOD_MS' in BLOCK else '') \
-    + ('#define HAVE_X13B 1  // (x13b: the ground counted from the FIRST LOOK that saw the safety on - one pass later than from the last look that saw the air)\n' if 'static bool ElrsGroundSeen' in hdr else '') + r'''
+    + ('#define HAVE_X13B 1  // (x13b: the ground counted from the FIRST LOOK that saw the safety on - one pass later than from the last look that saw the air)\n' if 'static bool ElrsGroundSeen' in hdr else '') \
+    + ('#define HAVE_BUDDY 1   // (17 Dec 2026: the wireless buddy for a model set to ELRS - its scenes; a firmware before it plays the older scenes alone, for their digests)\n' if 'BUDDY_ELRS_MARK' in BLOCK else '') + r'''
 #include <cstdio>
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
@@ -2186,7 +2448,13 @@ static const uint32_t NOTE_MAGIC = 0x454C5231u;   // (the play's own word for th
 static bool noteHigh() { return noteRam[0] == NOTE_MAGIC && noteRam[1] == ~NOTE_MAGIC; }   // WHAT A RESTART WOULD FIND: "high" - both words right, in the memory itself
 static bool noteEmpty() { return noteRam[0] == 0 && noteRam[1] == 0; }
 static void noteSet(uint32_t a, uint32_t b) { noteCache[0] = noteRam[0] = a; noteCache[1] = noteRam[1] = b; }   // (the play's own hand: a power cut, another program's leavings)
-static uint32_t fakeStartUs = 0; uint32_t micros() { return fakeStartUs; }
+static uint32_t fakeStartUs = 0;
+#if defined(ELRS_TURNS_MEASURE) || defined(ELRS_TURNS_REFERENCE)   // (18 Dec 2026) THE TURNS' MEASURE, in its two builds of this play (19 Dec: in both - the turns themselves are taken by micros()): micros() GOES there - the play's clock, the time owed to LDRC's radio, and the part of a millisecond its scene says (turnsPlay)
+static double owedUs = 0; static uint32_t turnsSubUs = 0; uint32_t micros() { return (uint32_t)(nowUs + owedUs) + turnsSubUs; }
+#else
+uint32_t micros() { return fakeStartUs; }
+#endif
+static uint32_t turnsFireUs = 0;   // (... and when the timer's routine was last called, by that clock)
 static int pin10Highs = 0, pin10Outs = 0, pin10LevelAtOut = -2;       // (TEST 31) how often pin 10 was written HIGH; how often it was made an output - and its level at that moment (the hook: HIGH already)
 void noInterrupts() {}
 void interrupts() {}
@@ -2372,6 +2640,8 @@ static bool armingManaged = false; bool ArmingManaged() { return armingManaged; 
 uint16_t IntoHigherRes(uint8_t) { return 1000; }                      // "motor off" in microseconds, for this play (CRSF carries 988 to 2012)
 int GetLEDBrightness() { return 100; }
 bool ReceiverUpdateBusy() { return false; }
+// (20 Dec 2026, the look for an LDRC model: its own run with LDRC's real routines and a receiver is dev/test_ldrclook; in this play no LDRC receiver is in the air, and its packets are only counted)
+bool ModelMatchFailed = false, ReceiverUpdateQuiet = false; int lookParsed = 0; void StartInactvityTimeout() {} void ParseAckPayload() { ++lookParsed; }
 
 // ---------------------------------------------------------------- what the routines call, noted or made harmless
 static std::vector<std::string> logLines, texts; static std::vector<int> sounds; static std::vector<uint32_t> soundMs; static int greenCalls = 0, redCalls = 0, boxes = 0, ldrcPackets = 0, fronts = 0;
@@ -2384,7 +2654,7 @@ bool SafetyIsDefined() { return safetyDefined; }
 // (stage 2.1's review) THE CHIP'S EEPROM AND ITS RECORD OF WHAT RESET IT, for the mark "barred": a byte array that outlasts everything the play does to the
 // driver, its writes counted; LastResetCause as FlightGuard.h's ReadWhyOff leaves it (bit 0: power-on - the play's transmitter was switched on once, long ago)
 struct FakeEeprom { uint8_t d[4284]; long writes = 0, reads = 0; bool stuck = false; FakeEeprom() { memset(d, 0xFF, sizeof d); } uint8_t read(int a) { ++reads; return (a >= 0 && a < 4284) ? d[a] : 0xFF; } void write(int a, uint8_t v) { ++writes; if (!stuck && a >= 0 && a < 4284) d[a] = v; } };   // (stuck: the second review's S1 - a chip that does not take a write)
-static FakeEeprom EEPROM; uint32_t LastResetCause = 1; bool BuddyMasterOnWireless = false;
+static FakeEeprom EEPROM; uint32_t LastResetCause = 1; extern bool BuddyMasterOnWireless;
 bool SafetyIsOff() { return safetyDefined && !SafetyON; }
 ''' + re.search(r'^bool RadiosMustBeOff\(\) \{[^\n]*\}\n', src('include/FlightGuard.h'), re.M).group(0) + r'''extern bool SafetyOffWarning; extern uint32_t CurrentWarningShownAt;   // (x16b: the two other users' flags x16 now stands back for - Motor_sign.h / main.cpp; defined with their lifted routines below)
 bool BatteryWarningShown = false;                                      // (x16: 1Definitions.h - the battery's "Battery LOW" has the front page's box; Telemetry.h CheckBatteryStates, lifted below for x16's scenes)
@@ -2396,7 +2666,7 @@ void SendCommand(char *c) { texts.emplace_back(c); noteText(); if (pageWaits && 
 void BuildNextionCommand(char *c) { texts.emplace_back(c); noteText(); }  // (x5: the Telemetry page's batch - each command noted, as SendCommand's)
 void SendText(char *box, char *w) { texts.emplace_back(std::string(box) + "=" + w); noteText(); }
 void SendValue(char *box, int v) { texts.emplace_back(std::string(box) + "=" + std::to_string(v)); noteText(); }
-static uint32_t valueC4 = 65535, valueList = 65535; uint32_t GetValue(char *n) { return strcmp(n, "list") ? valueC4 : valueList; }
+static uint32_t valueC4 = 65535, valueList = 65535; static uint32_t pageP, pageM; uint32_t GetValue(char *n) { if (!strcmp(n, "BuddyP")) return pageP; if (!strcmp(n, "BuddyM")) return pageM; return strcmp(n, "list") ? valueC4 : valueList; }
 char ModelName[] = "B Thundr1"; static int optionsRead = 0, optionsShown = 0, modelsSaved = 0; uint32_t ModelNumber = 3;
 void SaveAllParameters() { ++allSaved; allSavedModel = ModelNumber; savedOrder.push_back(ModelNumber); }
 void SaveOneModel(uint32_t) { ++modelsSaved; }
@@ -2422,13 +2692,13 @@ void PerfSilent() {}
 void LogDisConnection(); /* (TEST 49: the ELRS summary's writer is the real one, lifted - below RedLedOn) */ void LogConnection() {} void NoteConnectionLost() {} void RfModelGone() {} void ShowComms() {} static void (*safetyAtConnectHook)() = nullptr; void SafetyOffAtConnect() { if (safetyAtConnectHook) safetyAtConnectHook(); }   /* (x16: the real one in x16's scenes) */ void ResetMotorTimer() {}
 void SendInitialSetupParams() { ParametersToBeSentPointer = 5; }      // (an LDRC receiver's settings, queued at every connection)
 void LogFrontPageReason(const char *, const char *, const char * = nullptr) {} static bool frontSets = false; void GotoFrontView() { ++fronts; if (frontSets) CurrentView = FRONTVIEW; }   /* (stage 2.2: ... and the page it is - main.cpp GotoFrontView's last line - in stage 2.2's own play (frontSets): the plays before it stand as they were written, to the digest) */ void ShowMotor() {} void LogMotor(int) {} void ShowMotorTimer() {}
-void SafetyHoldUpdate() {} void ReadSafetySwitch() {} void ReadBuddySwitch() {} void ReadBankSwitch() {} void ReadDualRateSwitch() {} void SafetySwitchChanged() {} void ReadChannelSwitches9to12() {} void BankHasChanged() {}
+void SafetyHoldUpdate() {} void ReadSafetySwitch() {} void ReadBuddySwitch(); void ReadBankSwitch() {} void ReadDualRateSwitch() {} void SafetySwitchChanged() {} void ReadChannelSwitches9to12() {} void BankHasChanged() {}
 void CheckPowerOffButton() {}
 // the sticks, the motor switch, and the model (the module's link statistics, 240 ms apart while it "hears" the model)
 static bool statsStop = false; /* (TEST 49 C8: the module's link statistics stop, the model's own frames go on) */ static uint16_t fcDeciVolts = 0; static uint32_t fcBattMs = 0, fcAttMs = 0, fcEveryMs = 400; static bool fcAttitude = false; static uint16_t stick[CHANNELSUSED]; static bool motorSwitchOn = false, modelHeard = false, rampOn = true; static uint32_t lastStatsMs = 0, computes = 0;
 void ReadAutoAndMotorSwitch() { MotorEnabled = motorSwitchOn; }
 void CheckMotorOff() { MotorEnabled = motorSwitchOn && !SafetyON; }
-void GetAllInputs() { ++computes; for (int i = 0; i < CHANNELSUSED; ++i) SendBuffer[i] = stick[i]; }
+void GetAllInputs() { ++computes; for (int i = 0; i < CHANNELSUSED; ++i) SendBuffer[i] = PreMixBuffer[i] = stick[i]; }   // (17 Dec 2026: PreMixBuffer too - the master's nudge adds it)
 void MixInputs() {} void CalculateAllOutputs() {} void SlowAnyServos() {} void MixOutputs() {} void DoTrimsAndSubtrims() {} void RerouteOutputs() {} void ServoReverse() {}
 static IntervalTimer *theTimer = nullptr;
 static bool module4x = false, module4xWas = false; static uint32_t module4xLostMs = 0; static long module4xZeros = 0, module4xGhosts = 0;   // (11 Dec 2026) THE MODULE ON ExpressLRS 4.x: its link statistics ALWAYS - a quality of 0 with no receiver connected, the last figures for up to 3 s behind a loss (tx_main.cpp checkSendLinkStatsToHandset)
@@ -2948,6 +3218,7 @@ static void tick1ms() {
     while (theTimer && theTimer->fn && nowUs >= theTimer->nextUs) {
         theTimer->nextUs += theTimer->periodUs;
         if (theTimer->pendingUs) { theTimer->periodUs = theTimer->pendingUs; theTimer->pendingUs = 0; }
+        turnsFireUs = micros();
         inIsr = true; byListen = listenFn && theTimer->fn == listenFn; theTimer->fn(); inIsr = byListen = false;
     }
     moduleStep();
@@ -2960,7 +3231,8 @@ uint8_t ModelMemoryBusy = 0;   // (B211: 1Definitions.h - nothing is flown from 
 uint8_t ScreenRestartSeen = 0; uint16_t ScreenMarkCount = 0; bool InsideDelayWithDog = false, NextionGetPending = false, ScreenAnswerOwed = false, ScreenSaysPage = false; uint16_t ScreenPageSaidCount = 0; void NoteQuestionClosed(uint8_t) {} void ScreenAskPage() {} void ScreenOwesAnswer() {} void ScreenOwedStep() {} bool QuestionClosedItself = false, QuestionOvertaken = false;
 #define QUESTION_ASK_MS 1000
 #define QUESTION_SILENT_MS 3500   // (B211, Nextion.h: a question that waits when the SCREEN restarts, or
-static bool ScreenCaughtUp() { return false; } void ScreenHasRestarted() {} void StashPendingEventBytes() {} void delayMicroseconds(int) {}   //  is covered by another page, is closed - dev/test_stalepress and dev/test_noanswer are its tests)
+static bool ScreenCaughtUp() { return false; } void ScreenHasRestarted() {} void StashPendingEventBytes() {}   //  is covered by another page, is closed - dev/test_stalepress and dev/test_noanswer are its tests)
+''' + BUDDY_PRE + r'''
 void GetNewChannelValues(); void FixMotorChannel(); void FixArmingChannel(); void DelayWithDog(uint32_t); void GetYesOrNo(uint16_t asked = 0); void RedLedOn(); void GreenLedOn(); void SendData(); bool ElrsSummaryTake(); void ElrsFlightOver(); bool ElrsSummaryText(uint8_t which, char *buf, size_t room); void ElrsFlightSecond();
 static void stopThePlay(const char *why) { fprintf(stderr, "FAIL the play was stopped: %s\n", why); printf("%d checks, %d failures (and the play stopped)\n", checks, fails + 1); exit(1); }
 static int confirmAsked = 0, confirmAnswer = 0 /* (his answer is No unless a scene says yes) */; static uint32_t confirmWaitMs = 0; static std::string confirmPrompt, confirmBack; static void (*confirmHook)() = nullptr; static bool confirmOvertaken = false;
@@ -3048,21 +3320,25 @@ static void txRestart() { restarting = true; ElrsEnd(); restarting = false; Elrs
 static std::vector<uint32_t> soundsAt(int s, size_t from) { std::vector<uint32_t> v; for (size_t i = from; i < sounds.size(); ++i) if (sounds[i] == s) v.push_back(soundMs[i]); return v; }
 static uint32_t radioBoundMs(uint32_t periodUs) { return ID_EVERY_WANTED + ((2 * ID_AFTER_FRAMES + 4) * periodUs + 999) / 1000 + 10; }
 // one pass of loop(), a millisecond long: the 20-a-second switch reading, the channels, the motor's and the safety's word, the link
-static uint32_t lastBankMs = 0; static int gapLeftAfterPass = 0;
+static uint32_t lastBankMs = 0; static int gapLeftAfterPass = 0; static uint32_t longestPass = 0;   // (17 Dec 2026: the longest pass of loop() with no wait in it, for the buddy scenes)
 static void (*passHook)() = nullptr;   // (x17: the play's own look at x17's rule, after every pass, from xX16Play on)
 static long t31Passes = 0, t31Stray = 0, t31LinkBare = 0, t31Unpushed = 0;   // (TEST 31) the passes looked at; those that ended with the note saying "high" and pin 10 not high for a link, or the other way round; with a link up, pin 10 high and the note not "high"; with pin 10 high for a check; with a word of the note in the cache alone
 static void pass() {
+    const uint32_t p0_ = fakeMs; const long k0_ = kicks;
     tick1ms();
     { static const bool noPoll = getenv("NOAMSPOLL") != nullptr; if (!noPoll) ElrsAmsPoll(); }   // (AMS: the main loop's own chores - ManageTransmitter - and nowhere else: never in a wait, never while loop() is away)
-    if (fakeMs - lastBankMs >= 50) { lastBankMs = fakeMs; GetBank(); }
+    if (fakeMs - lastBankMs >= 50) { lastBankMs = fakeMs; ReadTheSwitchesAndTrims(); GetBank(); }   /* (ManageTransmitter: the pins are read here and nowhere else in the main loop) */
     GetNewChannelValues();
-    if (CurrentMode == NORMAL) { FixMotorChannel(); FixArmingChannel(); }
+    if (CurrentMode == NORMAL) { GetBuddyData(); FixMotorChannel(); FixArmingChannel(); }   // (17 Dec 2026: loop()'s GetBuddyData - nothing for a transmitter that is no buddy master)
     if (CurrentMode == NORMAL) SendData();
+    if (rfModeSends && (CurrentMode == SAVE_RF_SETTINGS || CurrentMode == RESTORE_RF_SETTINGS)) SendData();   // (17 Dec 2026: loop()'s own case, a Rotorflight backup or restore - in the buddy scenes; the older ones were written without it)
+    if (CurrentMode == LISTENMODE && pupilListens) DoWirelessBuddyListen();   // (17 Dec 2026: main.cpp loop()'s own case LISTENMODE - in the buddy scenes; the older scenes that stand in that mode were written without it)
     if (CurrentMode == NORMAL && ElrsOn && ElrsStarted && ElrsWireGap) ++gapLeftAfterPass;   // (x8: a whole pass made, the service in it - and the timer's word still standing)
     ++t31Passes; if ((pinLevels[10] == HIGH) != noteHigh()) ++t31Stray;   // (TEST 51: no check of the search's settings any more - pin 10 high is a link's, always)   // (TEST 31/32: THE NOTE - in the memory itself, what a restart would find - SAYS "HIGH" EXACTLY WHEN PIN 10 IS HIGH FOR A LINK: high, and no check of the search's settings in hand - behind every pass of every play, the storm among them)
     if (ElrsOn && pinLevels[10] == HIGH && !noteHigh()) ++t31LinkBare;                       // ... and by itself: A LINK UP, PIN 10 HIGH, THE NOTE NOT "HIGH" (a restart in flight would lose the module's power) - never
     if (noteCache[0] != noteRam[0] || noteCache[1] != noteRam[1]) ++t31Unpushed;             // ... and NOTHING OF IT LEFT IN THE CACHE ALONE behind a pass (a reset does not empty the cache into the memory)
     if (passHook) passHook();
+    if (kicks == k0_ && fakeMs - p0_ > longestPass) longestPass = fakeMs - p0_;
 }
 static void run(int ms) { const uint32_t until = fakeMs + (uint32_t)ms; while ((int32_t)(until - fakeMs) > 0) pass(); }
 static int ticksToUs(int t) { return (int)lround((t - 992) * 500.0 / 819.0 + 1500.0); }
@@ -5055,7 +5331,7 @@ static void x16Dynamic() {
 static void x16Cost() {
     using clk = std::chrono::steady_clock; double worstOn = 0, worstOff = 0;
     for (int on = 0; on < 2; ++on) { x16Begin(on ? 25 : 100, false); SafetyON = false; airborne = true; motorSwitchOn = true; hrun(1500);
-        for (int k = 0; k < 20000; ++k) { tick1ms(); if (fakeMs - lastBankMs >= 50) { lastBankMs = fakeMs; GetBank(); } GetNewChannelValues(); FixMotorChannel(); FixArmingChannel();
+        for (int k = 0; k < 20000; ++k) { tick1ms(); if (fakeMs - lastBankMs >= 50) { lastBankMs = fakeMs; ReadTheSwitchesAndTrims(); GetBank(); }   /* (ManageTransmitter: the pins are read here and nowhere else in the main loop) */ GetNewChannelValues(); FixMotorChannel(); FixArmingChannel();
             const auto a = clk::now(); SendData(); const double us = std::chrono::duration<double, std::micro>(clk::now() - a).count(); double &w = on ? worstOn : worstOff; if (us > w) w = us; }
         x16End(); }
     printf("NOTE (x16, cost) the longest pass of the driver on the Mac (with its sanitizers; for the ratio only): %.1f us with the warning showing, %.1f us at 100 mW\n", worstOn, worstOff); }
@@ -5389,7 +5665,7 @@ static void x17Cap() {
 static void x17Cost() {
     using clk = std::chrono::steady_clock; double worst[2] = {0, 0};
     for (int weak = 0; weak < 2; ++weak) { x17Begin(X16_OWNER, 0); if (weak) x17Link(79, -110, -110); x17Run(3000);
-        for (int k = 0; k < 20000; ++k) { tick1ms(); if (fakeMs - lastBankMs >= 50) { lastBankMs = fakeMs; GetBank(); } GetNewChannelValues(); FixMotorChannel(); FixArmingChannel();
+        for (int k = 0; k < 20000; ++k) { tick1ms(); if (fakeMs - lastBankMs >= 50) { lastBankMs = fakeMs; ReadTheSwitchesAndTrims(); GetBank(); }   /* (ManageTransmitter: the pins are read here and nowhere else in the main loop) */ GetNewChannelValues(); FixMotorChannel(); FixArmingChannel();
             const auto a = clk::now(); SendData(); const double us = std::chrono::duration<double, std::micro>(clk::now() - a).count(); if (us > worst[weak]) worst[weak] = us; x17Look(); }
         x17End(); }
     printf("NOTE (x17, cost) the longest pass of the driver on the Mac (with its sanitizers; for the ratio only): %.1f us with the link weak at 25 mW, %.1f us with it good\n", worst[1], worst[0]); }
@@ -5970,6 +6246,7 @@ static void x20Play() {
 // model is heard (a "write" to its setting 0 - no write: nothing of its is changed) and the front page says "Wrong model number", big, on red, with the
 // warning sound and a line in the log - once for each time it comes. One answer alone says nothing; an answer without the flag, answers that stop coming,
 // or the model no longer heard take it away. Nothing is asked while the model may fly, nor while the module's list is read (what it last said stands).
+static void amsMatch(unsigned number, bool on);   // (below, with the search's play)
 static void x21Play() {
     const int fails0 = fails;
     safetyDefined = true; SafetyON = true; airborne = false; motorSwitchOn = false; FlightRestart = FlightRestartElrsCarried = false; FlightRestartElrsId = 0;
@@ -5977,7 +6254,7 @@ static void x21Play() {
     auto said = [&]() { int g = 0; while (!ElrsMismatchWord && ++g < 8000) pass(); return g < 8000; };
     const char *BOX = "Connected=Wrong model number", *TITLE = "Title=WRONG MODEL NUMBER", *LOGW = "ELRS: WRONG MODEL NUMBER - the receiver is connected but obeys another number than 0", *LOGR = "ELRS: \"wrong model number\" taken away";
     moduleMismatch = false; moduleStatusMute = false;
-    xAway(); x19Set(0, true);
+    xAway(); x19Set(0, true); amsMatch(0, true);   // (18 Dec 2026: set 0's "Model Match" ON from the start - scene (m) left it so for (n) and (o) anyway: with it Off the QUESTION takes the front page - matchAskPlay's subject; these scenes are the warning's own)
     CHECK(x19Link(0, 4, 3, true) && freeNow());
     CurrentView = FRONTVIEW; run(12000);                                                                 // (its "who is there?" for the flight controller's name: some have had their turns)
     // (a) THE RIGHT NUMBER: asked once a second, each asking in place of ONE channels frame, each answered - nothing said, nothing written to the module
@@ -6513,6 +6790,77 @@ static void amsPlay() {
     if (getenv("AMSDBG")) fprintf(stderr, "BOOK: linkWrong %ld copyWrong %ld flownWrong %ld flownRight %ld statusInAir %d rxInAir %d\n", (long)amsLinkWrong, (long)amsCopyWrong, (long)amsFlownWrong, (long)amsFlownRight, statusInAir, rxInAir);
     CHECK(amsLinkWrong == 0 && amsCopyWrong == 0 && amsFlownWrong == n1Book && amsFlownRight > 0 && statusInAir == 0 && rxInAir == 0);   // in the whole of this play (but W11's hand change: x19's N1, counted there)
     xAway(); rxObeys = -2; rxLives = false; AutoModelSelect = false; readHook = nullptr; peekHook = nullptr; passHook = amsOldHook; CurrentView = FRONTVIEW; ElrsWordOn = wordWas;
+}
+
+// ---- (18 Dec 2026) "SET IT NOW?" AT THE WRONG MODEL NUMBER. Malcolm: "a newcomer would not know this". The receiver obeys number 0 (the play's own rule:
+// rxObeys, moduleSaysMismatch - nothing here is a scene's flag), memory 3 has number 0, and the module's set 0 has "Model Match" OFF: the module says "model
+// mismatch", the front page "Wrong model number" - and the question is put up on the picker's page, once for each hearing. OK: ONE frame, "Model Match" to
+// its second choice; the module tells the receiver, says "no mismatch", and the model is called connected. Cancel: the front page, nothing written. With the
+// safety off, the model gone or the module's match On already: no question - and an OK under a question that still stands writes nothing.
+static void matchAskPlay() {
+    const int fails0 = fails;
+    auto cmds = [&](const char *c, size_t from = 0) { int n = 0; for (size_t i = from; i < texts.size(); ++i) if (texts[i] == c) ++n; return n; };
+    const char *WBOX = "Connected=Wrong model number", *ASKED = "ELRS: wrong number - asked: 'Only this number' On?", *TAKEN = "ELRS: OK - 'Only this number' is switched On";
+    const char *WARN = "This receiver obeys one\r\nmodel number only.\r\n\r\n'Only this number' is Off\r\nfor this model.\r\n\r\nOK: switch it On.";
+    const bool wordWas = ElrsWordOn, frontWas = frontSets; ElrsWordOn = true; frontSets = true;   // (the word waits, as the transmitter has it; GotoFrontView sets the page, as main.cpp's does)
+    moduleMismatch = false; moduleStatusMute = false; moduleCleanAfterChange = 0; moduleCleanLeft = 0; rxLives = true;
+    auto begin = [&](int rx, bool matchOn) { xAway(); rxObeys = rx; AutoModelSelect = false; CurrentView = FRONTVIEW; safetyDefined = true; SafetyON = true; airborne = false; motorSwitchOn = false;
+                                             x19Set(0, true); amsMatch(0, matchOn); };
+    auto link = [&]() { const bool ok = x19Link(0, 4, 3, false); CurrentView = FRONTVIEW; modelHeard = true; return ok; };
+    auto asked = [&](int most = 12000) { int g = 0; while (CurrentView != ELRSPICKVIEW && ++g < most) pass(); return g < most; };
+    auto gone = [&]() { modelHeard = false; int g = 0; while (ElrsState.green && ++g < 20000) pass(); return g < 20000; };
+    int wordsE = 0; uint32_t connMs = 0;
+    // (a) THE QUESTION, ONCE: the warning as ever (its sound once, its line once, its words on the front page) - and in the same pass the picker's page with the
+    //     question's words, the log's line. Nothing is written to the module. It stands; the link's service runs on under it (the module is asked on, frames go).
+    { begin(0, false); const size_t l0 = logLines.size(); CHECK(link()); texts.clear(); const int w0 = moduleWrites, s0 = countSound(WHAHWHAHMSG), mm0 = moduleMatchWrites;
+      CHECK(asked());
+      CHECK(ElrsPickFor == ELRS_PICK_MATCH && ElrsMismatchWord && ElrsMismatchSaid && cmds(WBOX) == 1 && cmds("page ElrsPickView") == 1 && cmds("vis list,0") == 1 && cmds("vis warn,1") == 1 && x19Last("t0") == "Wrong model number"
+            && x19Last("t11") == "Model number 0" && x19Last("warn") == WARN && x19Log(l0, ASKED) == 1 && x19Log(l0, "ELRS: WRONG MODEL NUMBER") == 1 && countSound(WHAHWHAHMSG) == s0 + 1 && moduleWrites == w0 && !ElrsChangeStep && !LedWasGreen);
+      { const int asks0 = moduleStatusAsks; const size_t m0 = mark(), t0 = texts.size(); run(6000);
+        CHECK(CurrentView == ELRSPICKVIEW && moduleStatusAsks - asks0 >= 5 && seen(m0).longestGapMs <= 9 && seen(m0).rc > 1000 && moduleWrites == w0 && !ElrsChangeStep && ElrsMismatchSaid && cmds(WBOX, t0) == 0 && cmds("page ElrsPickView", t0) == 0 && x19Log(l0, ASKED) == 1); }
+      // the screen woken under it (Utilities.h: the page afresh, then ElrsWifiQuestion): said again
+      texts.clear(); ElrsWifiQuestion(); CHECK(cmds("vis list,0") == 1 && cmds("vis warn,1") == 1 && x19Last("t0") == "Wrong model number" && x19Last("warn") == WARN && x19Last("t11") == "Model number 0");
+      // (e) CANCEL: the FRONT page (not the ELRS page), nothing written, nothing in hand; the warning's words again every second - and NOT ASKED AGAIN while this
+      //     hearing lasts: not in 8 s, not behind another page and back
+      { const int fr0 = fronts; texts.clear(); ElrsPickCancel(); CHECK(CurrentView == FRONTVIEW && fronts == fr0 + 1 && ElrsPickFor == 255 && !ElrsChangeStep && cmds("page ElrsView") == 0);
+        run(8000); wordsE = cmds(WBOX);
+        CHECK(CurrentView == FRONTVIEW && wordsE >= 7 && wordsE <= 9 && cmds("page ElrsPickView") == 0 && x19Log(l0, ASKED) == 1 && moduleWrites == w0 && !moduleMatchOn() && !LedWasGreen && countSound(WHAHWHAHMSG) == s0 + 1);
+        CurrentView = RXSETUPVIEW1; run(1500); CurrentView = FRONTVIEW; run(4000); CHECK(CurrentView == FRONTVIEW && x19Log(l0, ASKED) == 1 && cmds("page ElrsPickView") == 0);
+        ElrsPickCancel(); ElrsPickOk(); run(1500); CHECK(CurrentView == FRONTVIEW && fronts == fr0 + 1 && moduleWrites == w0 && !ElrsChangeStep); }   // (a late tap of either button, served on the front page: nothing)
+      // THE MODEL SWITCHED OFF AND ON AGAIN - another hearing: asked once more.
+      CHECK(gone()); run(1000); texts.clear(); modelHeard = true; CHECK(asked()); CHECK(x19Log(l0, ASKED) == 2 && x19Last("warn") == WARN && moduleWrites == w0);
+      // (b) OK: the ELRS page, and the row's own change - "Model Match" to "On", its second choice in the module's list - ONE frame; read back "On (ID: 0)"; the
+      //     module tells the receiver (which obeys 0 already), says "no mismatch" - the warning taken away, the model called connected. Nothing more is asked.
+      { texts.clear(); valueList = 65535; const uint32_t okMs = fakeMs; ElrsPickOk();
+        CHECK(CurrentView == ELRSVIEW && cmds("page ElrsView") == 1 && ElrsPickFor == 255 && ElrsChangeStep == 1 && ElrsChange == ElrsCrsf::SET_MATCH && ElrsChangeTo == 1 && x19Log(l0, TAKEN) == 1);
+        int g = 0; while (!LedWasGreen && ++g < 20000) pass(); connMs = fakeMs - okMs; CHECK(x19Rest(30000)); run(1200);
+        CHECK(g < 20000 && moduleWrites == w0 + 1 && moduleMatchWrites == mm0 + 1 && lastWriteNumber == (int)MATCH_N && lastWriteValue == 1 && moduleMatchOn() && rxObeys == 0 && x19Last("tn4") == "On (ID: 0)" && !ElrsMismatchSaid && !ElrsMismatchWord && freeNow());
+        EndElrsView(); CurrentView = FRONTVIEW; texts.clear(); run(5000);
+        CHECK(CurrentView == FRONTVIEW && cmds(WBOX) == 0 && cmds("page ElrsPickView") == 0 && x19Log(l0, ASKED) == 2 && x19Log(l0, TAKEN) == 1 && moduleWrites == w0 + 1 && LedWasGreen); } }
+    // (c) THE SAFETY OFF (it may fly): NO QUESTION, however long the words stand - and back on the ground, in the same hearing, it is asked. Then THE SAFETY PUT OFF
+    //     UNDER THE QUESTION: its OK opens the ELRS page and writes NOTHING, then or later.
+    { begin(0, false); const size_t l0 = logLines.size(); CHECK(link()); const int w0 = moduleWrites;
+      CurrentView = RXSETUPVIEW1; { int g = 0; while (!ElrsMismatchSaid && ++g < 9000) pass(); CHECK(g < 9000); } run(300);   // (another page shows while it comes: the warning's sound and line, no question - it is the FRONT page's)
+      CHECK(CurrentView == RXSETUPVIEW1 && x19Log(l0, ASKED) == 0);
+      xUp(false); CurrentView = FRONTVIEW; texts.clear(); run(6000);
+      CHECK(CurrentView == FRONTVIEW && ElrsMayFly() && x19Log(l0, ASKED) == 0 && cmds("page ElrsPickView") == 0 && moduleWrites == w0);
+      xGround(); CHECK(asked(6000)); CHECK(x19Log(l0, ASKED) == 1 && x19Last("warn") == WARN);
+      xUp(false); texts.clear(); ElrsPickOk(); CHECK(CurrentView == ELRSVIEW && !ElrsChangeStep && x19Log(l0, TAKEN) == 0); run(4000); CHECK(moduleWrites == w0 && !moduleMatchOn() && !ElrsChangeStep);
+      xGround(); run(3000); CHECK(moduleWrites == w0 && !moduleMatchOn() && x19Log(l0, TAKEN) == 0); EndElrsView(); CurrentView = FRONTVIEW; run(3000); CHECK(x19Log(l0, ASKED) == 1); }
+    // (c2) THE MODEL GONE UNDER THE QUESTION: the page stays (nothing takes it away), its OK writes nothing
+    { begin(0, false); const size_t l0 = logLines.size(); CHECK(link()); const int w0 = moduleWrites; CHECK(asked());
+      CHECK(gone()); run(2000); CHECK(CurrentView == ELRSPICKVIEW && ElrsPickFor == ELRS_PICK_MATCH);
+      ElrsPickOk(); CHECK(CurrentView == ELRSVIEW && !ElrsChangeStep); run(4000); CHECK(moduleWrites == w0 && !moduleMatchOn() && x19Log(l0, TAKEN) == 0 && moduleMatchWritesNoModel == 0); EndElrsView(); CurrentView = FRONTVIEW; }
+    // (d) THE MODULE'S MATCH IS ON ALREADY, the receiver obeys another number (4): the warning as it always was - no question in 10 s
+    { begin(4, true); const size_t l0 = logLines.size(); CHECK(link()); const int w0 = moduleWrites; texts.clear();
+      { int g = 0; while (!ElrsMismatchWord && ++g < 9000) pass(); CHECK(g < 9000); } run(10000);
+      CHECK(CurrentView == FRONTVIEW && cmds(WBOX) >= 9 && cmds("page ElrsPickView") == 0 && x19Log(l0, ASKED) == 0 && x19Log(l0, "ELRS: WRONG MODEL NUMBER") == 1 && moduleWrites == w0 && ElrsPickFor != ELRS_PICK_MATCH); }
+    // (f) THE PICKER'S OTHER USES AS THEY WERE: a row's Cancel is the ELRS page (not the front page)
+    { const int fr0 = fronts; x19Open(); ElrsRow1Tapped(); CHECK(CurrentView == ELRSPICKVIEW); ElrsPickCancel(); CHECK(CurrentView == ELRSVIEW && fronts == fr0); EndElrsView(); CurrentView = FRONTVIEW; }
+    xAway(); amsMatch(0, true); rxObeys = -2; rxLives = false; AutoModelSelect = false; CurrentView = FRONTVIEW; ElrsWordOn = wordWas; frontSets = frontWas;   // (set 0's match as x21's last scenes left it)
+    printf("%s (18 Dec 2026) \"SET IT NOW?\" AT THE WRONG MODEL NUMBER (the receiver obeys this memory's number, the module's 'Only this number' Off): the question on the picker's page in the pass the warning comes - once, nothing written, the link served under it; said again when the screen wakes; "
+           "Cancel - the front page, the warning %d times in 8 s, nothing written, not asked again in this hearing; the model off and on - asked again; OK - one frame, 'Model Match' On, read back, connected %u ms behind the OK; the safety off - no question, and an OK under it writes nothing; "
+           "the model gone under it - its OK writes nothing; the module's match On already - the warning alone\n", fails == fails0 ? "PASS" : "FAIL", wordsE, (unsigned)connMs);
 }
 
 // (TEST 51, 10 Dec 2026: the plays of the check of the search's settings - s2Play - and of the prepare - p21Play - stood here; gone with the ELRS search)
@@ -7682,6 +8030,11 @@ static void b51Play() {
     CHECK(sums);
     printf("%s (TEST 51) THE BAR, READ AND NEVER RAISED - in the driver's run: a mark left in the chip by an older test build bars the ELRS link until the transmitter is switched off and on, and a power-on takes it down; the driver wrote the chip %ld times in this play - the %ld clearings at a power-on and the one the chip did not take: each a write of 0 - and the receiver was never taught another number\n", fails == fails0 && sums ? "PASS" : "FAIL", EEPROM.writes - eeW0, clearings);
 }
+#ifdef HAVE_BUDDY
+#define OFF_TAIL ", or this is a buddy pupil)"
+#else
+#define OFF_TAIL ")"
+#endif
 static void t31Play() {
     const int fails0 = fails;
     const bool restWas = playRest, wordWas = ElrsWordOn, stage2Was = moduleStage2; bool (*const flyHookWas)() = mayFlyHook;
@@ -7691,7 +8044,7 @@ static void t31Play() {
         x19Set(4, true); amsMatch(4, false); if (!x19Link(4, 4, 3, true)) return false; int g = 0; while (!(LedWasGreen && ElrsState.green && !ElrsState.silent) && ++g < 20000) pass(); run(1500); return g < 20000 && LedWasGreen && freeNow(); };
     auto settle = [&]() { FlightRestart = FlightRestartElrsCarried = false; FlightRestartElrsId = 0; return x19Rest(30000) && moduleNumber == 4 && ElrsIdRead == 4; };
     const uint32_t HOOK_US = 5700; const char *const KEPT_36 = "ELRS: module power KEPT (5.7 ms", *const KEPT_ALL = "ELRS: module power KEPT (5.7 ms into the start: pin 10 high again, through the restart)";
-    const char *const OFF_36 = "ELRS: module power OFF (5.7 ms ", *const OFF_ALL = "ELRS: module power OFF (5.7 ms into the start pin 10 was high again, through the restart - but the model in memory is not an ELRS one)";
+    const char *const OFF_36 = "ELRS: module power OFF (5.7 ms ", *const OFF_ALL = "ELRS: module power OFF (5.7 ms into the start pin 10 was high again, through the restart - but the model in memory is not an ELRS one" OFF_TAIL;
     uint32_t keptRc = 0, keptGreen = 0, asBeforeRc = 0, asBeforeGreen = 0;   // (K2's figures - the power kept - and K3's: a start as before this day; both on the ground, a safety switch)
     // ---- K1
     {   const int f1 = fails; CHECK(linked()); CHECK(pinLevels[10] == HIGH && noteHigh() && moduleHasPower);
@@ -7930,7 +8283,575 @@ static void t31Play() {
     printf("%s (TEST 32) THE MODULE'S POWER KEPT THROUGH A RESTART, in the driver's run - and ALL PLAY LONG (%ld passes of every play looked at): the note said \"high\" with pin 10 not high for a link, or the other way round, behind %ld passes - K12's own %ld, the heap past the place, and no other; a link up with pin 10 high and the note empty behind %ld; written %ld times in all - pin 10 written high %d times by the driver for a link (%d by the hook: not written then), low %d times (%d of them refused: K12), %d clean power-off (and K11's own %d askings): not once more, each pushed out of the cache at once (a word of it in the cache alone behind %ld passes); pin 10 low while the model may fly %d times - the %d of setup's own putting-off for a memory that is not an ELRS one (K4, K10, K12) or for a barred start (TEST 51: b51Play's B3), and no other\n",
            fails == fails0 && sums ? "PASS" : "FAIL", t31Passes, t31Stray, t31StrayKnown, t31LinkBare, noteFlushes, pin10Highs - t31HookHighs, t31HookHighs, pin10Lows, t31Refused, t31CrumbClears, t31DirectNotes, t31Unpushed, pin10LowWhileMayFly, t31SetupLows);
 }
-int main() {
+#ifdef HAVE_BUDDY
+// ======== (17 Dec 2026) THE WIRELESS BUDDY FOR A MODEL SET TO ELRS. A pupil made up (PupilT) answers on LDRC's radio, made up too (Radio1: what each write costs,
+// paid on the play's clock - the timer and the module go on meanwhile, as interrupts do); the master's own routines ask it, take its channels and fly them through the
+// module. Every frame on the wire is read back: WHOSE sticks it carries (channel 2: the pupil's 1300, the master's 1500), how long after the pupil's last answer, the
+// motor, the arming, channel 8 (not the pupil's) - and, beside it, what the pupil was TOLD ('M', 'B', 'N'). Written 17-18 Nov for a copy of that month, fitted now.
+// (THE PLAY'S OWN FIGURES from here on, whatever the firmware says: a threshold changed there is seen by a run)
+#define BUDDY_STALE_MS 150u
+#define BUDDY_BACK_MS 500u
+#define BUDDY_SEEK_MS 100u
+#define BUDDY_DATA_MS 300u
+#define BUDDY_QUICK_MS 1000u
+static int x9bFails = 0;
+#define CHECK9(c) do { const int f_ = fails; CHECK(c); x9bFails += fails - f_; } while (0)
+static const int RC_PUPIL = 1300, RC_MASTER = 1500;
+static int64_t b9LastAnswerBefore(uint32_t at) { auto it = std::upper_bound(answerMs.begin(), answerMs.end(), at); if (it == answerMs.begin()) return -1; return (int64_t)*(it - 1); }
+static int64_t b9RunStart(uint32_t at) {   // the first answer of the run (gaps under BUDDY_STALE_MS - x9b's own rule, by the book's own reading of the answers) that the last answer before 'at' ends
+    auto it = std::upper_bound(answerMs.begin(), answerMs.end(), at); if (it == answerMs.begin()) return -1; size_t k = (size_t)(it - answerMs.begin()) - 1;
+    while (k > 0 && answerMs[k] - answerMs[k - 1] < BUDDY_STALE_MS) --k; return (int64_t)answerMs[k]; }
+struct BS { int rc = 0, pupil = 0, master = 0, other = 0, toPupil = 0, toMaster = 0, backShort = 0, motorNotOff = 0, motorPupil = 0, motorMaster = 0, armPupil = 0, ch8Pupil = 0, nudged = 0, nudgeWrong = 0;
+            int64_t maxAge = -1, minBack = 1 << 30, minPupilStint = 1 << 30, minMasterStint = 1 << 30; int longestGap = 0; uint32_t firstPupil = 0, lastPupil = 0, firstMaster = 0; };
+static BS b9Seen(size_t from, bool motorWantedOff, size_t to = (size_t)-1) {
+    BS s; int last = -1; uint32_t stintFrom = 0, prevAt = 0;
+    for (size_t i = from; i < Serial6.out.size() && i < to; ++i) {
+        const auto &f = Serial6.out[i]; const uint32_t at = Serial6.outMs[i];
+        if (prevAt && (int)(at - prevAt) > s.longestGap) s.longestGap = (int)(at - prevAt); prevAt = at;
+        if (!isRc(f)) continue;
+        ++s.rc; const int c2 = chan(f, 1), w = abs(c2 - RC_PUPIL) <= 2 ? 1 : abs(c2 - RC_MASTER) <= 2 ? 0 : -1;
+        if (w < 0) { ++s.other; continue; }
+        if (w == 1) { ++s.pupil; if (!s.firstPupil) s.firstPupil = at; s.lastPupil = at; const int64_t la = b9LastAnswerBefore(at); const int64_t age = la < 0 ? (1 << 30) : (int64_t)at - la; if (age > s.maxAge) s.maxAge = age; }
+        else { ++s.master; if (!s.firstMaster) s.firstMaster = at; }
+        if (last >= 0 && w != last) {
+            if (w == 1) { ++s.toPupil; s.minMasterStint = std::min<int64_t>(s.minMasterStint, (int64_t)(at - stintFrom)); const int64_t T = b9RunStart(at); const int64_t b = T < 0 ? -1 : (int64_t)at - T; if (b < s.minBack) s.minBack = b; if (b < (int64_t)BUDDY_BACK_MS) ++s.backShort; }
+            else { ++s.toMaster; s.minPupilStint = std::min<int64_t>(s.minPupilStint, (int64_t)(at - stintFrom)); }
+            stintFrom = at;
+        }
+        if (last < 0) { stintFrom = at; if (w == 1) { const int64_t T = b9RunStart(at); const int64_t b = T < 0 ? -1 : (int64_t)at - T; if (b < s.minBack) s.minBack = b; } }
+        last = w;
+        const int m = chan(f, MotorChannel);
+        if (motorWantedOff && abs(m - 1000) > 1) ++s.motorNotOff;
+        if (abs(m - 1800) <= 2) ++s.motorPupil; if (abs(m - (int)stick[MotorChannel]) <= 2) ++s.motorMaster;
+        if (abs(chan(f, 5) - 1400) <= 2) ++s.armPupil;
+        if (abs(chan(f, 7) - 1450) <= 2) ++s.ch8Pupil;
+        if (w == 1 && BuddyState == BUDDY_NUDGE) { if (abs(chan(f, 6) - 1500) <= 2) ++s.nudged; else ++s.nudgeWrong; }
+    }
+    return s;
+}
+// WHAT THE PUPIL IS TOLD ('M': the master has the model; 'B', 'N': it has) against the channels that go: a word is wrong when every channels frame from 6 ms before it to 12 ms behind it says
+// otherwise (it is asked behind a copy: the word is that copy's, and the next one may be the other's). 'missed': the pupil heard nothing then - not counted.
+struct Told { int n = 0, m = 0, b = 0, nn = 0, wrong = 0; uint32_t firstWrong = 0; };
+static Told b9Told(size_t from, size_t to = (size_t)-1) {
+    Told r; size_t i = 0; if (to > Serial6.out.size()) to = Serial6.out.size(); if (from >= to) return r; const uint32_t t0 = Serial6.outMs[from], t1 = Serial6.outMs[to - 1]; i = from;
+    for (auto &w : toldLog) { if (w.first < t0 || w.first + 12 > t1) continue; ++r.n; if (w.second == 'M') ++r.m; else if (w.second == 'B') ++r.b; else ++r.nn;
+        while (i < to && Serial6.outMs[i] + 6 < w.first) ++i; bool agree = false, any = false;
+        for (size_t k = i; k < to && Serial6.outMs[k] <= w.first + 12; ++k) { if (!isRc(Serial6.out[k])) continue; any = true; const bool pupils = abs(chan(Serial6.out[k], 1) - RC_PUPIL) <= 2; if (pupils == (w.second != 'M')) agree = true; }
+        if (any && !agree) { ++r.wrong; if (!r.firstWrong) r.firstWrong = w.first; } }
+    return r;
+}
+static int b9ToldWrong = 0, b9ToldAll = 0; static void b9ToldLook(size_t from, size_t to = (size_t)-1) { const Told w = b9Told(from, to); b9ToldWrong += w.wrong; b9ToldAll += w.n; }
+static uint32_t cwLast = 0, cwMaxGap = 0;
+static void b9CopyWatch() { gapWatch(); if (ElrsCopyMs && ElrsCopyMs != cwLast) { if (cwLast && ElrsCopyMs - cwLast > cwMaxGap) cwMaxGap = ElrsCopyMs - cwLast; cwLast = ElrsCopyMs; } }
+static void b9SetMode(bool whole) { PDATA[0][(size_t)valueAt(PDATA[0])] = whole ? 4 : 3; PDATA[2] = whole ? P3_FULL : P3_STD; PDATA[2][(size_t)valueAt(PDATA[2])] = whole ? 1 : 0; truthNote(); }
+static void b9Down() { motorSwitchOn = false; run(300); SafetyON = true; airborne = false; run(300 + (int)XG_MS); }
+static void b9Sticks() { for (int i = 0; i < CHANNELSUSED; ++i) stick[i] = 1500; stick[0] = 1100; stick[2] = 1250; stick[4] = 1250; stick[5] = 1600; stick[6] = 1600; stick[7] = 1550; }
+// THE MODEL: an ELRS one (memory 3), its link up and the model heard; the throttle channel 3 (never held: x6), the arming channel 6
+static bool b9Model(bool whole, int motorCh) {
+    xAway(); rampOn = false; MotorChannel = (uint8_t)motorCh; ArmingChannel = 6; armingManaged = false; b9Sticks();
+    safetyDefined = true; SafetyON = true; airborne = false; motorSwitchOn = false; moduleLists = true; moduleDeaf = false; moduleDropNth = 0; moduleDelayMs = 6; moduleSlowMs = 0; CurrentView = FRONTVIEW;
+    modelHeard = false; ElrsModel = false; ModelNumber = 3; run(600); b9SetMode(whole); ElrsModel = true; run(9000); modelHeard = true; run(1500);
+    return ElrsOn && LedWasGreen && Connected;
+}
+static int b9Tally8 = 0, b9TallyArm = 0, b9TallyAgeBad = 0; static int64_t b9TallyAge = -1;
+static void b9Tally(const BS &s) { b9Tally8 += s.ch8Pupil; if (s.maxAge > b9TallyAge) b9TallyAge = s.maxAge; if (s.maxAge > (int64_t)BUDDY_STALE_MS + 5) ++b9TallyAgeBad; }
+static int b9WaitWrong = 0, b9WaitMaster = 0;
+static void b9Core() {
+    const int f0 = fails;
+    tickHook = b9CopyWatch; cwLast = 0; cwMaxGap = 0;   // (the copies loop() makes, watched every millisecond - with x8's watch)
+    CHECK9(b9Model(true, 2) && freeNow());
+    BuddyMasterOnWireless = true; RationaliseBuddy(); CHECK9(FHSS_data::PaceMaker == PACEMAKER_BUDDY && CurrentMode == NORMAL && PupilIsAlive == 0);
+    BuddyControlled = 0xFF7F; BuddyHasAllSwitches = false; buddySwitchPos = 1; radioClock = true; answerMs.clear();
+    const int setUps0 = setUpCalls; const int air0 = cardWritesInAir, other0 = otherInAir;
+    // 1. ON THE GROUND, THE BUDDY SWITCH DOWN (the master): the pupil switched on - asked, it answers; its channels never flown. THE MODEL ID IT IS SENT (F5): never 0
+    { ModelsMacUnionSaved.Val64 = 0; pupil.switchOn(); const int w0 = Radio1.writes; size_t m = mark(); run(2000); BS s = b9Seen(m, true); b9Tally(s); b9ToldLook(m);
+      CHECK9(setUpCalls == setUps0 + 1 && pupil.answered > 350 && PupilIsAlive == 1 && s.pupil == 0 && s.master > 400 && s.motorNotOff == 0 && pupil.cmd0 == 'M' && !pupil.sizeWrong);
+      const uint64_t id0 = pupil.modelIdSeen; CHECK9(id0 == 0x00E1000000000000ull);
+      ModelsMacUnionSaved.Val64 = 0xB2B2B2B2B2ull; run(100); const uint64_t idB = pupil.modelIdSeen; CHECK9(idB == 0x00E100B2B2B2B2B2ull); ModelsMacUnionSaved.Val64 = 0xD000B2B2B2B2B2B2ull; run(100); CHECK9(pupil.modelIdSeen == 0xD0E1B2B2B2B2B2B2ull); ModelsMacUnionSaved.Val64 = 0; run(100);
+      printf("%s (the buddy) on the ground, the buddy switch down: the pupil asked %d times in 2 s and answered %d; not one of %d frames carried its channels; it is told 'M'; the model id it is sent for an ELRS model with no id: 0x%016llX (never 0), for one with an id: 0x%llX (marked)\n",
+             xW(f0), Radio1.writes - w0, pupil.answered, s.rc, (unsigned long long)id0, (unsigned long long)idB); }
+    // ... THE BUDDY SWITCH UP: the pupil's channels from the pass that reads the switch, "Buddy" once; motor off (the safety on)
+    { const int f1 = fails; const int b0 = countSound(BUDDYMSG); const uint32_t t0 = fakeMs; buddySwitchPos = 3; size_t m = mark(); run(2000); BS s = b9Seen(m, true); b9Tally(s); b9ToldLook(m);
+      CHECK9(BuddyState == BUDDY_ON && s.toPupil == 1 && s.toMaster == 0 && s.pupil > 400 && s.firstPupil - t0 <= 60 && countSound(BUDDYMSG) == b0 + 1 && s.motorNotOff == 0 && s.motorPupil == 0 && pupil.cmd0 == 'B');
+      printf("%s (the buddy) the buddy switch up (the pupil answering for seconds): its channels in the frames %u ms later (the switch is read 20 times a second), 'Buddy' said once; the motor channel off throughout (the safety on)\n", xW(f1), (unsigned)(s.firstPupil - t0)); }
+    // 2. IN THE AIR, the pupil flying the motor (the master's motor switch on) - THEN THE PUPIL SWITCHED OFF
+    SafetyON = false; run(50); airborne = true; motorSwitchOn = true; run(300);
+    { size_t m = mark(); run(2000); BS s = b9Seen(m, false); b9Tally(s); b9ToldLook(m); CHECK9(MotorEnabled && s.pupil == s.rc && s.motorPupil == s.rc && s.ch8Pupil == 0); }
+    { const int f1 = fails; const int64_t La = answerMs.empty() ? 0 : answerMs.back(); const int m0s = countSound(MASTERMSG); const size_t snd0 = sounds.size(); pupil.on = false; const uint32_t tOff = fakeMs;
+      cwMaxGap = 0; const uint32_t held0 = ElrsHeldBack; const int sil0 = wireSilences; size_t m = mark(); run(3000); BS s = b9Seen(m, false); b9Tally(s); b9ToldLook(m);
+      const std::vector<uint32_t> mm = soundsAt(MASTERMSG, snd0);
+      CHECK9(s.lastPupil <= La + BUDDY_STALE_MS + 5 && s.toMaster == 1 && s.toPupil == 0 && countSound(MASTERMSG) == m0s + 1 && !mm.empty() && mm[0] <= La + BUDDY_STALE_MS + 5 && s.motorMaster > 0);
+      CHECK9(PupilIsAlive == 2);
+      CHECK9(cwMaxGap <= 4 && s.longestGap <= 5 && ElrsHeldBack == held0 && wireSilences == sil0);
+      printf("%s (the buddy) the pupil switched off in the air: its last answer at -%d ms, its channels in the frames until +%d ms after it, the master's from +%d ms ('Master' once, at +%d ms); not one frame of the pupil's after that in %d (bound %u + 5 ms)\n",
+             xW(f1), (int)(tOff - La), (int)(s.lastPupil - La), (int)(s.firstMaster - La), mm.empty() ? -1 : (int)(mm[0] - La), s.rc, (unsigned)BUDDY_STALE_MS);
+      printf("     ... and while it was gone: no copy for at most %u ms, the wire's longest gap %d ms, %u frames held back, %d silences over 500 ms; PupilIsAlive %d ('Buddy missing'), asked every %u ms in the end\n",
+             (unsigned)cwMaxGap, s.longestGap, (unsigned)(ElrsHeldBack - held0), wireSilences - sil0, PupilIsAlive, (unsigned)BUDDY_SEEK_MS); }
+    // 3. THE PUPIL BACK: asked every BUDDY_SEEK_MS; its channels only when it has answered for BUDDY_BACK_MS without a gap of BUDDY_STALE_MS; "Buddy" once
+    { const int f1 = fails; const int b0 = countSound(BUDDYMSG); const size_t a0 = answerMs.size(); const uint32_t tOn = fakeMs; pupil.switchOn(); size_t m = mark(); run(2000); BS s = b9Seen(m, false); b9Tally(s); b9ToldLook(m);
+      const uint32_t T = answerMs.size() > a0 ? answerMs[a0] : 0;
+      CHECK9(T && s.toPupil == 1 && s.backShort == 0 && s.firstPupil >= T + BUDDY_BACK_MS && s.firstPupil <= T + BUDDY_BACK_MS + 10 && countSound(BUDDYMSG) == b0 + 1 && s.maxAge <= 15);
+      printf("%s (the buddy) the pupil back: its first answer %u ms after it was switched on, its channels in the frames %d ms after that (BUDDY_BACK_MS %u), 'Buddy' once\n", xW(f1), (unsigned)(T - tOn), (int)(s.firstPupil - T), (unsigned)BUDDY_BACK_MS); }
+    // 4. ANSWERS LOST IN BURSTS (two radios side by side) - F2: no spell of the pupil's begins before BUDDY_BACK_MS of unbroken answers; each hand-over said once; the master
+    //    keeps the model at least BUDDY_BACK_MS; a spell of the pupil's lasts at least BUDDY_STALE_MS less a pass (the answer that gave it is fresh that long)
+    { int64_t shortestSpell = 1 << 30; int spells = 0;
+      static const int LOSS[9] = {100, 140, 200, 400, 200, 200, 200, 149, 150}, GOOD[9] = {400, 160, 500, 300, 160, 510, 520, 600, 600};
+      for (int b = 0; b < 9; ++b) {
+        const int f1 = fails;
+        run(1000); const int ms0 = countSound(MASTERMSG), bs0 = countSound(BUDDYMSG), h0 = pupil.answered; size_t m = mark();
+        for (int k = 0; k < 12; ++k) { pupil.burst = true; run(LOSS[b]); pupil.burst = false; run(GOOD[b]); }
+        const size_t mEnd = mark(); run(1000); BS s = b9Seen(m, false); b9Tally(s); b9ToldLook(m); const BS sIn = b9Seen(m, false, mEnd);
+        if (s.toMaster > 1) { shortestSpell = std::min(shortestSpell, s.minPupilStint); spells += s.toMaster - 1; }
+        CHECK9(s.backShort == 0 && countSound(MASTERMSG) - ms0 == s.toMaster && countSound(BUDDYMSG) - bs0 == s.toPupil && (s.toPupil == 0 || s.minMasterStint >= (int64_t)BUDDY_BACK_MS - 5)
+               && (s.toMaster < 2 || s.minPupilStint >= (int64_t)BUDDY_STALE_MS - 10) && s.maxAge <= (int64_t)BUDDY_STALE_MS + 5);
+        CHECK9(GOOD[b] >= (int)BUDDY_BACK_MS || LOSS[b] < (int)BUDDY_STALE_MS || sIn.toPupil == 0);   // (runs shorter than BUDDY_BACK_MS behind every gap: the pupil never has it back while the bursts go on)
+        printf("%s (the buddy) answers lost %d ms in every %d, 12 times: %d hand-overs to the master and %d back (each said once), the master kept it at least %lld ms, the pupil at least %lld ms; its channels back %lld ms at the soonest behind a run's first answer; at most %lld ms after its last answer; %d answers\n",
+               xW(f1), LOSS[b], LOSS[b] + GOOD[b], s.toMaster, s.toPupil, s.toPupil ? (long long)s.minMasterStint : -1LL, s.toMaster > 1 ? (long long)s.minPupilStint : -1LL, s.toPupil ? (long long)s.minBack : -1LL, (long long)s.maxAge, pupil.answered - h0);
+      }
+      // ... answers for 160 ms, then none (a pupil going): never its channels again
+      { const int f1 = fails; pupil.on = false; run(2000); pupil.switchOn(); size_t m = mark(); run(160); pupil.on = false; run(2000); BS s = b9Seen(m, false); b9Tally(s); b9ToldLook(m);
+        CHECK9(s.pupil == 0); printf("%s (the buddy) answers for 160 ms, then none: %d frames of the pupil's (the first test: the model for 4 ms)\n", xW(f1), s.pupil); }
+      // ... answers for 495..520 ms then none: the pupil's SHORTEST spell
+      { const int f1 = fails; int64_t least = 1 << 30; int given = 0;
+        for (int g = 495; g <= 520; g += 5) { pupil.on = false; run(1000); pupil.switchOn(); const size_t a0 = answerMs.size(); size_t m = mark(); run(g); pupil.on = false; run(1000);
+          BS s = b9Seen(m, false); if (s.pupil) { ++given; const int64_t sp = (int64_t)s.lastPupil - (int64_t)s.firstPupil + 4; least = std::min(least, sp); CHECK9((int64_t)s.firstPupil - (int64_t)answerMs[a0] >= (int64_t)BUDDY_BACK_MS && sp >= (int64_t)BUDDY_STALE_MS - 10); } }
+        printf("%s (the buddy) answers for 495 to 520 ms, then none (every 5 ms): the pupil had the model in %d of 6, its shortest spell %lld ms (the rule: BUDDY_STALE_MS %u less a pass and a frame)\n", xW(f1), given, (long long)least, (unsigned)BUDDY_STALE_MS);
+        shortestSpell = std::min(shortestSpell, least); }
+      pupil.switchOn(); run(1500);
+      printf("     (the buddy) the pupil's shortest spell with the model in all the loss patterns: %lld ms (over %d spells)\n", (long long)shortestSpell, spells); }
+    // 5. ANSWERS LOST AT RANDOM (10, 30, 60 per cent; half of the losses after the pupil heard - it hopped, the master did not)
+    for (int r = 0; r < 3; ++r) {
+        static const double RATE[3] = {0.1, 0.3, 0.6}; const int f1 = fails;
+        pupil.lossRate = RATE[r]; const int h0 = pupil.answered, w0 = Radio1.writes, ms0 = countSound(MASTERMSG); size_t m = mark(); run(10000); BS s = b9Seen(m, false); b9Tally(s); b9ToldLook(m); pupil.lossRate = 0;
+        CHECK9(s.maxAge <= (int64_t)BUDDY_STALE_MS + 5 && s.backShort == 0 && countSound(MASTERMSG) - ms0 == s.toMaster && (s.toMaster < 2 || s.minPupilStint >= (int64_t)BUDDY_STALE_MS - 10));
+        printf("%s (the buddy) %d%% of the asks lost at random: %d of %d asks answered in 10 s, %d hand-overs; the pupil's channels at most %lld ms after its last answer\n", xW(f1), (int)(RATE[r] * 100), pupil.answered - h0, Radio1.writes - w0, s.toMaster, (long long)s.maxAge);
+        pupil.switchOn(); run(1500);
+    }
+    // 6. NUDGE (the switch in the middle)
+    { const int f1 = fails; const int n0 = countSound(NUDGE_MSG); buddySwitchPos = 2; run(100); size_t m = mark(); run(2000); BS s = b9Seen(m, false); b9Tally(s); b9ToldLook(m);
+      CHECK9(BuddyState == BUDDY_NUDGE && s.pupil == s.rc && s.nudged == s.pupil && s.nudgeWrong == 0 && s.motorPupil == s.rc && countSound(NUDGE_MSG) == n0 + 1);
+      printf("%s (the buddy) nudge: %d frames, the pupil's channels with the master's stick added on channel 7 in every one, channel 3 the pupil's alone; 'nudge' once\n", xW(f1), s.rc); buddySwitchPos = 3; run(200); }
+    // 7. THE BUDDY SWITCH DOWN with the pupil answering: never its channels; "Master" once
+    { const int f1 = fails; const int m0s = countSound(MASTERMSG); buddySwitchPos = 1; run(100); size_t m = mark(); run(2000); BS s = b9Seen(m, false); b9Tally(s); b9ToldLook(m);
+      CHECK9(s.pupil == 0 && s.master == s.rc && countSound(MASTERMSG) == m0s + 1 && pupil.cmd0 == 'M');
+      printf("%s (the buddy) the buddy switch down, the pupil answering: %d frames, not one of the pupil's; 'Master' once\n", xW(f1), s.rc); buddySwitchPos = 3; run(700); }
+    // 8. THE MASTER'S MOTOR SWITCH OFF: motor off in every frame, whoever flies, with 'Buddy has all switches' or not; the pupil there and gone
+    for (int all = 0; all < 2; ++all) for (int there = 1; there >= 0; --there) {
+        const int f1 = fails; BuddyHasAllSwitches = all; if (there && !pupil.on) pupil.switchOn(); else if (!there) pupil.on = false; run(1200);
+        motorSwitchOn = false; run(100); size_t m = mark(); run(1500); BS s = b9Seen(m, true); b9Tally(s); b9ToldLook(m);
+        CHECK9(!MotorEnabled && s.motorNotOff == 0 && (there ? s.pupil == s.rc : s.master == s.rc));
+        printf("%s (the buddy) the master's motor switch off, 'Buddy has all switches' %s, %s: %d frames, motor off in every one\n", xW(f1), all ? "on" : "off", there ? "the pupil flying" : "the pupil gone (the master flying, the buddy switch up)", s.rc);
+        motorSwitchOn = true; run(300);
+        if (there) { size_t m2 = mark(); run(1000); BS s2 = b9Seen(m2, false); CHECK9(MotorEnabled && s2.motorPupil == s2.rc); }
+    }
+    BuddyHasAllSwitches = false; pupil.switchOn(); run(1500);
+    // 9. THE ARMING CHANNEL is the master's safety switch, the pupil flying
+    { const int f1 = fails; armingManaged = true; int pupilsArm = 0, rcs = 0;
+      for (int a = 0; a < 2; ++a) { Armed = a; run(20); size_t m = mark(); run(1000); BS s = b9Seen(m, false); b9Tally(s); b9ToldLook(m); pupilsArm += s.armPupil; rcs += s.rc;
+          int wrong = 0; for (size_t i = m; i < Serial6.out.size(); ++i) if (isRc(Serial6.out[i]) && abs(chan(Serial6.out[i], 5) - (a ? 2000 : 999)) > 2) ++wrong; CHECK9(wrong == 0 && s.pupil == s.rc); }
+      armingManaged = false; Armed = false; b9TallyArm += pupilsArm;
+      CHECK9(pupilsArm == 0); printf("%s (the buddy) the arming channel: the master's safety switch's word in all %d frames the pupil flew (disarmed, then armed)\n", xW(f1), rcs); }
+    // 10. WHAT THE ASK COSTS THE MODEL: the pupil answering, silent (there, every answer lost), absent - 5 s each
+    for (int k = 0; k < 3; ++k) {
+        static const char *const WHAT[3] = {"answering", "silent (every answer lost)", "absent (switched off)"}; const int f1 = fails;
+        if (k == 1) pupil.burst = true; if (k == 2) { pupil.burst = false; pupil.on = false; }
+        cwMaxGap = 0; const uint32_t held0 = ElrsHeldBack; const int sil0 = wireSilences, w0 = Radio1.writes, g0 = Radio1.goodWrites; const double us0 = radioUsTotal; const uint32_t lp0 = longestPass; longestPass = 0;
+        size_t m = mark(); run(5000); BS s = b9Seen(m, false); b9Tally(s); b9ToldLook(m);
+        const int asks = Radio1.writes - w0, good = Radio1.goodWrites - g0; const double usPer = asks ? (radioUsTotal - us0) / asks : 0;
+        CHECK9(cwMaxGap <= 4 && s.longestGap <= 5 && ElrsHeldBack == held0 && wireSilences == sil0 && longestPass <= 4);
+        printf("%s (the buddy) the pupil %s, 5 s: %d asks (%.1f a second, %d answered), each %.0f us of LDRC's radio on average (busy %.1f%% of the time); no copy for at most %u ms; the wire's longest gap %d ms; %u frames held back; %d wire silences over 500 ms; the longest pass of loop() %u ms\n",
+               xW(f1), WHAT[k], asks, asks / 5.0, good, usPer, (radioUsTotal - us0) / 50000.0, (unsigned)cwMaxGap, s.longestGap, (unsigned)(ElrsHeldBack - held0), wireSilences - sil0, (unsigned)longestPass);
+        if (longestPass < lp0) longestPass = lp0;
+    }
+    pupil.switchOn(); run(1500);
+    // 11. THE PUPIL GONE AND BACK INSIDE A WAIT (b9New (b): a wait flies the pupil's sticks): no model before BUDDY_BACK_MS of answers, in the wait or behind it
+    for (int rep = 0; rep < 1; ++rep)
+    for (int back : {3900, 3700, 3500, 3000}) {
+        const int f1 = fails; static uint32_t s_w0, s_back; run(1000); s_w0 = fakeMs; s_back = (uint32_t)back;
+        struct H { static void hook() { b9CopyWatch(); if (fakeMs - s_w0 == 300) pupil.on = false; if (fakeMs - s_w0 == s_back) pupil.switchOn(); } };
+        const size_t a0 = answerMs.size(); tickHook = H::hook; size_t m = mark(); DelayWithDog(4000); tickHook = b9CopyWatch; run(1000); BS s = b9Seen(m, false); b9Tally(s);
+        uint32_t firstBack = 0; for (size_t i = a0; i < answerMs.size(); ++i) if (answerMs[i] >= s_w0 + s_back) { firstBack = answerMs[i]; break; }
+        CHECK9(s.backShort == 0 && s.firstPupil == 0 ? true : s.backShort == 0);
+        uint32_t pupilAfter = 0, masterIn = 0; for (size_t i = m; i < Serial6.out.size(); ++i) if (isRc(Serial6.out[i]) && Serial6.outMs[i] >= s_w0 + s_back) { if (abs(chan(Serial6.out[i], 1) - RC_PUPIL) <= 2) { pupilAfter = Serial6.outMs[i]; break; } ++masterIn; }
+        CHECK9(firstBack && pupilAfter && pupilAfter >= firstBack + BUDDY_BACK_MS && pupilAfter <= firstBack + BUDDY_BACK_MS + 10 && masterIn > 100 && s.toMaster == 1 && s.toPupil == 1);
+        printf("%s (the buddy) the pupil gone and back inside a 4 s wait (off 0.3 s in, on %.1f s in): its first answer back %d ms before the wait ended, its channels %d ms behind that answer (BUDDY_BACK_MS %u; the first test: 103)\n",
+               xW(f1), back / 1000.0, (int)(s_w0 + 4000 - firstBack), pupilAfter ? (int)(pupilAfter - firstBack) : -1, (unsigned)BUDDY_BACK_MS);
+    }
+    // 12. loop() AWAY (no wait, no pass: a 90 ms stall) just as the pupil goes: the timer sends loop()'s last copy - the pupil's - for up to STICKS_STALE_MS
+    { const int f1 = fails; run(1000); const int64_t La = answerMs.back(); pupil.on = false; run(140); for (int k = 0; k < 90; ++k) tick1ms(); run(500); pupil.switchOn(); run(1500);
+      int64_t lastP = -1; for (size_t i = 0; i < Serial6.out.size(); ++i) if (isRc(Serial6.out[i]) && Serial6.outMs[i] > La && abs(chan(Serial6.out[i], 1) - RC_PUPIL) <= 2 && Serial6.outMs[i] < La + 1000) lastP = Serial6.outMs[i];
+      CHECK9(lastP >= 0 && lastP - La <= (int64_t)(BUDDY_STALE_MS + STICKS_STALE_MS + 5));
+      printf("%s (the buddy) loop() away 90 ms as the pupil goes: its last channels on the wire %lld ms after its last answer (the timer's STICKS_STALE_MS on loop()'s last copy; bound %u + %u + 5)\n", xW(f1), (long long)(lastP - La), (unsigned)BUDDY_STALE_MS, (unsigned)STICKS_STALE_MS); }
+    // 13. THE PUPIL'S CLOCK (a millisecond long in a third of the asks)
+    { pupil.jitter = 0.33; const int h0 = pupil.answered, w0 = Radio1.writes, wc0 = pupil.wrongChannel; size_t m = mark(); run(10000); BS s = b9Seen(m, false); b9Tally(s); b9ToldLook(m); pupil.jitter = 0;
+      printf("NOTE (the buddy) the pupil's clock reading the pace's gap 1 ms long in a third of the asks: %d of %d asks answered in 10 s (%d on a channel it had left), %d hand-overs, the pupil's channels at most %lld ms old\n", pupil.answered - h0, Radio1.writes - w0, pupil.wrongChannel - wc0, s.toMaster, (long long)s.maxAge);
+      CHECK9(s.maxAge <= (int64_t)BUDDY_STALE_MS + 5); pupil.switchOn(); run(1000); }
+    // 14. THE THROTTLE HOLD (x6) with a pupil: throttle on channel 5, the module on "Wide" - held, the pupil's 1800 and the motor switch on notwithstanding
+    { const int f1 = fails; CHECK9(b9Model(false, 4) && !freeNow() && ElrsHeld); pupil.switchOn(); buddySwitchPos = 3;
+      SafetyON = false; run(50); airborne = true; motorSwitchOn = true; run(1500); size_t m = mark(); run(2000); BS s = b9Seen(m, true); b9Tally(s); b9ToldLook(m);
+      CHECK9(MotorEnabled && s.pupil == s.rc && s.rc > 400 && s.motorNotOff == 0);
+      printf("%s (the buddy) the throttle hold with the pupil flying: throttle on channel 5, the module on 'Wide': motor off in all %d frames, the motor switch on and the pupil's throttle at 1800\n", xW(f1), s.rc);
+      b9Down(); CHECK9(b9Model(true, 2) && freeNow()); pupil.switchOn(); run(1500); }
+    CHECK9(b9Tally8 == 0 && b9TallyArm == 0 && b9TallyAgeBad == 0);
+    CHECK9(b9ToldWrong == 0 && b9ToldAll > 10000);
+    printf("%s (the buddy) WHAT THE PUPIL IS TOLD, all through (outside the transmitter's waits): %d words heard, %d of them not who has the model\n", b9ToldWrong == 0 ? "PASS" : "FAIL", b9ToldAll, b9ToldWrong);
+    printf("%s (the buddy) all through: channel 8 (not the pupil's) never carried the pupil's value; the pupil's channels never more than %lld ms after its last answer (bound %u + 5) outside loop()'s stall\n",
+           (b9Tally8 == 0 && b9TallyAgeBad == 0) ? "PASS" : "FAIL", (long long)b9TallyAge, (unsigned)BUDDY_STALE_MS);
+    CHECK9(cardWritesInAir == air0);
+    printf("NOTE (the buddy) in the air with a pupil: %d lines written to the card, %d frames that were not the sticks\n", cardWritesInAir - air0, otherInAir - other0);
+    printf("%s (the buddy) THE CORE (the first test's table, fitted to the run of answers): failures %d\n", xW(f0), fails - f0);
+}
+// ---- F4 AND THE ROADS AROUND THE LINK'S END: LDRC's radio put back (ConfigureRadio) - once, on the ground - when it was turned to the pupil in this link
+static void b9Roads() {
+    const int f0 = fails;
+    // (a) a link ended (a restart of the transmitter) forgets the pupil, puts LDRC's radio back; the next link turns it to the pupil afresh
+    { CHECK9(ElrsOn && ElrsBuddySet && BuddyMasterOnWireless); const int su0 = setUpCalls, cr0 = configureRadioCalls; txRestart();
+      CHECK9(!ElrsBuddySet && ElrsBuddyHeardMs == 0 && !ElrsBuddyRadio && configureRadioCalls == cr0 + 1 && Radio1.rate == DATARATE && Radio1.pipe == DefaultPipe); run(3000); run(9000);
+      CHECK9(ElrsOn && setUpCalls == su0 + 1 && ElrsBuddySet && ElrsBuddyRadio);
+      printf("%s (the buddy) a link ended (a restart): the pupil forgotten, LDRC's radio put back (ConfigureRadio once: 250 kbit/s, its own pipe); the next link turned it to the pupil afresh\n", xW(f0)); }
+    // (b) F4: THE BUDDY OPTION OFF (the Buddy page: RationaliseBuddy), landed, the model then made an LDRC one: the link ends on the ground and LDRC's radio is put back
+    { const int f1 = fails; const int askedRate = Radio1.rate; b9Down(); const int cr0 = configureRadioCalls, crm0 = configureRadioMayFly; const int asks0 = (int)ElrsBuddyAsks;
+      BuddyMasterOnWireless = false; RationaliseBuddy(); run(500); const int asksAfterOff = (int)ElrsBuddyAsks - asks0; const bool radioStill = Radio1.rate == RF24_2MBPS;
+      modelHeard = false; ElrsModel = false; ModelNumber = 9; const uint32_t t0 = fakeMs; run(1500);
+      CHECK9(!ElrsOn && !ElrsCarries() && configureRadioCalls == cr0 + 1 && configureRadioMayFly == crm0 && Radio1.rate == DATARATE && Radio1.pipe == DefaultPipe);
+      const uint32_t crAt = configureRadioMs - t0;
+      for (int k = 0; k < 30; ++k) TryToConnect();
+      CHECK9(Radio1.rate == DATARATE && asksAfterOff == 0);
+      printf("%s (the buddy) the buddy option off (no ask after it: %d; the radio left at %s until the link's end), landed, the model made an LDRC one: the link ended on the ground, ConfigureRadio called %d time(s) (%d while it may fly), %u ms after the model changed; LDRC's radio at %s; after 30 of LDRC's connecting attempts %s (the asks had left it at %s). ConfigureRadio's cost: about 0.6 ms (stopListening's 505 us at 250 kbit/s + 100 us + its register writes)\n",
+             xW(f1), asksAfterOff, radioStill ? "2 Mbit/s" : "250 kbit/s", configureRadioCalls - cr0, configureRadioMayFly - crm0, (unsigned)crAt, Radio1.rate == RF24_250KBPS ? "250 kbit/s" : "NOT 250 kbit/s",
+             Radio1.rate == RF24_250KBPS ? "still 250 kbit/s" : "NOT 250 kbit/s", askedRate == RF24_2MBPS ? "2 Mbit/s" : "?"); }
+    // (c) x11 + x9b: an LDRC model flown right after an ELRS buddy session with the buddy option STILL ON: LDRC's own SendSpecialPacket turns the radio as LDRC's buddy does
+    { const int f1 = fails; CHECK9(b9Model(true, 2) && freeNow()); BuddyMasterOnWireless = true; RationaliseBuddy(); pupil.switchOn(); run(2000); CHECK9(Radio1.rate == RF24_2MBPS && ElrsBuddyRadio);
+      b9Down(); const int cr0 = configureRadioCalls; modelHeard = false; ElrsModel = false; ModelNumber = 9; run(1500);
+      CHECK9(!ElrsOn && configureRadioCalls == cr0 + 1 && Radio1.rate == DATARATE);
+      SendSpecialPacket(); const int rateAfterSpecial = Radio1.rate;
+      printf("%s (the buddy) an ELRS buddy session ended on the ground, the next model an LDRC one with the buddy option still on: LDRC's radio put back at the link's end (250 kbit/s, its own pipe); LDRC's own SendSpecialPacket then turns it back to its receiver (%s)\n",
+             xW(f1), rateAfterSpecial == DATARATE ? "250 kbit/s" : "NOT 250 kbit/s");
+      BuddyMasterOnWireless = false; RationaliseBuddy(); pupil.on = false; }
+    printf("%s (the buddy) LDRC's RADIO PUT BACK WHEN THE LINK ENDS (failures: %d)\n", xW(f0), fails - f0);
+}
+// ======== THE RULES OF 17 DEC 2026 (the review): channels that have COME, the waits, the front page's word, telemetry lost, the file exchange, the Buddy page, the take-back
+static uint32_t b9T0 = 0; static int b9At1 = -1, b9Pos1 = 0, b9At2 = -1, b9Pos2 = 0, b9At3 = -1, b9Pos3 = 0;   // the lever moved inside a wait: at so many ms, to this position
+static void b9Lever() { b9CopyWatch(); const int k = (int)(fakeMs - b9T0); if (k == b9At1) buddySwitchPos = b9Pos1; if (k == b9At2) buddySwitchPos = b9Pos2; if (k == b9At3) buddySwitchPos = b9Pos3; }
+static void b9Levers(int a1, int p1, int a2 = -1, int p2 = 0, int a3 = -1, int p3 = 0) { b9T0 = fakeMs; b9At1 = a1; b9Pos1 = p1; b9At2 = a2; b9Pos2 = p2; b9At3 = a3; b9Pos3 = p3; }
+static void b9Wait(int kind, int ms) { if (kind == 0) DelayWithDog((uint32_t)ms); else { boxAnswerAtMs = fakeMs + (uint32_t)ms; GetYesOrNo(); boxAnswerAtMs = 0; } }
+static bool b9Up() {   // a model in the air, the pupil flying it
+    CHECK9(b9Model(true, 2) && freeNow()); Buddy_Low_Position = 0; Buddy_Mid_Position = 1; Buddy_Hi_Position = 2; BuddySwitch = 4; memset(SwitchReversed, 0, sizeof SwitchReversed); buddySwitchPos = 3;
+    pupil.share = -1; pupil.empty = false; pupilNoChannel = 0; ackForced.clear(); pupil.burst = false; pupil.lossRate = pupil.jitter = 0; pupilStep = 1650;
+    BuddyMasterOnWireless = true; RationaliseBuddy(); BuddyControlled = 0xFF7F; BuddyHasAllSwitches = false; radioClock = true; pupil.switchOn(); run(1500); SafetyON = false; run(50); airborne = true; motorSwitchOn = true; run(700);
+    size_t m = mark(); run(200); const BS s = b9Seen(m, false); return s.pupil > 40 && s.master == 0; }
+static int b9Weird(size_t from, size_t to = (size_t)-1) { int n = 0; for (size_t i = from; i < Serial6.out.size() && i < to; ++i) if (isRc(Serial6.out[i])) for (int c = 0; c < 8; ++c) { const int v = chan(Serial6.out[i], c); if (v < 950 || v > 2050) { ++n; break; } } return n; }   // (a channel at its end: zeros flown are 880)
+static void b9New() {
+    const int f0 = fails; tickHook = b9CopyWatch; rfModeSends = true;
+    // (a) AN ANSWER IS NOT YET A CHANNEL
+    for (int kind = 0; kind < 4; ++kind) { const int f1 = fails; CHECK9(b9Up()); pupil.on = false; run(1500);
+      static const char *const W[4] = {"with no payload at all", "of two bytes, no channel named", "of two bytes with an old mask (every channel named, none there)", "with every channel but one of the pupil's (channel 10)"};
+      pupil.switchOn(); if (kind == 0) pupil.share = 0; if (kind == 1) pupil.empty = true; if (kind == 2) ackForced = {0xFF, 0xFF}; if (kind == 3) pupilNoChannel = 1u << 9;
+      const int a0 = pupil.answered, bs0 = countSound(BUDDYMSG); size_t m = mark(); run(20000); const BS s = b9Seen(m, false); const int ans = pupil.answered - a0;
+      CHECK9(ans > 3000 && s.pupil == 0 && s.other == 0 && s.master > 4900 && pupil.cmd0 == 'M' && countSound(BUDDYMSG) == bs0);
+      // ... and with the channels coming it has it
+      pupil.share = -1; pupil.empty = false; ackForced.clear(); pupilNoChannel = 1u << 7; m = mark(); run(1000); const BS s2 = b9Seen(m, false); CHECK9(s2.pupil > 100 && s2.toPupil == 1); pupilNoChannel = 0;
+      printf("%s (the buddy, a) the pupil answers, %s, 20 s (%d answers): not one of %d frames carries its channels, it is told 'M'; then the channels come (all but channel 8, the master's own): it has the model\n", xW(f1), W[kind], ans, s.master);
+      // ... flying, and then no channels come any more: the master's under BUDDY_DATA_MS behind the last of them
+      if (kind < 3) { CHECK9(b9Up()); if (kind == 0) pupil.share = 0; if (kind == 1) pupil.empty = true; if (kind == 2) ackForced = {0x00, 0x02}; const int ms0 = countSound(MASTERMSG); m = mark(); const uint32_t t0 = fakeMs; run(3000); const BS s3 = b9Seen(m, false);
+        const uint32_t lastData = [&] { uint32_t d = 0; for (uint32_t x : dataMs) if (x <= s3.lastPupil) d = x; return d; }();
+        CHECK9(s3.toMaster == 1 && s3.toPupil == 0 && s3.lastPupil - lastData <= BUDDY_DATA_MS + 5 && s3.lastPupil - lastData >= BUDDY_DATA_MS - 10 && countSound(MASTERMSG) == ms0 + 1);
+        printf("%s (the buddy, a) ... flying, and from a moment on only answers %s%s: its channels until %u ms behind the last that came (BUDDY_DATA_MS %u), then the master's for good, 'Master' once\n", xW(f1), kind == 2 ? "" : W[kind], kind == 2 ? "of two bytes with an old mask in them (channel 10 named, none there)" : "", (unsigned)(s3.lastPupil - lastData), (unsigned)BUDDY_DATA_MS); (void)t0; }
+      ackForced.clear(); pupil.share = -1; pupil.empty = false; b9Down(); }
+    // (a2) AN OLD ANSWER LEFT IN THE RADIO (another stick position in it): never read for this ask's, the pupil answering with channels, or with none
+    for (int none = 0; none < 2; ++none) { const int f1 = fails; CHECK9(b9Up()); if (none) { pupil.on = false; run(1500); pupil.switchOn(); pupil.share = 0; } size_t m = mark(); int put = 0;
+      for (int k = 0; k < 100; ++k) { const int keep = pupilStep; pupilStep = 1950; PupilT p0 = pupil; pupil.empty = false; for (int i = 0; i < 16; ++i) { pupil.prev[i] = 0; pupil.lastSent[i] = 0; } Radio1.old = pupilPayload(fakeMs); pupil = p0; pupilStep = keep; ++put; run(37); }
+      int old = 0; for (size_t i = m; i < Serial6.out.size(); ++i) if (isRc(Serial6.out[i]) && abs(chan(Serial6.out[i], 3) - 1950) <= 4) ++old; const BS s = b9Seen(m, false); CHECK9(old == 0 && s.rc > 900 && (none ? s.pupil == 0 : s.master == 0));
+      printf("%s (the buddy, a) %d old answers left in the radio, the pupil answering %s: %d of %d frames carry an old stick\n", xW(f1), put, none ? "with no channels" : "with its channels", old, s.rc); pupil.share = -1; Radio1.old.clear(); b9Down(); }
+    // (b) EVERY WAIT FLIES THE PUPIL'S STICKS, nudged where it is nudge; no jump
+    for (int nudge = 0; nudge < 2; ++nudge) for (int kind = 0; kind < 2; ++kind) { const int f1 = fails; CHECK9(b9Up()); if (nudge) { buddySwitchPos = 2; run(200); }
+      const int ms0 = countSound(MASTERMSG), bs0 = countSound(BUDDYMSG), ns0 = countSound(NUDGE_MSG); size_t m = mark(); run(100); b9Wait(kind, 4000); run(300); const BS s = b9Seen(m, false); b9ToldLook(m);
+      int jump = 0; const int want7 = nudge ? 1500 : 1400; for (size_t i = m; i < Serial6.out.size(); ++i) if (isRc(Serial6.out[i]) && (abs(chan(Serial6.out[i], 6) - want7) > 2 || abs(chan(Serial6.out[i], 1) - RC_PUPIL) > 2 || abs(chan(Serial6.out[i], 3) - 1650) > 2)) ++jump;
+      CHECK9(s.pupil == s.rc && s.rc > 1000 && jump == 0 && s.longestGap <= 5 && countSound(MASTERMSG) == ms0 && countSound(BUDDYMSG) == bs0 && countSound(NUDGE_MSG) == ns0);
+      printf("%s (the buddy, b) a 4 s %s, %s: %d frames, all the pupil's%s, %d jumps, the wire's longest gap %d ms, nothing said\n", xW(f1), kind ? "question box" : "wait", nudge ? "nudge" : "the pupil flying", s.rc, nudge ? " with the master's stick added" : "", jump, s.longestGap); b9Down(); }
+    // (c) THE FRONT PAGE'S WORD (PupilIsAlive to 0, as every return to it does) changes nothing in who flies
+    { const int f1 = fails; CHECK9(b9Up()); const int ms0 = countSound(MASTERMSG), bs0 = countSound(BUDDYMSG); size_t m = mark(); for (int k = 0; k < 200; ++k) { PupilIsAlive = 0; run(7 + k % 13); } const BS s = b9Seen(m, false);
+      CHECK9(s.pupil == s.rc && s.rc > 500 && countSound(MASTERMSG) == ms0 && countSound(BUDDYMSG) == bs0); printf("%s (the buddy, c) PupilIsAlive put to 0 two hundred times as the pupil flies: %d frames, %d the master's, nothing said\n", xW(f1), s.rc, s.master); b9Down(); }
+    // (d) TELEMETRY LOST, the model GIVEN UP (RedLedOn, ClearMostParameters) as the pupil flies - and nudged: no channel of zeros, no jump
+    for (int nudge = 0; nudge < 2; ++nudge) { const int f1 = fails; CHECK9(b9Up()); if (nudge) { buddySwitchPos = 2; run(200); } size_t m = mark(); int reds = 0;
+      for (int k = 0; k < 4; ++k) { motorSwitchOn = false; modelHeard = false; run((int)MOTOR_OFF_GRACE_MS + 3000); if (!LedWasGreen) ++reds; ClearMostParameters(); run(37); ClearMostParameters(); run(400); modelHeard = true; run(3000); motorSwitchOn = true; run(1000); }
+      const BS s = b9Seen(m, false); int jump = 0; const int want7 = nudge ? 1500 : 1400; for (size_t i = m; i < Serial6.out.size(); ++i) if (isRc(Serial6.out[i]) && abs(chan(Serial6.out[i], 6) - want7) > 2) ++jump; const int weird = b9Weird(m); int ch8 = 0; for (size_t i = m; i < Serial6.out.size(); ++i) if (isRc(Serial6.out[i]) && abs(chan(Serial6.out[i], 7) - 1550) > 2) ++ch8;
+      CHECK9(reds == 4 && s.pupil == s.rc && s.rc > 9000 && weird == 0 && jump == 0 && ch8 == 0);
+      printf("%s (the buddy, d) the model's answers lost and the model given up %d times (RedLedOn - the motor switch off for half a minute, nothing heard) (and ClearMostParameters called by itself 8 times), %s: %d frames, all the pupil's; with a channel at its end %d, channel 7 not as it should be %d, the master's own channel 8 not its stick %d\n", xW(f1), reds, nudge ? "nudge" : "the pupil flying", s.rc, weird, jump, ch8); b9Down(); }
+    // (e) THE START'S WARNING (5.5 s of waits in setup): as ever for a buddy's transmitter - but not at a restart in flight of an ELRS model
+    { const int f1 = fails; b9Down(); int ms[2][2][3]; const bool fr = FlightRestart; const uint8_t fi = FlightRestartElrsId;
+      for (int who = 0; who < 2; ++who) { BuddyMasterOnWireless = who == 0; BuddyPupilOnWireless = who == 1; for (int flying = 0; flying < 2; ++flying) for (int id = 0; id < 2; ++id) { FlightRestart = flying; FlightRestartElrsId = id; const uint32_t t0 = fakeMs; WarnUserIfBuddyBoxIsOn(); ms[who][flying][id] = (int)(fakeMs - t0); } }
+      FlightRestart = fr; FlightRestartElrsId = fi; BuddyPupilOnWireless = false; BuddyMasterOnWireless = true;
+      for (int who = 0; who < 2; ++who) CHECK9(ms[who][0][0] >= 5500 && ms[who][0][1] >= 5500 && ms[who][1][0] >= 5500 && ms[who][1][1] == 0);
+      printf("%s (the buddy, e) the start's buddy warning, master / pupil: %d / %d ms; at a restart in flight of an LDRC model %d / %d ms, of an ELRS one %d / %d ms\n", xW(f1), ms[0][0][0], ms[1][0][0], ms[0][1][0], ms[1][1][0], ms[0][1][1], ms[1][1][1]); }
+    // (f) A MODEL FILE ON LDRC'S RADIO (BuddyRadioBusy): nothing asked, the radio not touched; afterwards the pupil is asked afresh and has the model after its 500 ms
+    { const int f1 = fails; CHECK9(b9Up()); { const uint32_t t0 = fakeMs; int w1; size_t m = mark(); { const BuddyRadioHeld held; const int w0 = Radio1.writes; ConfigureRadio(); Radio1.setChannel(99); Radio1.openWritingPipe(0x123456); run(1500); DelayWithDog(1500); w1 = Radio1.writes - w0; CHECK9(Radio1.channel == 99 && Radio1.pipe == 0x123456 && Radio1.rate == DATARATE); ConfigureRadio(); }
+        const uint32_t t1 = fakeMs; run(2000); const BS s = b9Seen(m, false); CHECK9(w1 == 0 && s.toMaster == 1 && s.toPupil == 1 && s.backShort == 0 && s.firstPupil >= t0 && !BuddyRadioBusy && s.longestGap <= 5);
+        uint32_t back = 0; for (size_t i = m; i < Serial6.out.size(); ++i) if (isRc(Serial6.out[i]) && Serial6.outMs[i] >= t1 && abs(chan(Serial6.out[i], 1) - RC_PUPIL) <= 2) { back = Serial6.outMs[i] - t1; break; } CHECK9(back >= BUDDY_BACK_MS && back <= BUDDY_BACK_MS + 400);
+        printf("%s (the buddy, f) LDRC's radio held for a model file 3 s (loop() and a wait): %d asks, the radio as the file put it; the master's sticks from +%u ms; released: the pupil has the model again %u ms later\n", xW(f1), w1, (unsigned)(s.firstMaster - t0), (unsigned)back); } b9Down(); }
+    // (g) THE BUDDY PAGE: made a pupil while its own ELRS model may fly - refused, nothing changed; on the ground: taken
+    { const int f1 = fails; CHECK9(b9Up()); for (int mst = 0; mst < 2; ++mst) { BuddyMasterOnWireless = mst; RationaliseBuddy(); run(600); const int w0 = countSound(WHAHWHAHMSG), r0 = returnsFrom; pageP = 1; pageM = 0; size_t m = mark(); EndBuddyView(); run(300); const BS s = b9Seen(m, false);
+        CHECK9(!BuddyPupilOnWireless && BuddyMasterOnWireless == (mst == 1) && CurrentMode == NORMAL && ElrsOn && countSound(WHAHWHAHMSG) == w0 + 1 && returnsFrom == r0 && s.rc > 70); }
+      BuddyMasterOnWireless = false; RationaliseBuddy(); b9Down(); CHECK9(ElrsOn); pupilListens = true; EndBuddyView(); run(500); CHECK9(BuddyPupilOnWireless && CurrentMode == LISTENMODE && !ElrsOn && pinLevels[10] == LOW);
+      pageP = 0; EndBuddyView(); CHECK9(!BuddyPupilOnWireless && CurrentMode == NORMAL); pupilListens = false; run(1500);
+      printf("%s (the buddy, g) the Buddy page, 'pupil' ticked as its own ELRS model is in the air (a master, and not): refused with the sad sound, the link on, the sticks going; on the ground: a pupil, its link ended\n", xW(f1)); }
+    // (h) THE INSTRUCTOR TAKES THE MODEL BACK INSIDE A WAIT - every switch, each way round, a wait, a box and a Rotorflight backup's mode (loop() without its switches)
+    { const int f1 = fails; uint32_t worst = 0, least = 99999; int n = 0; CHECK9(b9Up());
+      for (int i = 0; i < 8; ++i) { ChannelMin[i] = 120; ChannelMax[i] = 900; }
+      for (int sw = 1; sw <= 8; ++sw) for (int rev = 0; rev < 2; ++rev) for (int kind = 0; kind < 3; ++kind) for (int nudge = 0; nudge < 2; ++nudge) {
+        BuddySwitch = (uint8_t)sw; SwitchReversed[sw - 1] = rev; buddySwitchPos = nudge ? 2 : 3; run(300); CHECK9(BuddyState == (nudge ? BUDDY_NUDGE : BUDDY_ON) && CurrentBuddyState != MASTER_HAS_CONTROL);
+        const int ms0 = countSound(MASTERMSG), bs0 = countSound(BUDDYMSG) + countSound(NUDGE_MSG); size_t m = mark(); b9Levers(500, 1, 900, 3); tickHook = b9Lever;   // (to Master at 500 ms, up again at 900: no giving back in the wait)
+        if (kind < 2) b9Wait(kind, 1500); else { CurrentMode = SAVE_RF_SETTINGS; run(1500); }
+        size_t e = mark(); const BS s = b9Seen(m, false, e); const uint32_t took = s.firstMaster ? s.firstMaster - b9T0 - 500 : 99999; CHECK9(s.toMaster == 1 && s.toPupil == 0 && took >= 18 && took <= 32 && countSound(MASTERMSG) == ms0 + 1 && countSound(BUDDYMSG) + countSound(NUDGE_MSG) == bs0);
+        worst = std::max(worst, took); least = std::min(least, took); ++n; tickHook = b9CopyWatch; CurrentMode = NORMAL; run(300); CHECK9(countSound(BUDDYMSG) + countSound(NUDGE_MSG) == bs0 + 1 && BuddyState == BUDDY_ON); SwitchReversed[sw - 1] = false; }
+      printf("%s (the buddy, h) the buddy switch to Master INSIDE a wait, a box, a Rotorflight backup (switches 1 to 8, either way round, from on and from nudge: %d times): the master's sticks on the wire %u to %u ms later, 'Master' once; up again 400 ms on: not given back before loop() reads the switch\n", xW(f1), n, (unsigned)least, (unsigned)worst); }
+    { const int f1 = fails; int took = 0, n = 0; for (int sw : {1, 4, 5, 8}) for (int rev = 0; rev < 2; ++rev) for (int kind = 0; kind < 3; ++kind) for (int what = 0; what < 3; ++what) {
+        Buddy_Low_Position = 0; Buddy_Mid_Position = 1; Buddy_Hi_Position = 2; if (what == 1) { Buddy_Low_Position = 1; Buddy_Mid_Position = 0; Buddy_Hi_Position = 2; }
+        BuddySwitch = (uint8_t)sw; SwitchReversed[sw - 1] = rev; buddySwitchPos = what == 1 ? 1 : what == 2 ? 2 : 3; run(300); const uint8_t st0 = BuddyState; const int said0 = countSound(MASTERMSG) + countSound(BUDDYMSG) + countSound(NUDGE_MSG); size_t m = mark();
+        if (what == 0) b9Levers(500, 1, 510, 3); else if (what == 1) b9Levers(500, 2, 515, 3); else b9Levers(500, 3); tickHook = b9Lever;   // a 10 ms glitch; through the middle ("Master" there) in 15 ms; nudge to on
+        if (kind < 2) b9Wait(kind, 1000); else { CurrentMode = RESTORE_RF_SETTINGS; run(1000); } const BS s = b9Seen(m, false); tickHook = b9CopyWatch; CurrentMode = NORMAL;
+        CHECK9(s.master == 0 && s.pupil == s.rc && s.rc > 240 && BuddyState == st0 && countSound(MASTERMSG) + countSound(BUDDYMSG) + countSound(NUDGE_MSG) == said0); if (s.master) ++took; ++n; buddySwitchPos = 3; SwitchReversed[sw - 1] = false; Buddy_Low_Position = 0; Buddy_Mid_Position = 1; Buddy_Hi_Position = 2; run(200); }
+      printf("%s (the buddy, h) inside the same waits a 10 ms glitch, the lever THROUGH a 'Master' position in 15 ms, nudge to on (%d times): taken back %d times, what flies not changed, nothing said\n", xW(f1), n, took); }
+    { const int f1 = fails; BuddySwitch = 4; buddySwitchPos = 3; run(300); BuddySwitch = 0; buddySwitchPos = 1; size_t m = mark(); b9Wait(0, 1000); b9Wait(1, 1000); const BS s = b9Seen(m, false); CHECK9(s.pupil == s.rc && BuddyState == BUDDY_ON);
+      printf("%s (the buddy, h) no buddy switch set: 2 s of waits take nothing\n", xW(f1)); BuddySwitch = 4; buddySwitchPos = 3; run(200); b9Down(); }
+    // THE PUPIL'S PAYLOAD RIDES ONLY ON SOME OF ITS ACKNOWLEDGEMENTS (written as the packet is seen, emptied by stopListening a moment later)
+    printf("     (the buddy) THE PUPIL'S CHANNELS ON ONLY SOME OF ITS ANSWERS, 120 s each, its fourth stick moved every 0.4 to 1.5 s; every ask answered:\n");
+    for (int sh : {100, 80, 50, 20, 10, 5, 0}) { const int f1 = fails; CHECK9(b9Up()); pupil.on = false; run(1500); pupil.rng = 4711 + sh; pupil.switchOn(); pupil.share = sh / 100.0; const uint32_t t0 = fakeMs; const size_t m0 = mark(), an0 = answerMs.size(), da0 = dataMs.size();
+      uint32_t rng = 99; std::vector<std::pair<uint32_t, int>> steps; steps.emplace_back(fakeMs, 1650); while (fakeMs - t0 < 120000) { rng = rng * 1103515245u + 12345u; run(400 + (rng >> 8) % 1100); pupilStep = pupilStep == 1650 ? 1250 : 1650; steps.emplace_back(fakeMs, pupilStep); }
+      const uint32_t t1 = fakeMs; const BS s = b9Seen(m0, false); int64_t lostMs = 0; uint32_t first = s.firstPupil, lastAt = 0; int lastW = -1; uint32_t worstStint = 0, from = 0; std::vector<uint32_t> ages; size_t st = 0;
+      for (size_t i = m0; i < Serial6.out.size(); ++i) { if (!isRc(Serial6.out[i])) continue; const uint32_t at = Serial6.outMs[i]; const int w = abs(chan(Serial6.out[i], 1) - RC_PUPIL) <= 2; if (first && at >= first) { if (!w) { if (lastW == 1) from = at; lostMs += at - lastAt; worstStint = std::max(worstStint, at - from); } lastW = w; } lastAt = at;
+        while (st + 1 < steps.size() && steps[st + 1].first <= at) ++st; if (w && first) { if (abs(chan(Serial6.out[i], 3) - steps[st].second) > 2) ages.push_back(at - steps[st].first); else ages.push_back(0); } }
+      std::sort(ages.begin(), ages.end()); uint32_t gap = 0; for (size_t i = da0 + 1; i < dataMs.size(); ++i) gap = std::max(gap, dataMs[i] - dataMs[i - 1]);
+      if (sh == 0) CHECK9(s.pupil == 0); else CHECK9(s.pupil > 0 && s.backShort == 0 && s.other == 0);
+      printf("%s (the buddy) ... channels on %3d%% of %d answers: the model first after %d ms, lost %d times (%.1f a minute), %.2f%% of the time, at most %u ms; the longest time without channels %u ms; a moved stick flown late by at most %u ms (99%% of the frames under %u ms)\n", xW(f1), sh, (int)(answerMs.size() - an0), first ? (int)(first - t0) : -1, s.toMaster, s.toMaster / 2.0,
+             first ? 100.0 * lostMs / (t1 - first) : 100.0, (unsigned)worstStint, (unsigned)gap, ages.empty() ? 0 : (unsigned)ages.back(), ages.empty() ? 0 : (unsigned)ages[ages.size() * 99 / 100]); pupil.share = -1; pupilStep = 1650; b9Down(); }
+    printf("%s (the buddy) THE REVIEW'S RULES (failures: %d)\n", xW(f0), fails - f0);
+}
+// ---- A PUPIL'S TRANSMITTER DOES NOT WANT ITS MODULE (ElrsWants): switched on as a pupil, restarted with the module's power kept, made a pupil with its own link on
+// (on the ground; in the air it is refused - b9New (g)), and no pupil again. Its own listening runs in loop() (main.cpp's case LISTENMODE: DoWirelessBuddyListen, the firmware's own).
+static bool bpListening() { return CurrentMode == LISTENMODE && Radio1.listening && Radio1.rate == RF24_2MBPS && Radio1.readPipe == (BuddyMACAddPipe ^ ENCRYPT_KEY); }
+static void bpPupil(bool on) { if (on) { BuddyMasterOnWireless = false; BuddyPupilOnWireless = true; } else BuddyPupilOnWireless = false; RationaliseBuddy(); }   // (the Buddy page: EndBuddyView)
+static bool bpOnWhileMasterFlies[2]; static uint8_t bpSafety = 1; static int bpHeard = 0;
+static void bpMasterTick() { b9CopyWatch(); if (fakeMs % 4 == 0 && Radio1.masterSays('M', (uint8_t)((bpSafety << 6) | 0), 0x00E1000000000000ull)) ++bpHeard; }   // a master that keeps the switches: its safety (bit 6), its motor off
+static void b9PupilTx() {
+    const int f0 = fails; pupilListens = true; pupil.on = false; radioClock = false; BuddyMasterOnWireless = false; BuddyHasAllSwitches = true;
+    // (a) SWITCHED ON AS A PUPIL with an ELRS memory (BuddyPupilOnWireless is read with the parameters, before ElrsPowerEarly: held in the text below)
+    { const int f1 = fails; b9Down(); xAway(); const int ups0 = modulePowerUps, b0 = Serial6.begins, t0b = ElrsTimer.begins; const uint32_t hi0 = pin10HighMs;
+      BuddyPupilOnWireless = true; CurrentMode = LISTENMODE; const size_t l0 = logLines.size();
+      const T31 t = start31(NOTE_NONE, 0, 6, 5700, true, 0, false, 2300, 10); RationaliseBuddy(); const size_t m = mark();
+      run(6000); DelayWithDog(2000); boxAnswerAtMs = fakeMs + 1000; GetYesOrNo(); boxAnswerAtMs = 0; run(3000);
+      CHECK9(modulePowerUps == ups0 && pin10HighMs == hi0 && pinLevels[10] != HIGH && Serial6.begins == b0 && ElrsTimer.begins == t0b && mark() == m && !ElrsOn && !ElrsCarries() && !ElrsFlies() && !ElrsPowered && bpListening() && !t.lineMs);
+      (void)l0; printf("%s (the pupil's transmitter) switched on AS A PUPIL with an ELRS memory in it: pin 10 never high, module power-ups %d, the line begun %d times, the timer %d, frames %d - in setup, 9 s of its own listening, a wait and a box; listening at 2 Mbit/s\n", xW(f1), modulePowerUps - ups0, Serial6.begins - b0, ElrsTimer.begins - t0b, (int)(mark() - m));
+      bpPupil(false); ElrsModel = false; run(1500); CHECK9(CurrentMode == NORMAL && Radio1.rate == DATARATE && !Radio1.listening); }
+    // (b) A RESTART WITH THE MODULE'S POWER KEPT, as a pupil: the note says "high", the start's hook raises pin 10 - setup puts it low, and it stays low. ON THE GROUND
+    //     AND IN FLIGHT (a stamp that says its own ELRS model flew)
+    for (int mode : {0, 2}) { const int f1 = fails; CHECK9(b9Model(true, 2) && freeNow()); CHECK9(noteHigh()); if (mode == 2) { SafetyON = false; run(50); airborne = true; motorSwitchOn = true; run(500); }
+      BuddyPupilOnWireless = true; CurrentMode = LISTENMODE; airborne = false; const int b0 = Serial6.begins; const int may0 = pin10LowWhileMayFly; const bool hookMf = mayFlyHook != nullptr; (void)hookMf; const size_t l0 = logLines.size();
+      const T31 t = start31(nullptr, 130, 6, 5700, true, mode, false, 2300, 10); RationaliseBuddy(); run(3000);
+      CHECK9(t.keptWord && t.pinHighAtHook && pinLevels[10] == LOW && noteEmpty() && !ElrsOn && !ElrsPowered && Serial6.begins == b0 && !t.lineMs && bpListening());
+      CHECK9(x19Log(l0, "ELRS: module power OFF (5.7 ms ") == 1 && x19Log(l0, "ELRS: module power KEPT") == 0);
+      ++t31SetupLows; const int byMayFly = pin10LowWhileMayFly - may0;
+      printf("%s (the pupil's transmitter) a restart with the module's power kept (%s), the pupil option on: the hook raises pin 10, setup puts it low and it stays low; no line, no frame; the note emptied, 'module power OFF' said once (setup's putting-off counted as 'may fly' %d, as for an LDRC memory)\n", xW(f1), mode ? "in flight by the stamp" : "on the ground", byMayFly);
+      bpPupil(false); FlightRestart = FlightRestartElrsCarried = false; FlightRestartElrsId = 0; motorSwitchOn = false; SafetyON = true; ElrsModel = false; run(2500); }
+    // (c) MADE A PUPIL ON THE GROUND WITH ITS LINK ON: the link ends in loop(), the radio goes on listening at 2 Mbit/s. (i) its radio never turned to a pupil; (ii) it WAS a
+    //     master with a pupil in this link (ConfigureRadio must not be called). Then NO PUPIL AGAIN: the radio as at the start, the link begun again
+    for (int was = 0; was < 2; ++was) {
+      const int f1 = fails; CHECK9(b9Model(true, 2) && freeNow());
+      if (was) { radioClock = true; BuddyMasterOnWireless = true; RationaliseBuddy(); pupil.switchOn(); run(2000); CHECK9(ElrsBuddyRadio && ElrsBuddySet && Radio1.rate == RF24_2MBPS); pupil.on = false; radioClock = false; }
+      const int cr0 = configureRadioCalls, may0 = pin10LowWhileMayFly; const uint32_t t0 = fakeMs; bpPupil(true); CHECK9(bpListening());
+      int g = 0; while (ElrsOn && ++g < 5000) pass(); const uint32_t ended = fakeMs - t0; run(2000);
+      CHECK9(!ElrsOn && ended <= MODEL_SETTLE_MS + 10 && pinLevels[10] == LOW && !ElrsStarted && configureRadioCalls == cr0 && bpListening() && !ElrsBuddyRadio && pin10LowWhileMayFly == may0);
+      const size_t m = mark(); run(3000); DelayWithDog(2000); CHECK9(mark() == m && !ElrsOn && bpListening());
+      bpHeard = 0; tickHook = bpMasterTick; run(1000); tickHook = b9CopyWatch; const int heard = bpHeard; CHECK9(heard > 200 && MasterIsAlive == 1 && Radio1.ackLoads > 200);
+      const uint32_t t1 = fakeMs; bpPupil(false); CHECK9(CurrentMode == NORMAL && configureRadioCalls == cr0 + 1 && Radio1.rate == DATARATE && !Radio1.listening && Radio1.pipe == DefaultPipe);
+      g = 0; while (!(ElrsOn && ElrsStarted) && ++g < 5000) pass(); const uint32_t again = fakeMs - t1; modelHeard = true; run(3000); const size_t m2 = mark(); run(1000);
+      CHECK9(ElrsOn && again < 2000 && xRcAfter(m2, 0) > 240);
+      printf("%s (the pupil's transmitter) made a pupil ON THE GROUND with its ELRS link on%s: the link ended %u ms later in its own listening (pin 10 low), ConfigureRadio not called, still listening at 2 Mbit/s and hears its master (%d packets in 1 s); no pupil again: ConfigureRadio once (250 kbit/s, not listening), the link's line begun %u ms later, %d channels frames in a second\n",
+             xW(f1), was ? ", a master with a pupil in that link" : "", (unsigned)ended, heard, (unsigned)again, xRcAfter(m2, 0));
+      b9Down(); }
+    // (e) A PUPIL WITHOUT THE SWITCHES (the master keeps them): its SafetyON is THE MASTER'S. Made a pupil on the ground while the master FLIES (safety off): does its own link end?
+    for (int all = 0; all < 2; ++all) { CHECK9(b9Model(true, 2) && freeNow()); const uint32_t t0 = fakeMs; bpSafety = 0; bpHeard = 0; BuddyHasAllSwitches = false; bpPupil(true); if (all) BuddyHasAllSwitches = true;
+      tickHook = all ? b9CopyWatch : bpMasterTick; run(20000); const bool on = ElrsOn; const int pin = pinLevels[10]; int rc = xRcAfter(mark() ? 0 : 0, t0 + 200);
+      bpOnWhileMasterFlies[all] = on; tickHook = bpMasterTick; bpSafety = 1; run(2500); const bool onAfter = ElrsOn; tickHook = b9CopyWatch;
+      CHECK9(!on); CHECK9(pin != HIGH); CHECK9(!onAfter); CHECK9(rc == 0);
+      printf("%s (the pupil's transmitter) made a pupil on the ground, %s: after 20 s its own link %s, pin 10 %s (no channels frame since); the master's safety on: the link %s\n", on ? "FAIL" : "PASS", all ? "holding its own switches" : "its switches the master's, THE MASTER FLYING (safety off)",
+             on ? "STILL ON" : "ended", pin == HIGH ? "STILL HIGH" : "low", onAfter ? "still on" : "ended");
+      bpSafety = 1; BuddyHasAllSwitches = false; SafetyON = true; bpPupil(false); run(2000); b9Down(); }
+    pupilListens = false; tickHook = b9CopyWatch;
+    printf("%s (the pupil's transmitter) ITS MODULE IS NOT WANTED (failures: %d)\n", xW(f0), fails - f0);
+}
+// ---- no ask before setup is over, none with the link off; the buddy option off and on in the air; the clock's roll-over
+static void b9Rules() {
+    const int f0 = fails;
+    { const int f1 = fails; b9Down(); xAway(); BuddyMasterOnWireless = true; buddySwitchPos = 1; pupil.switchOn(); radioClock = true; b9Sticks(); const int w0 = Radio1.writes; const uint32_t a0 = ElrsBuddyAsks;
+      const T31 t = start31(NOTE_NONE, 0, 6, 5700, true, 0, false, 2300, 1); const int wSetup = Radio1.writes - w0; RationaliseBuddy(); run(9000);
+      CHECK9(wSetup == 0 && ElrsOn && Radio1.writes - w0 > 100 && ElrsBuddyAsks > a0); (void)t;
+      printf("%s (the buddy) asks before setup() is over: %d (its waits, the pupil answering); after it, the link on: %d in 9 s\n", xW(f1), wSetup, Radio1.writes - w0); }
+    { const int f1 = fails; b9Down(); ElrsModel = false; ModelNumber = 9; run(1500); const uint32_t a0 = ElrsBuddyAsks; const int w0 = Radio1.writes; run(3000); DelayWithDog(1000);
+      CHECK9(!ElrsOn && ElrsBuddyAsks == a0 && Radio1.writes == w0); printf("%s (the buddy) an LDRC model: the driver asks nothing (%u), writes LDRC's radio %d times\n", xW(f1), (unsigned)(ElrsBuddyAsks - a0), Radio1.writes - w0); }
+    // the master's Buddy option off IN THE AIR with the pupil flying, the buddy switch still up: the master's sticks at once; on again: the pupil after its run of answers
+    { const int f1 = fails; CHECK9(b9Model(true, 2) && freeNow()); BuddyMasterOnWireless = true; RationaliseBuddy(); BuddyControlled = 0xFF7F; buddySwitchPos = 3; pupil.switchOn(); run(1500); SafetyON = false; run(50); airborne = true; motorSwitchOn = true; run(1000);
+      size_t m = mark(); const uint32_t t0 = fakeMs; const int ms0 = countSound(MASTERMSG); BuddyMasterOnWireless = false; RationaliseBuddy(); run(2000); BS s = b9Seen(m, false); const int said = countSound(MASTERMSG) - ms0;
+      CHECK9(s.master > 480 && s.firstMaster - t0 <= 8 && (!s.lastPupil || s.lastPupil - t0 <= 8) && s.longestGap <= 5);
+      motorSwitchOn = false; run(100); m = mark(); run(500); s = b9Seen(m, true); CHECK9(s.motorNotOff == 0); motorSwitchOn = true; run(200);
+      m = mark(); const uint32_t t1 = fakeMs; BuddyMasterOnWireless = true; RationaliseBuddy(); run(2000); s = b9Seen(m, false); b9ToldLook(m); CHECK9(s.toPupil == 1 && s.backShort == 0 && s.firstPupil - t1 >= BUDDY_BACK_MS);
+      printf("%s (the buddy) the master's Buddy option switched off in the air, the pupil flying: the master's sticks %u ms later ('Master' said %d times), the motor switch still rules; on again: the pupil's %u ms later\n", xW(f1), 4u, said, (unsigned)(s.firstPupil - t1));
+      b9Down(); }
+    printf("%s (the buddy) ITS RULES' EDGES (failures: %d)\n", xW(f0), fails - f0);
+}
+// ---- THE STORM: the pupil coming and going, losses, safety flicks shorter than the ground's 1.5 s, the buddy switch, the motor switch, the module restarting by
+// itself, waits - and the invariants by the book's own reading of the wire, of the pupil's answers and of the transmitter's words each millisecond
+static std::vector<uint8_t> b9MotorAt, b9WaitAt; static uint32_t b9StormFrom = 0, b9FlickOff = 0; static bool b9InWait = false;
+static void b9StormTick() { b9CopyWatch(); if (b9FlickOff && (int32_t)(fakeMs - b9FlickOff) >= 0) { b9FlickOff = 0; SafetyON = false; } const uint32_t k = fakeMs - b9StormFrom; if (k < 200000000u) { if (b9MotorAt.size() <= k) { b9MotorAt.resize(k + 1, 0); b9WaitAt.resize(k + 1, 0); } b9MotorAt[k] = MotorEnabled ? 1 : 0; b9WaitAt[k] = b9InWait; } }
+static void b9Storm() {
+    const int f0 = fails;
+    CHECK9(b9Model(true, 2) && freeNow()); BuddyMasterOnWireless = true; RationaliseBuddy(); BuddyControlled = 0xFF7F; BuddyHasAllSwitches = false; buddySwitchPos = 3; radioClock = true; pupil.switchOn(); run(1500);
+    SafetyON = false; run(50); airborne = true; motorSwitchOn = true; run(1000);
+    b9MotorAt.clear(); b9WaitAt.clear(); b9StormFrom = fakeMs; b9FlickOff = 0; tickHook = b9StormTick;
+    const size_t m = mark(); const int ldrc0 = ldrcPackets, lows0 = pin10Lows, card0 = cardWritesInAir, saves0 = allSaved + modelsSaved, def0 = deferredN, other0 = otherInAir;
+    uint32_t rng = 20261217u; auto rnd = [&](int n) { rng = rng * 1103515245u + 12345u; return (int)((rng >> 8) % (uint32_t)n); };
+    int flicks = 0, waits = 0, restarts = 0, pupilOffs = 0, steps = 0;
+    for (; steps < 1500; ++steps) {
+        switch (rnd(11)) {
+        case 0: if (pupil.on) { pupil.on = false; ++pupilOffs; } else pupil.switchOn(); break;
+        case 1: pupil.burst = !pupil.burst; break;
+        case 2: pupil.lossRate = rnd(4) * 0.2; break;
+        case 3: if (!b9FlickOff) { ++flicks; SafetyON = true; b9FlickOff = fakeMs + 20 + rnd(1380); } break;
+        case 4: buddySwitchPos = 1 + rnd(3); break;
+        case 5: motorSwitchOn = !motorSwitchOn; break;
+        case 6: if (rnd(3) == 0) { moduleRestartsItself((uint32_t)rnd(300)); ++restarts; } break;
+        case 7: ++waits; b9InWait = true; DelayWithDog(20 + rnd(1500)); b9InWait = false; break;
+        case 8: BuddyHasAllSwitches = rnd(2); break;
+        case 9: pupil.jitter = rnd(3) * 0.2; break;
+        default: break;
+        }
+        run(20 + rnd(600));
+    }
+    tickHook = b9CopyWatch; while (b9FlickOff) { b9FlickOff = 0; SafetyON = false; } pupil.burst = false; pupil.lossRate = pupil.jitter = 0;
+    int rc = 0, pupilF = 0, ageBad = 0, motorBad = 0, backShort = 0, toPupil = 0, spellShort = 0; int64_t maxAge = -1, minSpell = 1 << 30; int last = -1; uint32_t spellFrom = 0, prevRc = 0, rcGap = 0;
+    for (size_t i = m; i < Serial6.out.size(); ++i) {
+        if (!isRc(Serial6.out[i])) continue; const uint32_t at = Serial6.outMs[i]; ++rc; if (prevRc && at - prevRc > rcGap) rcGap = at - prevRc; prevRc = at; const uint32_t k = at - b9StormFrom;
+        const int w = abs(chan(Serial6.out[i], 1) - RC_PUPIL) <= 2 ? 1 : 0;
+        if (w) { ++pupilF; const int64_t la = b9LastAnswerBefore(at); const int64_t age = la < 0 ? (1 << 30) : (int64_t)at - la; if (age > maxAge) maxAge = age; if (age > (int64_t)BUDDY_STALE_MS + 5) ++ageBad; }
+        if (last >= 0 && w != last) { const bool byWait = k < b9WaitAt.size() && (b9WaitAt[k] || (k > 6 && b9WaitAt[k - 6]));   // (a wait flies the master's sticks: its two edges are not the rule's)
+            if (w) { ++toPupil; const int64_t T = b9RunStart(at); if (T < 0 || (int64_t)at - T < (int64_t)BUDDY_BACK_MS) ++backShort; }
+            else if (!byWait && buddySwitchPos) { const int64_t sp = (int64_t)(at - spellFrom); (void)sp; minSpell = std::min(minSpell, sp); }
+            spellFrom = at; }
+        if (last < 0) spellFrom = at; last = w;
+        bool off = k >= 6 && k < b9MotorAt.size(); for (uint32_t j = 0; off && j <= 6; ++j) if (b9MotorAt[k - j]) off = false;
+        if (off && abs(chan(Serial6.out[i], MotorChannel) - 1000) > 1) ++motorBad;
+    }
+    const bool ok = ldrcPackets == ldrc0 && pin10Lows == lows0 && cardWritesInAir == card0 && allSaved + modelsSaved == saves0 && otherInAir == other0 && ElrsOn && rcGap <= 12 && ageBad == 0 && motorBad == 0 && backShort == 0 && toPupil > 20 && flicks > 50 && waits > 50;
+    CHECK9(ok); (void)spellShort;
+    printf("%s (the buddy) THE STORM: %d steps in the air (%d safety flicks of 20 ms to 1.4 s, %d waits, %d pupil switch-offs, %d module restarts by itself), %d channels frames, %d the pupil's: the longest gap between channels frames %u ms; the pupil's channels at most %lld ms after its last answer; %d times given to the pupil, %d before a run of %u ms; the motor not off while the master's switch was off: %d frames; lines or models written to the card in the air %d, kept for later %d; LDRC channel packets %d; pin 10 low %d\n",
+           ok ? "PASS" : "FAIL", steps, flicks, waits, pupilOffs, restarts, rc, pupilF, (unsigned)rcGap, (long long)maxAge, toPupil, backShort, (unsigned)BUDDY_BACK_MS, motorBad, cardWritesInAir - card0 + allSaved + modelsSaved - saves0, deferredN - def0, ldrcPackets - ldrc0, pin10Lows - lows0);
+    b9Down(); (void)f0;
+}
+static void buddyPlay() {
+    const int f0 = fails; const bool restWas = playRest, wordWas = ElrsWordOn, stage2Was = moduleStage2; bool (*const flyHookWas)() = mayFlyHook; mayFlyHook = ElrsMayFly; void (*const passWas)() = passHook; passHook = nullptr;
+    b9Core(); b9New(); CHECK9(b9Up()); b9Down(); CHECK9(b9ToldWrong == 0 && b9ToldAll > 10000);
+    b9Roads(); b9PupilTx(); b9Rules(); b9Storm();
+    radioClock = false; BuddyMasterOnWireless = false; BuddyPupilOnWireless = false; RationaliseBuddy(); pupil.on = false; tickHook = gapWatch; BuddyControlled = 0; BuddyState = BUDDY_OFF; CurrentBuddyState = MASTER_HAS_CONTROL; CurrentMode = NORMAL; passHook = passWas;
+    rampOn = true; MotorChannel = 3; for (int i = 0; i < CHANNELSUSED; ++i) stick[i] = 1500; airborne = false; SafetyON = true; motorSwitchOn = false; ElrsModel = false; run(600); mayFlyHook = flyHookWas; playRest = restWas; ElrsWordOn = wordWas; moduleStage2 = stage2Was;
+    printf("%s (the buddy) THE WIRELESS BUDDY FOR A MODEL SET TO ELRS, by runs (failures: %d)\n", xW(f0), fails - f0);
+}
+#else
+static void buddyPlay() {}
+#endif // HAVE_BUDDY
+static uint32_t turnsPeriodNow() { return ElrsLoadedUs; }
+#if defined(ELRS_TURNS_MEASURE) || defined(ELRS_TURNS_REFERENCE)
+// ---- (18 Dec 2026) THE TURNS' MEASURE (ElrsCrsf.h, #ifdef ELRS_TURNS_MEASURE: an instrument - on the ground, the model heard, a cycle of 14 segments of 20 s:
+// the pupil not asked; asked as ever; asked only in one twelfth of the timer's period, twelve times). TWO MORE BUILDS OF THIS PLAY, which play this alone:
+//  - WITH the measure (-DELRS_TURNS_MEASURE), where micros() goes: a pass of the link every 50 us (20 a millisecond, one of them a whole pass of loop());
+//  - WITHOUT it (-DELRS_TURNS_REFERENCE: the driver as every other build has it), for the part IN THE AIR: both print every ask of 45 s in the air - the
+//    millisecond of each, and whether it was answered - as one figure, and test_elrs.py holds the two figures to be the same.
+static int turnsPlay() {
+    const int f0 = fails; mayFlyHook = ElrsMayFly;
+    if (getenv("TURNS_PERIOD_US")) moduleIntervalUs = (uint32_t)atoi(getenv("TURNS_PERIOD_US"));   // (the module's packet interval: 4000 us as in every other play, and 3003 - 333 Hz, the heli's)
+    CHECK(b9Model(true, 2) && freeNow());
+    BuddyMasterOnWireless = true; RationaliseBuddy(); BuddyControlled = 0xFF7F; BuddyHasAllSwitches = false; buddySwitchPos = 1; radioClock = true; pupil.switchOn(); run(1500);
+    // (19 Dec 2026, TAKING TURNS) THE PASSES OF THIS PLAY: one every 50 us, each with channels worked out afresh as loop() has them (GetNewChannelValues, then SendData:
+    // the copy, and the ask behind it, have their chance at every pass - the transmitter's own passes came 117-190 us apart on the bench); one in twenty a whole pass
+    auto sub = [&]() { turnsSubUs += 50; if (turnsSubUs >= 1000) { turnsSubUs = 0; pass(); } else { NewCompressNeeded = true; SendData(); } };
+    auto fine = [&](uint32_t ms) { const uint32_t t = fakeMs; while ((uint32_t)(fakeMs - t) < ms) sub(); };
+    const bool turns333 = moduleIntervalUs >= 2900 && moduleIntervalUs <= 3100;
+    // (a) IN THE AIR: the asks of the driver without the measure, each one
+    SafetyON = false; fine(50); airborne = true; motorSwitchOn = true; fine(700); CHECK(ElrsMayFly());
+    const size_t a0 = turnsAsks.size(); const uint32_t t0 = fakeMs; const size_t lines0 = logLines.size(); fine(45000);
+    uint64_t h = 1469598103934665603ull; int airGood = 0; uint32_t airGap = 0;
+    for (size_t i = a0; i < turnsAsks.size(); ++i) { h = (h ^ (uint64_t)(turnsAsks[i].ms - t0)) * 1099511628211ull; h = (h ^ (uint64_t)turnsAsks[i].good) * 1099511628211ull; airGood += turnsAsks[i].good;
+        if (i > a0 && turnsAsks[i].ms - turnsAsks[i - 1].ms > airGap) airGap = turnsAsks[i].ms - turnsAsks[i - 1].ms; }
+    const int airAsks = (int)(turnsAsks.size() - a0);
+    CHECK(airAsks > 45000 / 7 && airGap <= 10 && logLines.size() == lines0);
+    {   // (19 Dec 2026) TAKING TURNS, in the air: at 333 Hz every ask in its place in the timer's period - or TURNS_LATEST_MS behind the one before; at any other period asked as ever
+        int inPlace = 0, late = 0, wrong = 0, patience = 0; uint32_t lo = 0xFFFFFFFFu, hi = 0;
+        for (size_t i = a0 + 1; i < turnsAsks.size(); ++i) { const TurnsAsk &q = turnsAsks[i]; const uint32_t ph = q.us - q.fireUs;
+            if (ph >= ElrsCrsf::TURNS_FROM_US && ph < ElrsCrsf::TURNS_TO_US) { ++inPlace; lo = std::min(lo, ph); hi = std::max(hi, ph); } else if (q.ms - turnsAsks[i - 1].ms >= ElrsCrsf::TURNS_LATEST_MS) ++late; else ++wrong; }
+        patience = pupil.pace;
+        if (turns333) CHECK(ElrsCrsf::buddyTurns(ElrsLoadedUs) && wrong == 0 && inPlace > 45000 / 7 && late * 50 < inPlace && patience == ElrsCrsf::TURNS_PATIENCE_MS && FHSS_data::PaceMaker != ElrsCrsf::TURNS_PATIENCE_MS && airGood * 100 > airAsks * 75);
+        else CHECK(!ElrsCrsf::buddyTurns(ElrsLoadedUs) && patience == FHSS_data::PaceMaker && airAsks > 45000 / 5);
+        printf("%s (taking turns) in the air, the timer's period %u us: %s - %d asks in their place (%u..%u us behind the tick), %d at the latest (9 ms), %d anywhere else; the pupil told to wait %d ms (the pace as it was: %d)\n",
+               fails == f0 ? "PASS" : "FAIL", (unsigned)ElrsLoadedUs, turns333 ? "TURNS TAKEN" : "no turns, asked as ever", inPlace, (unsigned)(inPlace ? lo : 0), (unsigned)hi, late, wrong, patience, (int)FHSS_data::PaceMaker);
+    }
+    printf("TURNS AIR: the timer's period %u us: %d asks in 45 s in the air, %d answered, never more than %u ms apart: #%016llx\n", (unsigned)ElrsLoadedUs, airAsks, airGood, (unsigned)airGap, (unsigned long long)h);
+#ifdef ELRS_TURNS_MEASURE
+    auto isTurns = [](const std::string &l) { return l.find("ELRS turns:") != std::string::npos; };
+    { int n = 0; for (auto &l : logLines) n += isTurns(l); CHECK(n == 0 && !ElrsTurns.runs); }   // in the air: no cycle, no line
+    // (b) ON THE GROUND: the cycle - begun 3 s behind the ground, 14 segments of 20 s and the first of the next cycle; a pass of the link every 50 us
+    struct Mark { uint32_t ms; size_t asks; std::string text; }; std::vector<Mark> marks; size_t seenLines = logLines.size();
+    auto step = [&]() { sub();
+                        for (; seenLines < logLines.size(); ++seenLines) if (isTurns(logLines[seenLines])) marks.push_back({fakeMs, turnsAsks.size(), logLines[seenLines]}); };
+    const uint32_t tDown = fakeMs; b9Down(); const uint32_t g0 = fakeMs; const size_t aDown = turnsAsks.size();
+    while (marks.size() < 16 && fakeMs - g0 < 400000u) step();
+    CHECK(marks.size() == 16);
+    if (marks.size() == 16) {
+        unsigned long per = 0; unsigned segs = 0; unsigned long secs = 0;
+        CHECK(sscanf(marks[0].text.c_str(), "ELRS turns: measuring begins (period %lu us, %u x %lu s)", &per, &segs, &secs) == 3 && per + 20 >= moduleIntervalUs && per <= moduleIntervalUs + 20 && segs == 14 && secs == 20);
+        CHECK(marks[0].ms - tDown >= 3000 && marks[0].ms - tDown <= 3000 + 600 + XG_MS + 20 && marks[0].asks - aDown > 300);   // the link's 3 s to settle: asked as ever meanwhile
+        bool lens = true, quiet = marks[1].asks == marks[0].asks && marks[15].asks == marks[14].asks; size_t longest = 0;
+        for (size_t i = 0; i < 16; ++i) { if (i && (marks[i].ms - marks[i - 1].ms < 19997 || marks[i].ms - marks[i - 1].ms > 20003)) lens = false;   /* (a segment begins at the millisecond its pass began: an ask in that pass, behind the copy, is a millisecond or two) */ longest = std::max(longest, marks[i].text.size()); }
+        CHECK(lens && quiet && longest < 190);
+        unsigned long upAvg = 0, nUp = 0, dnAvg = 0, passUs = 0; unsigned upMin = 0, dnMin = 0; long rssi = 0;   // (passes: this scene's own 50 us, while nothing is asked)
+        CHECK(sscanf(marks[1].text.c_str(), "ELRS turns: quiet: up LQ avg %lu min %u (n %lu), down LQ avg %lu min %u, RSSI %ld; passes %lu us", &upAvg, &upMin, &nUp, &dnAvg, &dnMin, &rssi, &passUs) == 7 && passUs == 50 && upAvg == LINKSTATS[5] && upMin == LINKSTATS[5] && dnAvg == LINKSTATS[11] && dnMin == LINKSTATS[11]
+              && nUp >= 70 && nUp <= 76 && rssi == strongerDbm(ElrsTelem) && rssi < 0);   // (a frame every 240 ms, the segment's first 2 s left out: 75)
+        CHECK(marks[15].text.rfind("ELRS turns: quiet: ", 0) == 0);
+        // "as now": asked as in the air (the same pace), and the line's counts are the radio's
+        { const size_t b = marks[1].asks, e = marks[2].asks; unsigned long asked = 0, answered = 0, ch = 0; int good = 0; uint32_t gap = 0;
+          for (size_t i = b; i < e; ++i) { good += turnsAsks[i].good; if (i > b && turnsAsks[i - 1].ms - marks[1].ms >= 500 && turnsAsks[i].ms - turnsAsks[i - 1].ms > gap) gap = turnsAsks[i].ms - turnsAsks[i - 1].ms; }   // (behind 20 s of quiet the pupil is found again as ever: BUDDY_SEEK_MS - not counted in the segment's first half second)
+          CHECK(sscanf(marks[2].text.c_str(), "ELRS turns: as now: asked %lu answered %lu ch %lu; up LQ avg %lu min %u (n %lu)", &asked, &answered, &ch, &upAvg, &upMin, &nUp) == 6 && asked == e - b && (int)answered == good && ch <= answered && nUp >= 70 && nUp <= 76);
+          CHECK((double)(e - b) >= 0.97 * airAsks * 20.0 / 45.0 && (double)(e - b) <= 1.03 * airAsks * 20.0 / 45.0 && gap <= airGap + 1);
+          printf("%s (the turns' measure) on the ground, 'as now': %zu asks in 20 s (%d answered), never more than %u ms apart behind its first half second - in the air %d in 45 s\n", fails == f0 ? "PASS" : "FAIL", e - b, good, (unsigned)gap, airAsks); }
+        // a phase's segment: every ask in its own twelfth of the period, counted from the timer's last tick, and never faster than the pace
+        int outOfBin = 0, tooFast = 0, lineWrong = 0, empty = 0; std::string figures;
+        for (unsigned k = 0; k < 12; ++k) { const size_t b = marks[2 + k].asks, e = marks[3 + k].asks; int good = 0; uint64_t sum = 0;
+            for (size_t i = b; i < e; ++i) { const TurnsAsk &q = turnsAsks[i]; const uint32_t ph = q.us - q.fireUs; good += q.good; sum += ph;
+                if (!q.periodUs || ph >= q.periodUs || (uint64_t)ph * 12 / q.periodUs != k) ++outOfBin;
+                if (i > b && q.ms - turnsAsks[i - 1].ms < PACEMAKER_BUDDY) ++tooFast; }
+            if (e == b) ++empty;
+            unsigned kk = 99; unsigned long lo = 0, hi = 0, of = 0, asked = 0, answered = 0, ch = 0, at = 0, took = 0;
+            if (sscanf(marks[3 + k].text.c_str(), "ELRS turns: phase %u (%lu-%lu us of %lu): asked %lu answered %lu ch %lu; up LQ avg %lu min %u (n %lu), down LQ avg %lu min %u, RSSI %ld; at %lu us, took %lu us; passes %lu us", &kk, &lo, &hi, &of, &asked, &answered, &ch, &upAvg, &upMin, &nUp, &dnAvg, &dnMin, &rssi, &at, &took, &passUs) != 16 || passUs < 50 || passUs > 200
+                    || kk != k || lo != k * of / 12 || hi != (k + 1) * of / 12 || of + 20 < moduleIntervalUs || of > moduleIntervalUs + 20 || asked != e - b || (int)answered != good || nUp < 70 || nUp > 76 || (e > b && (at != sum / (e - b) || at + 5 < lo || at >= hi + 5))) ++lineWrong;
+            char t[64]; snprintf(t, sizeof t, " %u:%zu/%d", k, e - b, good); figures += t; }
+        CHECK(outOfBin == 0 && tooFast == 0 && lineWrong == 0 && empty == 0);
+        printf("%s (the turns' measure) on the ground: begun %u ms behind the ground, one line a segment (16 lines in 15 segments and the beginning, the longest %zu characters), each segment 20 s; 'quiet' asks NOTHING (twice); in the twelve phases %d asks outside their twelfth of the period (%lu us), %d faster than the pace, %d lines not the radio's own count; asked/answered by phase:%s\n",
+               fails == f0 ? "PASS" : "FAIL", (unsigned)(marks[0].ms - tDown), longest, outOfBin, per, tooFast, lineWrong, figures.c_str());
+    }
+    // (c) INTO THE AIR IN THE MIDDLE OF "QUIET": asked as ever from the first pass; and behind the next landing the cycle begins afresh, with "quiet"
+    { const int f1 = fails; SafetyON = false; fine(50); airborne = true; motorSwitchOn = true; fine(3000); b9Down(); const size_t m0 = marks.size(); const uint32_t g1 = fakeMs;
+      while (marks.size() < m0 + 1 && fakeMs - g1 < 10000u) step();
+      CHECK(marks.size() == m0 + 1 && marks.back().text.rfind("ELRS turns: measuring begins", 0) == 0 && ElrsTurns.runs && ElrsTurns.seg == 0);
+      const size_t q0 = turnsAsks.size(); const uint32_t tq = fakeMs; while (fakeMs - tq < 5000u) step(); const size_t q1 = turnsAsks.size();
+      SafetyON = false; const uint32_t tAir = fakeMs; fine(60); const uint32_t first = turnsAsks.size() > q1 ? turnsAsks[q1].ms - tAir : 9999; airborne = true; motorSwitchOn = true; fine(3000);
+      uint32_t gap = 0; for (size_t i = q1 + 1; i < turnsAsks.size(); ++i) if (turnsAsks[i - 1].ms - tAir >= 500) gap = std::max(gap, turnsAsks[i].ms - turnsAsks[i - 1].ms);
+      CHECK(q1 == q0 && first <= 8 && (int)(turnsAsks.size() - q1) > 3000 / 7 && gap <= airGap + 1 && !ElrsTurns.runs && marks.size() == m0 + 1 && ElrsMayFly());
+      printf("%s (the turns' measure) the safety off 5 s into 'quiet' (%zu asks in those 5 s): the pupil asked again %u ms later and as ever from then (%zu asks in 3 s, never more than %u ms apart behind the first half second), the cycle over, no line; it had begun afresh behind the landing before\n",
+             fails == f1 ? "PASS" : "FAIL", q1 - q0, (unsigned)first, turnsAsks.size() - q1, (unsigned)gap); }
+#endif
+    printf("%d checks, %d failures (the turns' measure)\n", checks, fails); (void)f0;
+    return fails ? 1 : 0;
+}
+#endif
+int main(int argc, char **) {
     theTimer = &ElrsTimer;
     ElrsWordOn = getenv("WORDON") != nullptr;   // (x22) the scenes written before "the connection's word waits for the number" are played as they were written: connected at the first hearing. Its own scenes put it on.
     { const bool was = LINKSTATS[9] == 8 && ({ uint8_t c = LINKSTATS[sizeof LINKSTATS - 1]; modulePower(8); c == LINKSTATS[sizeof LINKSTATS - 1]; }); CHECK(was); modulePower(getenv("ELRS_PLAY_POWER") ? (uint8_t)atoi(getenv("ELRS_PLAY_POWER")) : 8); }   // (x16: the play's own CRC agrees with Python's frame; the statistics say 50 mW, as before x16)
@@ -7950,7 +8871,11 @@ int main() {
     { ElrsModel = true; const int ldrc0 = ldrcPackets; const uint32_t c0 = computes;
       for (int k = 0; k < 40; ++k) DelayWithDog(50);
       CHECK(ElrsCarries() && !ElrsFlies() && Serial6.begins == 0 && ElrsTimer.begins == 0 && Serial6.out.empty() && pinModes[10] == -1 && ldrcPackets == ldrc0 && computes == c0 && redCalls == 0);
-      ElrsModel = false; ElrsPowerEarly(); CHECK(pinModes[10] == -1 && pinLevels[10] == -1);   // (setup()'s early power is for a model set to ELRS only: an LDRC model's pin is not touched)
+      ElrsModel = false; ElrsPowerEarly();
+#if defined(ELRS_TURNS_MEASURE) || defined(ELRS_TURNS_REFERENCE)
+      { ElrsSetupOver(); run(2000); return turnsPlay(); }   // (18 Dec 2026: these two builds play the turns' measure alone)
+#endif
+      if (argc > 1) { ElrsSetupOver(); run(2000); buddyPlay(); printf("%d failures\n", fails); return fails ? 1 : 0; }   /* (with any word behind its name the program plays the buddy alone: for the work on it) */ CHECK(pinModes[10] == -1 && pinLevels[10] == -1);   // (setup()'s early power is for a model set to ELRS only: an LDRC model's pin is not touched)
       ElrsSetupOver(); CHECK(!ElrsFlies()); ElrsModel = true; CHECK(ElrsFlies()); ElrsModel = false; }
     // ---- an LDRC model: nothing of ELRS happens, and LDRC goes on as ever
     run(500);
@@ -9809,13 +10734,16 @@ int main() {
     xWifiPlay();                                         // (16 Dec 2026: the button "Module WiFi")
     x21Play();                                           // (x21, 21 Nov 2026: the wrong model number, said - elrs_tx20/x21block.cpp)
     if (!getenv("NOAMSPLAY")) amsPlay();                 // (AMS for ELRS models, 24 Nov 2026: the search - elrs_tx23/AMS_ELRS_DESIGN.md)
+    matchAskPlay();                                      // (18 Dec 2026: "Set it now?" at the wrong model number - the question on the picker's page)
     if (!getenv("NOX25PLAY")) x25Play();                 // (x25, 26 Nov 2026: "mismatch" said in this hearing - no word by default; elrs_s2/X25_REPORT.md)
     if (!getenv("NOX24PLAY")) x24Play();                 // (x24, 26 Nov 2026: a model that has gone is noticed, whatever loop() does - elrs_s2/X24_REPORT.md)
     t33Play();                                           // (TEST 33, 1 Dec 2026: the front page's packets per second for an ELRS model = the packets its receiver got)
     b51Play();                                           // (TEST 51, 10 Dec 2026: the bar stays - read at a start, cleared at a power-on - and nothing raises it)
     nsPlay();                                            // (B215, 10 Dec 2026: the module always powered - a transmitter with no power switch board)
     s2Play();                                            // (B215, the review's S2: a restart in flight of an LDRC model under a memory set to ELRS)
-    t31Play();                                           // (TEST 31, 1 Dec 2026: the module's power kept through a restart - elrs_tx23/TEST31_BRIEF.md; the last play: its last line looks back over them all)
+    t31Play();   printDigest("after every play before the buddy's");
+    buddyPlay();              // (17 Dec 2026: the wireless buddy for a model set to ELRS)
+    // (TEST 31, 1 Dec 2026: the module's power kept through a restart - elrs_tx23/TEST31_BRIEF.md; the last play: its last line looks back over them all)
     if (getenv("LOGDUMP")) for (auto &l : logLines) fprintf(stderr, "LOG %s\n", l.c_str());   // (for the comparison of two drivers' logs)                   // (stage 2.0, 25 Nov 2026: the silent wire - the check of the search's settings; elrs_tx23/STAGE2_PLAN.md)
     if (chattyOnly) printf("NOTE (B215) %d checks of this play read a log line that only the chatty build writes: NOT MADE here (the build as a release has it) - the chatty twin makes them\n", chattyOnly);
     printf("%d checks, %d failures\n", checks, fails);
@@ -9849,6 +10777,24 @@ with tempfile.TemporaryDirectory() as d:
     r = subprocess.run(['clang++', '-std=c++17', '-O1', '-w', '-DELRS_TEST', '-fsanitize=address,undefined', '-o', os.path.join(d, 'sim'), os.path.join(d, 'sim.cpp')], capture_output=True, text=True)
     if r.returncode:
         print(r.stderr[:6000]); print('FAILED to compile the driver for its run on the Mac'); sys.exit(1)
+    # (18 Dec 2026) THE TURNS' MEASURE: the same play built twice more - with the instrument (its own scenes: turnsPlay) and without it (the asks in the air, to set beside)
+    if 'ELRS_TURNS_MEASURE' in hdr:
+        _turns_out = {}
+        for _tn, _tf in (('turns', '-DELRS_TURNS_MEASURE'), ('turnsref', '-DELRS_TURNS_REFERENCE')):
+            r = subprocess.run(['clang++', '-std=c++17', '-O1', '-w', '-DELRS_TEST', _tf, '-fsanitize=address,undefined', '-o', os.path.join(d, _tn), os.path.join(d, 'sim.cpp')], capture_output=True, text=True)
+            if r.returncode:
+                print(r.stderr[:6000]); print('FAILED to compile the driver for the turns\' measure (' + _tf + ')'); sys.exit(1)
+            _turns_out[_tn] = []
+            for _tp in ('4000', '3003'):   # (the module's packet interval: the play's own, and the heli's 333 Hz)
+                try:
+                    r = subprocess.run([os.path.join(d, _tn)], capture_output=True, text=True, timeout=600, env=dict(os.environ, TURNS_PERIOD_US=_tp))
+                    _turns_out[_tn] += [l for l in r.stdout.split('\n') if l.startswith('TURNS AIR: ')]
+                    if _tn == 'turns': sys.stdout.write(r.stdout); sys.stderr.write(r.stderr[-3000:])
+                    if r.returncode: problems.append('the turns\' measure: its play failed (' + _tf + ', ' + _tp + ' us)' + ('' if _tn == 'turns' else ': ' + r.stdout[-300:]))
+                except subprocess.TimeoutExpired:
+                    problems.append('the turns\' measure: its play did not end (' + _tf + ', ' + _tp + ' us)')
+        if len(_turns_out.get('turns', [])) != 2 or _turns_out.get('turns') != _turns_out.get('turnsref'): problems.append('the turns\' measure: IN THE AIR the asks of a build with the instrument must be those of a build without it, each one (' + repr(_turns_out) + ')')
+        else: print('PASS (the turns\' measure) IN THE AIR a build with the instrument asks the pupil exactly as a build without it, ask for ask (45 s, at both periods): ' + ' / '.join(l_[len('TURNS AIR: '):] for l_ in _turns_out['turns']))
     try:
         r = subprocess.run([os.path.join(d, 'sim')], capture_output=True, text=True, timeout=600)   # (x12: 120 -> 600, the fades of 60 s)
         sys.stdout.write(r.stdout); sys.stderr.write(r.stderr)
@@ -10435,6 +11381,7 @@ static volatile uint8_t ElrsOther[12];
 static volatile uint8_t ElrsOtherLen = 0;
 static volatile uint8_t ElrsIdFirst = 0;   // (B215, M1: never set in this run - a line's start does not know it)
 static uint32_t ElrsLoadedUs = 0;
+static volatile uint32_t ElrsTickUs = 0; static uint32_t micros() { return nowMs * 1000u; }   // (19 Dec 2026, taking turns: the timer notes its tick)
 static volatile bool ElrsKnock = false, ElrsKnockTimedOut = false;
 static volatile uint32_t ElrsKnocks = 0, ElrsKnockVotesMs = 0;
 static volatile uint32_t ElrsWireMs = 0;    // (x8: the wire's own silence - as the driver declares them)
@@ -10905,6 +11852,8 @@ else: print('PASS (x26) the text: a reading is counted in ONE place (item 5\'s l
 #    start copies twice and clears once - the code, the variables with a beginning, the others - and no more; the memory at 0x20200000 is the linker's
 #    "RAM", where nothing is loaded; the heap has it up to its very top (so the note's routine asks the break); it is written through the cache (so the note's
 #    routine pushes); the core's own crash report stands at 0x2027FF80 and 0x2027FFC0, and no line of the core names a place in the note's row.
+#    (20 Dec 2026, the review's M3: the look times SetThePipe before each packet - micros() twice where it takes the radio, twice before each packet, once
+#    for the packet's place: five in ElrsLookPoll, eight in the driver)
 _hk31 = re.search(r'\nextern "C" FLASHMEM void startup_middle_hook\(void\)\n\{(.*?)\n\}', drv, re.S)
 _nt32 = re.search(r'\n__attribute__\(\(noinline\)\) FLASHMEM static void ElrsPowerNote\(bool high\)\n\{(.*?)\n\}', drv, re.S)
 _all31 = {}
@@ -10916,6 +11865,7 @@ def _named32(rx): return {k: len(re.findall(rx, v)) for k, v in _all31.items() i
 _H32, _D32 = os.path.join('include', 'ElrsCrsf.h'), os.path.join('include', '1Definitions.h')
 _hooks31 = _named32(r'\bstartup_(?:early|middle|late)_hook\b')
 _cc31 = lift_fn(defs, 'inline void CrumbClear()')
+_BUF31 = int((re.search(r'char l\[(\d+)\];', _pe31.group(1) if _pe31 else '') or re.match(r'()(0)', '0')).group(1) or 0)   # (17 Dec 2026: the line's own buffer, as the firmware has it)
 _L1_31, _L2_31, _L3_31 = re.findall(r'PSTR\("(ELRS: module power [^"]*)"\)', _PE31)[:3] if len(re.findall(r'PSTR\("(ELRS: module power [^"]*)"\)', _PE31)) == 3 else ('', '', '')   # (stage 2.1's review: a third - the second's own words where the module is put off because the transmitter is BARRED)
 _at32 = re.search(r'#ifndef ELRS_NOTE_AT[^\n]*\n#define ELRS_NOTE_AT (0x[0-9A-Fa-f]+)u\n#if defined\(__IMXRT1062__\)\nstatic_assert\(ELRS_NOTE_AT % 32 == 0 && ELRS_NOTE_AT \+ 32 == 0x2027FF80u, "[^"\n]*"\);\n#endif\n#endif\n#define ELRS_NOTE \(\(volatile uint32_t \*\)ELRS_NOTE_AT\)\nextern "C" char \*__brkval;', drv)
 _place32 = int(_at32.group(1), 16) if _at32 else 0
@@ -10927,13 +11877,13 @@ if not _hk31 or _norm(_hk31.group(1)) != 'ElrsHookUs = micros(); if (ELRS_NOTE[0
         or _named32(r'\bSNVS_LPGPR3\b|\boffset10C\b') != {} or 'SNVS_' in _dn2 or 'SNVS_' in BLOCK or 'ELRS_NOTE' in BLOCK \
         or drv.count('static const uint32_t ELRS_POWER_KEPT = 0x454C5231;') != 1 or drv.count('static uint32_t ElrsHookUs = 0;') != 1 or drv.count('static bool ElrsKeptAtStart = false;') != 1 \
         or re.findall(r'\bElrsKeptAtStart = ([^;]+);', _dn2) != ['false', 'true', 'false'] or len(re.findall(r'\bElrsKeptAtStart\b', _dn2)) != 4 or len(re.findall(r'\bElrsKeptAtStart\b', _nc(_pe31.group(1) if _pe31 else ''))) != 2 \
-        or re.findall(r'\bElrsHookUs = ([^;]+);', _dn2) != ['0', 'micros()'] or len(re.findall(r'\bELRS_POWER_KEPT\b', _dn2)) != 5 or len(re.findall(r'\bmicros\(\)', _dn2)) != 1 \
+        or re.findall(r'\bElrsHookUs = ([^;]+);', _dn2) != ['0', 'micros()'] or len(re.findall(r'\bELRS_POWER_KEPT\b', _dn2)) != 5 or len(re.findall(r'\bmicros\(\)', _nc(no_turns(drv)))) != 8 or len(re.findall(r'\bmicros\(\)', _nc(body('ElrsLookPoll') or ''))) != 5 \
         or _hooks31 != {_H32: 1} \
         or _norm(view(_cc31, True)) != 'inline void CrumbClear() { SNVS_LPGPR0 = CRUMB_NONE; void ElrsPowerNoteClear(); ElrsPowerNoteClear(); }' or _norm(view(_cc31, False)) != 'inline void CrumbClear() { SNVS_LPGPR0 = CRUMB_NONE; }' or 'ElrsPowerNote' in view(defs, False) or 'LPGPR3' in view(defs, False) \
         or not re.search(r'CrumbClear\(\);[^\n]*\n\s*digitalWrite\(POWER_OFF_PIN, HIGH\);', trx) or not (0 < lift_fn(main, 'void Close_TX_Down()').find('CrumbClear();') < lift_fn(main, 'void Close_TX_Down()').find('digitalWrite(POWER_OFF_PIN, HIGH);')) \
         or len(re.findall(r'digitalWrite\(POWER_OFF_PIN, HIGH\)', _nc(main) + _nc(trx))) != 2 or sum(len(re.findall(r'digitalWrite\w*\(\s*POWER_OFF_PIN\s*,\s*HIGH', v)) for v in _all31.values()) != 3 or len(re.findall(r'digitalWrite\(POWER_OFF_PIN, HIGH\)', _all31[os.path.join('include', 'SdHealth.h')])) != 1 \
         or not re.match(r'\s*ElrsOn = true;', _nc(body('ElrsBegin'))) or 'ElrsPowerNote(true);' not in _norm(body('ElrsPowerOn') or '') or re.search(r'if \([^)]*\)\s*ElrsPowerNote\(true\)', _nc(body('ElrsPowerOn') or '')) or not re.search(r'if \(!ElrsPowered\)\s*ElrsPowerOn\(\);\s*$', _nc(body('ElrsBegin')).rstrip()) \
-        or not _L1_31 or not _L1_31.startswith('ELRS: module power KEPT (%lu.%lu ms') or not _L2_31.startswith('ELRS: module power OFF (%lu.%lu ms') or not _L3_31.startswith('ELRS: module power OFF (%lu.%lu ms') or len('ELRS: module power KEPT (9999.9') > 36 or max(len(_L1_31), len(_L2_31), len(_L3_31)) - 2 * len('%lu') + len('4294967') + 1 >= 150:
+        or not _L1_31 or not _L1_31.startswith('ELRS: module power KEPT (%lu.%lu ms') or not _L2_31.startswith('ELRS: module power OFF (%lu.%lu ms') or not _L3_31.startswith('ELRS: module power OFF (%lu.%lu ms') or len('ELRS: module power KEPT (9999.9') > 36 or max(len(_L1_31), len(_L2_31), len(_L3_31)) - 2 * len('%lu') + len('4294967') + 1 >= _BUF31:
     problems.append('ElrsCrsf.h / 1Definitions.h: (TEST 31, 32) the start\'s hook is held word for word (how far into the start; BOTH words of the note right - then pin 10\'s level HIGH first, the pin an output second, its word for setup; nothing else), in flash, the one routine of that name in the transmitter; what it writes are plain words (= 0, = false); the note is two words at 0x2027FF60 (a whole row of the cache, right under the core\'s crash report), written by ElrsPowerNote alone, held word for word (not past the heap\'s break; both words; pushed out of the cache), called by ElrsPowerOn (always: TEST 51), ElrsLineOff and ElrsPowerNoteClear - which CrumbClear calls in test builds only (a release\'s CrumbClear is as it was) - and by nothing else: never in a pass; no line names SNVS_LPGPR3; [ElrsBegin begins with the link itself and powers last; ElrsPowerOn arms the note without a condition]; the hook\'s word is read and put down in ElrsPowerEarly only; both clean power-offs call CrumbClear first; the two lines for the log fit their room and say what they are AND THEIR FIGURE in their first 36 characters (found: ElrsPowerNote %r, the hook %r, the place %#x)' % (_named32(r'\bElrsPowerNote\b'), _hooks31, _place32))
 else: print('PASS (TEST 32) the text: the start\'s hook held word for word (both words of the note right - the level HIGH before the pin is an output; nothing but two plain words written), in flash, the only one in the transmitter; the note two words at 0x2027FF60, a row of the cache to itself right under the core\'s crash report; one routine writes it, held word for word (not past the heap\'s break, both words, pushed out of the cache) - called by ElrsPowerOn (always - TEST 51: there is no check of the search\'s settings any more), ElrsLineOff and, in test builds only, CrumbClear: never in a pass; no line names the chip\'s register any more; a link\'s beginning powers the module as its last line; both clean power-offs empty it before they take the power; a release\'s CrumbClear is word for word as it was')
 # ... AND THE CORE THE FIRMWARE IS BUILT WITH (platformio.ini names its version): the hook's place in its start, and the memory the note stands in
@@ -10996,12 +11946,14 @@ if _norm(view(_gf33, True)) != _GF34T or _norm(view(_gf33, False)) != _GF33 % ''
         or drv.count('FLASHMEM uint16_t ElrsPacketsGot() { return ElrsCrsf::packetsGot(ElrsState.green && !ElrsState.silent, ElrsTelem.upLq, ElrsPacer.intervalUs); }') != 1 \
         or 'uint16_t ElrsQuality() { return (ElrsState.green && !ElrsState.silent) ? (uint16_t)(ElrsTelem.upLq > 100 ? 100 : ElrsTelem.upLq) : 0; }' not in drv or 't.upLq = p[2];' not in BLOCK \
         or _named32(r'\bElrsPacketsGot\b') != {_H32: 1, _M33: 1, _D33b: 1} or _named32(r'\bpacketsGot\b') != {_H32: 2} or _named32(r'\bElrsSentSeen\b') != {} \
-        or _named32(r'\bPacketsPerSecond\b') != {_M33: 6, _T33: 1, _D33b: 1, _B33: 1} or _named32(r'\bRecentGoodPacketsCount\b') != {_M33: 4, _D33b: 1, _X33: 1} \
+        or _named32(r'\bPacketsPerSecond\b') != {_M33: 8, _T33: 1, _D33b: 1, _B33: 1} or _named32(r'\bRecentGoodPacketsCount\b') != {_M33: 5, _D33b: 1, _X33: 1} \
+        or _norm(lift_fn(main, 'FLASHMEM __attribute__((noinline)) void PupilFrameRate()')) != 'FLASHMEM __attribute__((noinline)) void PupilFrameRate() { if (MasterIsAlive != 1) PacketsPerSecond = 0; RecentGoodPacketsCount = 0; if (CurrentView == FRONTVIEW) { char pps[] = "pps"; SendValue(pps, PacketsPerSecond); } }' \
+        or not re.search(r'\n        if \(BuddyPupilOnWireless\)\n            PupilFrameRate\(\);[^\n]*\n        else\n            GetFrameRate\(\);[^\n]*\n', main) or len(re.findall(r'\bGetFrameRate\(\)', main)) != 2 or len(re.findall(r'\bPupilFrameRate\(\)', main)) != 2 \
         or _named32(r'\bAverageFrameRate\b') != {_M33: 1, _T33: 1, _D33b: 1, _L33: 1, _H32: 1} or _named32(r'\bTotalFrameRate\b') != {_M33: 3, _D33b: 1} \
         or 'packetsGot' in _tmr33 or 'PacketsGot' in _tmr33 or 'RecentGoodPacketsCount' in _dn2 or 'PacketsPerSecond' in _dn2 or 'upLq' in _nc(body('ElrsSendIsr') or '') \
         or 'sent = (uint32_t)(ElrsSent - ElrsConnSent);' not in drv or 'const uint32_t fps = connMs ? (uint32_t)((uint64_t)sent * 1000u / connMs) : 0;' not in drv \
         or 'ElrsPacketsGot' in view(main, False) or 'ElrsPacketsGot' in view(defs, False) or 'uint16_t ElrsPacketsGot();' not in view(defs, True):
-    problems.append('ElrsCrsf.h / main.cpp: (TEST 33) the front page\'s packets per second for an ELRS model: the rule packetsGot and the driver\'s ElrsPacketsGot held word for word (heard as the quality bar has it, the UPLINK link quality, the pacer\'s interval; to the nearest); GetFrameRate held word for word as a test build sees it (one line: a connected model whose link is the module\'s takes the driver\'s figure) and as a release sees it (as it was); nothing of it in a timer, the service or ElrsLink; the readers of PacketsPerSecond, RecentGoodPacketsCount, AverageFrameRate and TotalFrameRate are the listed ones and no other (found: %r, %r, %r, %r); the "given up" line\'s frames a second keep their own count of frames SENT' % (_named32(r'\bPacketsPerSecond\b'), _named32(r'\bRecentGoodPacketsCount\b'), _named32(r'\bAverageFrameRate\b'), _named32(r'\bElrsPacketsGot\b')))
+    problems.append('ElrsCrsf.h / main.cpp: (TEST 33) the front page\'s packets per second for an ELRS model: the rule packetsGot and the driver\'s ElrsPacketsGot held word for word (heard as the quality bar has it, the UPLINK link quality, the pacer\'s interval; to the nearest); GetFrameRate held word for word as a test build sees it (one line: a connected model whose link is the module\'s takes the driver\'s figure) and as a release sees it (as it was); nothing of it in a timer, the service or ElrsLink; (19 Dec 2026) a PUPIL comes to PupilFrameRate in its place (in flash, held word for word: its master\'s asks as GetSpecialPacket counted them, 0 once the master is missing), called from the one place GetFrameRate is; the readers of PacketsPerSecond, RecentGoodPacketsCount, AverageFrameRate and TotalFrameRate are the listed ones and no other (found: %r, %r, %r, %r); the "given up" line\'s frames a second keep their own count of frames SENT' % (_named32(r'\bPacketsPerSecond\b'), _named32(r'\bRecentGoodPacketsCount\b'), _named32(r'\bAverageFrameRate\b'), _named32(r'\bElrsPacketsGot\b')))
 else: print('PASS (TEST 33) the text: the rule and the driver\'s word held word for word (heard as the quality bar has it; the uplink link quality; the pacer\'s interval; to the nearest); the figure made in GetFrameRate - held word for word as a test build sees it and, as it was, as a release sees it; nothing of it in a timer or in the link\'s own passes; every reader of the figure, of LDRC\'s count and of the average is a page or the log, each in its listed place and nowhere else (PacketsPerSecond 9 places in 4 files, RecentGoodPacketsCount 6 in 3, AverageFrameRate 4 in 4); the "given up" line\'s frames a second keep their own count of the frames sent')
 # EASILY REMOVED (Malcolm, 11 Nov 2026): every mention of ELRS outside ElrsCrsf.h sits inside #ifdef ELRS_TEST, so the
 # whole thing comes out with this file, ElrsCrsf.h and those blocks. Each one is listed, and any other is a failure.

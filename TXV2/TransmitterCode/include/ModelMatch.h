@@ -16,8 +16,11 @@
 // until a model is chosen (ModelMatchFailed). Never for a model that may be in the air (TakeBack, below). (A receiver that HAS a memory of its own
 // is found by the search and flown under it, as ever.)
 static bool ElrsLdrcFlies(); // (ElrsCrsf.h: an LDRC model has been connected and may still be flying)
-FLASHMEM static void LdrcRefusedUnderElrsMemory()
+bool ElrsLookRefused();      // (ElrsCrsf.h, 20 Dec 2026: the look for an LDRC model heard this receiver - refused there, without a box)
+FLASHMEM __attribute__((noinline)) static void LdrcRefusedUnderElrsMemory() // (20 Dec 2026: noinline - built into CompareModelsIDs it stood in the fast memory, and its new question with it)
 {
+    if (ElrsLookRefused())
+        return; // (20 Dec 2026: heard by the look for an LDRC model - ElrsCrsf.h: no box, one sound and one line for that ID, and the look is over. Asked here, in flash: RAM1 has no room to give)
     PlaySound(NOTFOUND);
     ModelMatchFailed = true;
     ModelMatched = false;

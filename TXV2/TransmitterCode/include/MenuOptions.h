@@ -1108,10 +1108,22 @@ void EndBuddyView()
 
     {
         const uint32_t p = GetValue(BuddyP), m = GetValue(BuddyM);   // B156: a reply that never came (65535) changes nothing
+#ifdef ELRS_TEST // (17 Dec 2026) not made a pupil while its own ELRS model may fly: the model would get no more sticks, and the module would stay on beside the master's
+        if (p != 65535 && p && !BuddyPupilOnWireless && !ElrsMayBePupil())
+        {
+            SendValue(BuddyP, 0);
+            SendValue(BuddyM, BuddyMasterOnWireless); // (ticking the one may have cleared the other)
+            PlaySound(WHAHWHAHMSG);
+            return;
+        }
+#endif
         if (p != 65535)
             BuddyPupilOnWireless = p;
         if (m != 65535)
             BuddyMasterOnWireless = m;
+        if (!BuddyMasterOnWireless)
+            BuddyState = BUDDY_OFF; // (17 Dec 2026) no master, no pupil flying: with the buddy switch held at Buddy or Nudge as Master was unticked this stood for good (ReadBuddySwitch reads
+                                    // it for a master only), and FixMotorChannel then left the throttle to the stick with the motor switch off
     }
     WirelessBuddy = BuddyPupilOnWireless || BuddyMasterOnWireless;
     if (WirelessBuddy)

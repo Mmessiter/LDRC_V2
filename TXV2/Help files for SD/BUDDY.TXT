@@ -59,5 +59,20 @@ by itself, almost at once.|
 To take it back at any time, use the buddy switch.|
 'Extra buddies!' (Pupil's screen): a second buddy is on the air.|
 Use one Pupil at a time.||
+A MODEL FLOWN BY ELRS:|
+The buddy works with an ELRS model as well.|
+The two transmitters still talk to each other by LDRC.|
+Only the Instructor's transmitter needs an ELRS module.|
+The Pupil's needs none: if one is fitted, it stays off|
+while 'Pupil (Buddy)' is on.|
+Set up both transmitters exactly as above.|
+On the Instructor's, in ELRS settings,|
+choose Updates a second: 333Hz Full.|
+The module and the buddy radio then take turns,|
+and neither disturbs the other.|
+The Pupil's front screen shows the packets a second|
+it hears from the Instructor's.|
+Before the first flight, do a range check|
+with the buddy switched on.||
 WIRED BUDDY:|
 There is no wired buddy: wireless is much simpler and better.|

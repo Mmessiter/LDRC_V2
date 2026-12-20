@@ -36,12 +36,14 @@ bool LoadCorrectModel(uint64_t ModelID)
         ++ModelNumber;
         ReadOneModel(ModelNumber);
 #ifdef ELRS_TEST
-        if (ElrsModel)
-            continue; // (3 Dec 2026) a memory set to ELRS is no LDRC model's - as the model match has it (ModelMatch.h): the PUPIL'S transmitter took such
-                      // a memory for the master's model, its module began a link of its own and LDRC's radio - the pupil's way to the master - fell
-                      // silent. Passed over; if no other memory holds the ID, "not found" as for any model the pupil does not know.
-#endif
+        if (ElrsModel != ElrsBuddyIsMarked(ModelID))
+            continue; // (3 Dec 2026) a memory set to ELRS is no LDRC model's, as the model match has it (ModelMatch.h). (17 Dec 2026) ... AND THE MASTER'S
+                      // ELRS MODEL IS AN ELRS MEMORY HERE: the master marks its id. (The pupil's module is left without power and line whatever
+                      // memory is in the board: ElrsCrsf.h ElrsWants.)
+        if (ElrsBuddyBare(ModelID) == ModelsMacUnionSaved.Val64)
+#else
         if ((ModelID == ModelsMacUnionSaved.Val64))
+#endif
         {
             ModelMatched = true; //  Found it!
             PlaySound(MMFOUND);  //  Play the sound
@@ -269,6 +271,10 @@ void GetPupilAck()
         {
             Decompress(RawDataIn, DataReceived.CompressedData, GetDecompressedBuddySize(DynamicPayloadSize)); // yes, decompress the data into RawDataIn array
             RearrangeTheBuddyChannels();                                                                      // Rearrange the channels
+#ifdef ELRS_TEST // (17 Dec 2026) which channels came: an ELRS model is flown only on channels that have (ElrsCrsf.h buddyWhole). Noted, nothing else
+            if (DynamicPayloadSize > 4) // (a two-byte answer is a mask alone: no channel came with it)
+                ElrsBuddyGot(DataReceived.ChannelBitMask);
+#endif
         }
     }
 }
@@ -289,6 +295,10 @@ void DoTheSpecialPacket()
 {
 
     SpecialPacketData.ModelID = ModelsMacUnionSaved.Val64; // Send the model ID so that pupil can check it
+#ifdef ELRS_TEST // (17 Dec 2026) ... marked as an ELRS model's: the pupil looks among its ELRS memories - and never is 0 sent (ElrsCrsf.h buddyMarked)
+    if (ElrsCarries())
+        SpecialPacketData.ModelID = ElrsBuddyMark(SpecialPacketData.ModelID);
+#endif
     GetCommandbytes(&SpecialPacketData.Command[0], &SpecialPacketData.Command[1]);
     ChannelSentLastTime = SpecialPacketData.Channel; // Use the old channel number because Buddy hasn't yet hopped
     --Index;
@@ -337,6 +347,11 @@ void GetCommandbytes(uint8_t *C, uint8_t *C1)
     {
         *C = 'N'; // Send M to indicate Master is ON
     }
+
+#ifdef ELRS_TEST // (17 Dec 2026) for an ELRS model the pupil is told who HAS the model, not where the switch stands: its channels may not be trusted just now (ElrsBuddyFresh)
+    if (CurrentBuddyState == MASTER_HAS_CONTROL && ElrsCarries())
+        *C = 'M';
+#endif
 
     if (BuddyHasAllSwitches)
     {
@@ -461,7 +476,13 @@ void ParseSpecialPacket()
         if (SpecialPacketData.ModelID != LastModelID)
         {                                            // if the model ID has changed, match it if we can
             LastModelID = SpecialPacketData.ModelID; // Save the model ID so we can know if it changed
+#ifdef ELRS_TEST // (17 Dec 2026) the master's model is an ELRS one (its id is marked): the memory in the board is right when it is an ELRS one with that id - and with no id sent the pilot's own choice stands
+            const bool marked = ElrsBuddyIsMarked(SpecialPacketData.ModelID);
+            const uint64_t bare = ElrsBuddyBare(SpecialPacketData.ModelID);
+            if (marked ? (bare && !(ElrsModel && bare == ModelsMacUnionSaved.Val64)) : (bare != ModelsMacUnionSaved.Val64))
+#else
             if (SpecialPacketData.ModelID != ModelsMacUnionSaved.Val64)
+#endif
             {                                                     // is it the currently loaded model?
                 if (!LoadCorrectModel(SpecialPacketData.ModelID)) // If not, try to load it
                 {
@@ -536,9 +557,9 @@ void GetSpecialPacket()
 /************************************************************************************************************/
 void GetBuddyData() // For Master only
 {
-#ifdef ELRS_TEST // ELRS, TEST BUILDS ONLY: no wireless buddy for a model set to ELRS yet. The pupil is asked by LDRC's radio, which is silent for such
-                 // a model: its channels would be nothing at all, for good. The master's own sticks keep the model (ElrsCrsf.h)
-    if (ElrsCarries())
+#ifdef ELRS_TEST // (17 Dec 2026) for a model set to ELRS the driver itself asks the pupil on LDRC's radio (ElrsCrsf.h ElrsBuddyAsk), and the pupil's
+                 // channels are taken only while they are trusted - else the master's own sticks keep the model, at once
+    if (ElrsCarries() && !ElrsBuddyFresh())
         return;
 #endif
     if (BuddyMasterOnWireless)
@@ -551,8 +572,27 @@ void DoWirelessBuddyListen()
     FixMotorChannel();
     ShowServoPos();
     GetSpecialPacket(); // Get the special packet and send our control data in the ask payload
+#ifdef ELRS_TEST // (17 Dec 2026) a transmitter made a pupil while its ELRS link was on: the link is ended here, on the ground (the door is ElrsLink, which only SendData asked)
+    if (ElrsCarries()) // (on a pupil: only while such a link is still on. Else this pass is as it always was)
+        ElrsLink();
+    else
+        ElrsPupilTitle(); // (18 Dec 2026: "NO ELRS MODULE" left red over a pupil's front page - put back)
+#endif
 }
 
+//*************************************************************************************************************************
+// (18 Dec 2026) A TRANSMITTER MADE A PUPIL ON THE BUDDY PAGE did not find its master until it was switched off and on (his bench of TEST 70, Red: made a pupil
+// at 09.43.26, "Master missing"; restarted 09.48.50, "Master found!" - and he knew it of LDRC's buddy of old). Between the page's OK and the front page LDRC's
+// own sending had run for a pupil (the pipe tried turn about, BoundFlag set), on a radio set for a model. Setup begins a pupil from a radio just configured and
+// these flags down: so does this, once, before the first listening (WasBuddyPupilOnWireless: not yet listened since it was made a pupil).
+FLASHMEM __attribute__((noinline)) void PupilBegins()
+{
+    ConfigureRadio();
+    ModelMatched = false;
+    BoundFlag = false;
+    Connected = false;
+    DontChangePipeAddress = false;
+}
 //*************************************************************************************************************************
 void StartBuddyListen()
 {

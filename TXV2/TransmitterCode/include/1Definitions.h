@@ -28,7 +28,7 @@
 #define TXVERSION_MAJOR 2                  // first three *must* match RX but _EXTRA can be different
 #define TXVERSION_MINOR 5
 #define TXVERSION_MINIMUS 6
-#define TXVERSION_EXTRA "B219 17/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
+#define TXVERSION_EXTRA "B220 20/12/26" // V1B (the 5-inch screen): B1 = the first build that can be updated through the screen
 
 // *************************************************************************************
 //          DEBUG OPTIONS (Uncomment any of these for that bit of debug info)          *
@@ -1350,6 +1350,18 @@ void ElrsAmsPoll();      // (AMS for ELRS models: ElrsCrsf.h) the look that load
 uint8_t ElrsStampNumber();    // (x19) for the stamp of a model that is flying (FlightGuard.h): the link's model number plus one, 0 with no ELRS link
 extern uint8_t FlightRestartElrsId; // ... and as the stamp said it, at a restart in flight
 bool ElrsCarries();     // the module is this model's link just now, and LDRC's radio says nothing
+bool ElrsBuddyFresh();  // ... but asks the wireless buddy's pupil - and the pupil's channels are trusted enough to be flown
+void ElrsBuddyGot(uint16_t mask); // ... these of the pupil's channels have just come
+void ConvertBuddyPipeTo64BITS(); // (main.cpp: the pupil's listening address from the address of the transmitter that last sent it a model)
+void PupilBegins();     // (BuddyWireless.h: a transmitter made a pupil on the Buddy page begins as setup has it)
+void ElrsPupilTitle();  // ... a warning's red title of this driver's is put back on a pupil's front page (18 Dec 2026)
+bool ElrsMayBePupil();  // ... may this transmitter be made a pupil now? (not while its own ELRS model may fly)
+void GetBuddyData();
+bool BuddyRadioBusy = false; // a model file is being sent or received on LDRC's radio: an ELRS model's pupil is not asked meanwhile
+struct BuddyRadioHeld { bool was; BuddyRadioHeld() : was(BuddyRadioBusy) { BuddyRadioBusy = true; } ~BuddyRadioHeld() { BuddyRadioBusy = was; } };
+uint64_t ElrsBuddyMark(uint64_t savedId);    // the model id the pupil is sent for a model set to ELRS: marked, never 0 ...
+bool ElrsBuddyIsMarked(uint64_t sentId);     // ... is it such a one? ...
+uint64_t ElrsBuddyBare(uint64_t sentId);     // ... and the stored id in it (0: the memory has none)
 bool ElrsLowPowerShown(); // (x16) the front page's red box says "POWER 25mW": the safety is off on a range-check power
 bool ElrsFlies();       // ... and a wait may fly the model through it (not before setup() is over)
 bool ElrsModelThere(); // ... and a model is on the module's link now (connected: heard, or silent and not yet given up)

@@ -241,7 +241,10 @@ void ClearMostParameters()
     {
         PreviousBuffer[i] = 0;
         SendBuffer[i] = 0;
-        BuddyBuffer[i] = 0;
+#ifdef ELRS_TEST // (17 Dec 2026, the review) not under an ELRS link: the pupil may be flying the model this moment (telemetry lost is not the model lost), and zeros were flown as its sticks
+        if (!ElrsCarries())
+#endif
+            BuddyBuffer[i] = 0;
         ShownBuffer[i] = 0;
         RawDataBuffer[i] = 0;
         LastBuffer[i] = 0;
@@ -1305,6 +1308,10 @@ void ConvertBuddyPipeTo64BITS()
 
 void WarnUserIfBuddyBoxIsOn() // This function warns the user if the buddy box is on
 {
+#ifdef ELRS_TEST // (17 Dec 2026, the review) a restart IN FLIGHT of an ELRS model: the module gets its sticks when setup is over - not five and a half seconds later for this
+    if (FlightRestart && FlightRestartElrsId)
+        return;
+#endif
     if (BuddyPupilOnWireless)
     {
         DelayWithDog(4000);
@@ -1569,6 +1576,22 @@ void RationaliseBuddy()
     {
         FHSS_data::PaceMaker = PACEMAKER_BUDDY;
         LinkRatesToBanks = true;
+    }
+}
+/*********************************************************************************************************************************/
+// (19 Dec 2026, Malcolm: "Buddy reported 0 packets per second ... it'd be nice to know the rate between TXs") A PUPIL'S FIGURE IS THE MASTER'S ASKS IT HEARD:
+// GetSpecialPacket (BuddyWireless.h) counts them and writes the figure once a second - and GetFrameRate, a pupil's light never being green, wrote 0 over it every
+// second. So a pupil comes here in its place: the figure left as counted while the master is there; 0 once it is "Master missing". No average: that is the model's
+// link, and a pupil has none. (In flash: nothing in here is in a hurry.)
+FLASHMEM __attribute__((noinline)) void PupilFrameRate()
+{
+    if (MasterIsAlive != 1)
+        PacketsPerSecond = 0;
+    RecentGoodPacketsCount = 0;
+    if (CurrentView == FRONTVIEW)
+    {
+        char pps[] = "pps";
+        SendValue(pps, PacketsPerSecond);
     }
 }
 /*********************************************************************************************************************************/
@@ -5811,7 +5834,11 @@ void GotoFrontView()
     ShowAMS();
     UpdateTrimView();
     if (BuddyPupilOnWireless)
+    {
+        if (!WasBuddyPupilOnWireless)
+            PupilBegins(); // (18 Dec 2026) MADE A PUPIL ON THE BUDDY PAGE: the radio and the link's flags as setup leaves them for a pupil
         StartBuddyListen();
+    }
     CurrentView = FRONTVIEW;
     First_RPM_Data = true;
     RestoreBrightness();
@@ -6615,7 +6642,10 @@ void FASTRUN ManageTransmitter()
         {
             ZeroDataScreen(); // this will clear the long gaps that might occur while binding.
         }
-        GetFrameRate();       // Get the frame rate
+        if (BuddyPupilOnWireless)
+            PupilFrameRate(); // (19 Dec 2026) a pupil's figure is its master's asks: see there
+        else
+            GetFrameRate(); // Get the frame rate
         CheckScreenTime();    // Check if screen needs to be turned off
         CheckBatteryStates(); // Check battery states
         SafetyOffWarningTick(); // B192: a fresh connection with the safety off - said and shown until it goes on

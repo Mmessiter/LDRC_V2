@@ -1773,6 +1773,106 @@ inline bool ldrcHolds(bool held, bool connected, bool safetyDefined, bool safety
 // x11 (the review's B1 + O1): ... AND NOT BEGUN WHILE AN LDRC MODEL IS CONNECTED AND MAY FLY (ldrcFlies: the driver's ElrsLdrcFlies) - a
 // model set to ELRS in memory for a tenth of a second (the Models page's wheel resting on its row) took LDRC's radio from it.
 inline bool linkMayChange(bool wantOn, bool isOn, bool settled, bool mayFly, bool ldrcFlies) { return wantOn != isOn && settled && (wantOn ? !ldrcFlies : !mayFly); }
+// THE WIRELESS BUDDY FOR A MODEL SET TO ELRS (17 Dec 2026): the two transmitters talk on LDRC's radio as they always have - the master asks,
+// the pupil's acknowledgement carries the pupil's channels - and the model is flown through the master's module.
+//  - WHEN TO ASK: at the buddy pace while the pupil answers (paceMs: LDRC's PACEMAKER_BUDDY); every BUDDY_SEEK_MS while it does not
+//    (an ask that gets no answer waits for its retry: not 250 times a second).
+//  - WHOSE STICKS: the module's frames are the timer's and go on whatever the pupil's radio does, so the pupil's channels are flown only
+//    while they are TRUSTED: the last answer younger than BUDDY_STALE_MS, and the run of answers it ends at least BUDDY_BACK_MS long -
+//    two radios side by side may lose answers in bursts, and control must not flutter between two pilots. A run is broken by a gap of
+//    BUDDY_STALE_MS between two answers; it is counted where the answers come (the ask), in loop() and in every wait alike.
+constexpr uint32_t BUDDY_SEEK_MS = 100;
+constexpr uint32_t BUDDY_STALE_MS = 150;
+constexpr uint32_t BUDDY_BACK_MS = 500;
+//  - ... AND AN ANSWER IS NOT YET A CHANNEL (the review, 17 Dec 2026): an acknowledgement may come empty. So: every channel the pupil flies has
+//    come in this run of answers (none is flown that was never received), and the last answer with channels in it is younger than
+//    BUDDY_DATA_MS (the pupil sends each of its channels afresh at least every 150 ms, moved or not).
+constexpr uint32_t BUDDY_DATA_MS = 300;
+constexpr uint32_t BUDDY_QUICK_MS = 1000; // (asked at the buddy pace for this long behind its last answer: a pupil just lost is looked for quickly)
+inline bool buddyAnswers(uint32_t heardMs, uint32_t nowMs) { return heardMs != 0 && (uint32_t)(nowMs - heardMs) < BUDDY_QUICK_MS; }
+inline bool buddyWhole(uint16_t seen, uint16_t controlled, uint32_t dataMs, uint32_t nowMs) { return (controlled & ~seen) == 0 && dataMs != 0 && (uint32_t)(nowMs - dataMs) < BUDDY_DATA_MS; }
+inline bool buddyAskDue(bool pupilAnswers, uint32_t sinceAskMs, uint32_t paceMs) { return sinceAskMs >= (pupilAnswers ? paceMs : BUDDY_SEEK_MS); }
+// heardMs: when the pupil last answered (0: not in this link); runMs: when the run of answers that one belongs to began
+inline bool buddyRunBroken(uint32_t heardMs, uint32_t answerMs) { return heardMs == 0 || (uint32_t)(answerMs - heardMs) >= BUDDY_STALE_MS; }
+inline bool buddyTrusted(uint32_t runMs, uint32_t heardMs, uint32_t nowMs) { return heardMs != 0 && (uint32_t)(nowMs - heardMs) < BUDDY_STALE_MS && (uint32_t)(heardMs - runMs) >= BUDDY_BACK_MS; }
+//  - TAKING TURNS (19 Dec 2026; Malcolm's idea, as LDRC's own radio does with its receiver). Two 2.4 GHz radios in one case: asked at any moment, the
+//    pupil's radio cost the module link quality (lowest 31 % on the bench of 18 Dec). MEASURED on the simulator on 19 Dec (TEST 74 and 75, the measuring
+//    instrument in the driver; 333 Hz, the timer's period 3003 us, six rounds, all alike), by where in the timer's period the ask is DECIDED:
+//      2750 us .. 250 us: the module's link quality 82-87 (not asked: 91-94) - the worst;  1750 .. 2250 us: 86-91;
+//       250 .. 1500 us: the module unharmed, but only 79 % of the asks answered (the module's packet is on the air: it harms the pupil's answer);
+//      2250 .. 2750 us: the module as good as not asked (91-93) AND 93-98 % answered, the ask at its shortest (1.2 ms).
+//    So, WHILE THE MODULE'S PACKET INTERVAL IS THAT OF 333 Hz (its own word, the pacer's intervalUs - not the period loaded, which a correction of the
+//    pacer moves for a few frames; no other packet rate has been measured: there the pupil is asked as ever), an ask that is due waits for
+//    TURNS_FROM_US..TURNS_TO_US behind the timer's tick (the upper edge kept clear of the worst place) - and for TURNS_PACE_MS behind the last ask, so
+//    that it is EVERY SECOND PERIOD, 6 ms, as it was measured (the review, 19 Dec: at the buddy pace of 4 whole milliseconds the very next period's
+//    place, 3 ms on, was taken about half the time). It never waits longer than TURNS_LATEST_MS behind the last ask: a pass that came late, a timer
+//    that does not tick - the pupil is asked all the same.
+//    AND THE PUPIL IS TOLD TO BE PATIENT: it leaves for its recovery channel when no ask has come for the time the master's packet names
+//    (BuddyWireless.h GetSpecialPacket: MasterPaceMaker - 4 or 5 ms, and at 6 ms every second ask found it gone: TEST 74, half unanswered). An ask
+//    made in its turn names TURNS_PATIENCE_MS: longer than TURNS_LATEST_MS and a late pass. The pupil's firmware is as it was.
+constexpr uint32_t TURNS_PERIOD_MIN_US = 2900, TURNS_PERIOD_MAX_US = 3100; // (333 Hz: 3003 us)
+constexpr uint32_t TURNS_PACE_MS = 5; // (whole milliseconds: 4.0 to 5.0 ms of real time at the least - past the next period's place, before the one after)
+constexpr uint32_t TURNS_FROM_US = 2250, TURNS_TO_US = 2700;
+constexpr uint32_t TURNS_LATEST_MS = 9;
+constexpr uint8_t TURNS_PATIENCE_MS = 12;
+inline bool buddyTurns(uint32_t periodUs) { return periodUs >= TURNS_PERIOD_MIN_US && periodUs <= TURNS_PERIOD_MAX_US; }
+inline bool buddyTurnNow(uint32_t phaseUs, uint32_t sinceAskMs) { return (phaseUs >= TURNS_FROM_US && phaseUs < TURNS_TO_US && sinceAskMs >= TURNS_PACE_MS) || sinceAskMs >= TURNS_LATEST_MS; }
+inline uint8_t buddyPatience(bool turns, uint8_t paceMs) { return turns ? TURNS_PATIENCE_MS : paceMs; } // (what the ask's packet names: the pace as ever, where no turns are taken)
+// THE LOOK FOR AN LDRC MODEL UNDER A MEMORY SET TO ELRS (20 Dec 2026; Malcolm: "If the transmitter is switched on with an ELRS model loaded, and then a
+// model that uses LDRC is turned on, the transmitter should find it, connect to it and turn off ELRS"). While no ELRS model has the module's link and
+// nothing can be flying, LDRC's radio asks "is one of my receivers there?" with EMPTY packets - two bytes, no channel, no parameter: no receiver can take
+// a stick position from one - on the transmitter's OWN pipe only. The driver's part is ElrsLookPoll; this is when a packet goes:
+//  - every LOOK_SEEK_MS while nothing answers (one of the three recovery channels each time, turn about: a receiver that waits is met within a few of them);
+//  - every LOOK_PACE_MS once one has answered, for the few answers its ID takes (each half twice the same: four) - as few empty packets as that;
+//  - TAKING TURNS with the module's radio where that is measured (333 Hz: buddyTurns, the place TURNS_FROM_US..TURNS_TO_US behind the timer's tick), and
+//    never later than LOOK_LATE_MS behind its time;
+//  - (the review, 20 Dec 2026: S1) A RECEIVER THAT ANSWERS AND GIVES NO WHOLE ID IS NOT KEPT ALIVE. Every packet it takes, empty or not, holds off its
+//    failsafe, and a receiver sends its ID at the beginning of a connection only (RXV2: in its first 200 answers, begun again behind 500 ms without
+//    one - Radio.h; V1: in its first 20, begun again by its failsafe, 1.5 s). So: no whole ID within LOOK_ID_ANSWERS answered packets, or within
+//    LOOK_ID_MS of the first answer - the look goes SILENT for LOOK_REST_MS. The receiver fails safe as if the transmitter were off, and its ID begins
+//    again for the next round. LOOK_ROUNDS such rounds with no ID between them: not asked again (as an ID no memory holds).
+//      LOOK_ID_ANSWERS 24: a whole ID takes 4 answers (each half twice the same); 24 is six times that, more than all of a V1 receiver's 20 (it has
+//        none left to give), an eighth of RXV2's 200 - and at LOOK_PACE_MS it holds a receiver's failsafe off for some 0.12 s more than switching the
+//        transmitter off would.
+//      LOOK_ID_MS 600: for the receiver whose answers are too few to count to 24 (the edge of its range): with the rest, at most 0.6 s in every 4.6 s
+//        are spent on it, and every rest is long enough for its failsafe.
+//      LOOK_REST_MS 4000: longer than RXV2's failsafe (3000 ms without a packet, Output.h) AND its 500 ms on top (3500), with half a second to
+//        spare; V1's failsafe is 1500 ms.
+//      LOOK_ROUNDS 3: one round is the usual case (a receiver that was connected a moment ago: silent, failed safe, found in the second);
+//        three with no ID is a receiver that will not give one.
+//  - the halves of an ID are of ONE receiver, heard now: they are forgotten when the look takes the radio, when it lets it go, and with every round.
+//  - (the re-review, 20 Dec 2026: M1) A ROUND IS A ROUND HOWEVER IT ENDS. The look that has had an answer and is stopped - a page away, the safety off, a
+//    wait, anything but a find - has ended a round: counted, and the rest owed FROM THE LAST PACKET THE RECEIVER TOOK. (Stopped and let go again every
+//    tenth of a second, a receiver with no ID was kept alive for a minute and never given up.)
+//  - NO WAIT AT A LINK'S BEGINNING (TEST 81 had one: 15 s in which only the module searched, against a restart in the air with the safety on and an
+//    ELRS glider out of hearing). Taken out again, Malcolm, 20 Dec 2026: "15 seconds is too long", and "a restart in the air will never have safety
+//    on". So the look begins LOOK_SEEK_MS behind the link, as in TEST 80: with both models on at switch-on LDRC wins, and he accepts that.
+constexpr uint32_t LOOK_SEEK_MS = 20, LOOK_PACE_MS = 5, LOOK_LATE_MS = 4, LOOK_FOUND_MS = 60000;
+constexpr uint32_t LOOK_ID_ANSWERS = 24, LOOK_ID_MS = 600, LOOK_REST_MS = 4000, LOOK_ROUNDS = 3;
+constexpr uint32_t LOOK_RX_FAILSAFE_MS = 3000, LOOK_RX_ID_AGAIN_MS = 500, LOOK_RX_ID_NEEDS = 4, LOOK_V1_ID_ANSWERS = 20, LOOK_RXV2_ID_ANSWERS = 200; // (the receivers' own, read 20 Dec 2026)
+static_assert(LOOK_REST_MS > LOOK_RX_FAILSAFE_MS + LOOK_RX_ID_AGAIN_MS, "the look's rest must outlast a receiver's failsafe and the gap that begins its ID again");
+static_assert(LOOK_ID_ANSWERS >= 4 * LOOK_RX_ID_NEEDS && LOOK_ID_ANSWERS >= LOOK_V1_ID_ANSWERS && LOOK_ID_ANSWERS < LOOK_RXV2_ID_ANSWERS, "the look's count of answers for an ID");
+static_assert(LOOK_ID_MS >= LOOK_ID_ANSWERS * (LOOK_PACE_MS + LOOK_LATE_MS) && LOOK_ID_MS < LOOK_RX_FAILSAFE_MS, "the look's time for an ID");
+inline bool lookDue(bool answers, bool turns, uint32_t phaseUs, uint32_t sinceMs)
+{
+    const uint32_t pace = answers ? LOOK_PACE_MS : LOOK_SEEK_MS;
+    if (sinceMs < pace)
+        return false;
+    return !turns || (phaseUs >= TURNS_FROM_US && phaseUs < TURNS_TO_US) || sinceMs >= pace + LOOK_LATE_MS;
+}
+inline bool lookForgets(uint32_t sinceFoundMs) { return sinceFoundMs >= LOOK_FOUND_MS; } // (the found model's "connected" line is owed no longer)
+inline bool lookIdLate(uint32_t answers, uint32_t sinceFirstMs) { return answers >= LOOK_ID_ANSWERS || sinceFirstMs >= LOOK_ID_MS; }
+inline bool lookRested(uint32_t sinceMs) { return sinceMs >= LOOK_REST_MS; }
+inline bool lookGivesUp(uint32_t rounds) { return rounds >= LOOK_ROUNDS; }
+// THE MODEL THE PUPIL IS TOLD OF. The id alone does not say which kind of memory is meant, and a pupil must not load an LDRC memory for an ELRS
+// model nor the other way about (they may share an id: one copied from the other). So the master MARKS it: the id's seventh byte, always 0 in a
+// stored id (a receiver's id has six bytes; the eighth is a paired dongle's mark). A pupil that knows the mark looks among its ELRS memories; one on
+// older firmware finds nothing, says so once, and keeps the model it has. AN ELRS MEMORY WITH NO ID (0) is sent as the mark alone: "ELRS,
+// no id" - the pupil keeps the model its pilot chose (0 itself is what every "Not in use" memory has: it was once loaded, and saved).
+constexpr uint64_t BUDDY_ID_BYTE7 = 0x00FF000000000000ULL, BUDDY_ELRS_MARK = 0x00E1000000000000ULL;
+inline uint64_t buddyMarked(uint64_t savedId) { return (savedId & ~BUDDY_ID_BYTE7) | BUDDY_ELRS_MARK; }
+inline bool buddyIsMarked(uint64_t sentId) { return (sentId & BUDDY_ID_BYTE7) == BUDDY_ELRS_MARK; }
+inline uint64_t buddyBare(uint64_t sentId) { return buddyIsMarked(sentId) ? (sentId & ~BUDDY_ID_BYTE7) : sentId; }
 // When loop() has been away from the module's line this long (another mode, a long wait), what the line then holds is
 // old: it is thrown away, not read as news.
 constexpr uint32_t LINE_STALE_MS = 250;
@@ -2029,6 +2129,41 @@ __attribute__((noinline)) FLASHMEM static uint16_t ElrsPowerTopMw(const ElrsCrsf
     return top;
 }
 static bool ElrsOn = false;      // the module is this model's link: this driver runs, and LDRC's radio says nothing
+// (17 Dec 2026) THE PUPIL OF A WIRELESS BUDDY, asked on LDRC's radio for a model set to ELRS (ElrsBuddyAsk, ElrsBuddyFresh below)
+static uint32_t ElrsBuddyAskMs = 0, ElrsBuddyHeardMs = 0, ElrsBuddyRunMs = 0; // when the pupil was last asked; when it last answered (0: not in this link); when that run of answers began
+static uint32_t ElrsBuddyDataMs = 0, ElrsBuddyFull = 0, ElrsBuddyGapMs = 0, ElrsBuddySaidMs = 0; // when an answer last had channels in it; how many had; the longest time between two such within a run; when the log last had its line
+static uint16_t ElrsBuddyGotMask = 0, ElrsBuddySeen = 0;                     // the channels in the answer in hand; those that have come in this run of answers
+static bool ElrsBuddySet = false;   // LDRC's radio is turned to the pupil, and the asking goes on
+static bool ElrsBuddyRadio = false; // ... it WAS turned to the pupil in this link: put back when the link ends (ElrsEnd)
+static uint32_t ElrsBuddyAsks = 0, ElrsBuddyAnswers = 0, ElrsBuddyLost = 0; // (the log's figures: asks, answers, and how often the pupil's sticks were let go for want of answers)
+static volatile uint32_t ElrsTickUs = 0; // (19 Dec 2026, taking turns) the instant of the timer's last tick, by micros() (ElrsSendIsr's first line): an ask's place in the period is counted from it
+#ifdef ELRS_TURNS_MEASURE
+// (18 Dec 2026) THE TURNS' MEASURE - AN INSTRUMENT, only in a build made with -DELRS_TURNS_MEASURE (no release, no test package has it). The bench of
+// 18 Dec: with the pupil asked on LDRC's radio the module's link quality fell (lowest 31 %): two 2.4 GHz radios in one case. Malcolm's idea: TAKE TURNS -
+// ask the pupil only while the module's radio is quiet. Where in the timer's period the module sends is not known: so it is measured. ON THE GROUND ONLY,
+// the model heard, a cycle of 14 segments of 20 s: 0 the pupil not asked; 1 asked as ever; 2..13 asked only in one twelfth of the period (counted from the
+// timer's tick). The log has one line a segment with the module's own link figures in it (ElrsTurnsLook, ElrsTurnsLine below).
+static constexpr uint8_t ELRS_TURNS_BINS = 12, ELRS_TURNS_SEGS = ELRS_TURNS_BINS + 2;
+static constexpr uint8_t ELRS_TURNS_PACE_MS = 10; // (19 Dec 2026) what a phase's ask tells the pupil to wait for the next one: three periods at 333 Hz and a millisecond
+static constexpr uint32_t ELRS_TURNS_SEG_MS = 20000, ELRS_TURNS_SETTLE_MS = 3000, ELRS_TURNS_SKIP_MS = 2000, ELRS_TURNS_GAP_MS = 1000;
+struct ElrsTurnsBook
+{
+    bool runs, held, turn;           // the cycle runs; its conditions hold (since heldMs); ElrsTurnsLook is asking (ElrsBuddyAsk: this call is the measure's own)
+    uint8_t seg;                     // 0 quiet, 1 as now, 2.. the phases
+    uint32_t heldMs, lookMs, segMs;  // (lookMs: the last look - a break in the looks begins the cycle afresh)
+    uint16_t nStats;                 // the module's link-statistics frames seen (ElrsTelem.nStats)
+    uint32_t phase;                  // ... and where in the timer's period that ask was decided, in microseconds
+    uint32_t asks, answers, full, phaseSum, tookSum;
+    uint32_t looks;                  // the looks of this segment: how far apart the passes of the link come (a twelfth of the period is 250 us)
+    uint32_t n, upSum, downSum;      // the link figures of this segment, its first ELRS_TURNS_SKIP_MS left out
+    int32_t rssiSum;
+    uint8_t upMin, downMin;
+};
+static ElrsTurnsBook ElrsTurns = {};
+#endif
+// A PUPIL'S TRANSMITTER DOES NOT WANT ITS MODULE. The pupil's memory of the heli is set to ELRS as the master's is, with the same
+// binding phrase: its module must never be powered or begun beside the master's. The transmitters talk on LDRC's radio.
+static inline bool ElrsWants() { return ElrsModel && !BuddyPupilOnWireless; }
 static bool ElrsLowSaid = false, ElrsLowShown = false; // (x16) the low-power warning: its sound has been made; the front page's red box has it
 static uint16_t ElrsWeakLooks = 0;                     // (x17) the range walk: for how many seconds running the link has been found weak
 static bool ElrsKeptWord = false; // (x13) "ELRS link kept" was written into the front page's box
@@ -2197,6 +2332,12 @@ static const uint8_t ELRS_PICK_NUMBER = 100;      // the picker is open for the 
 // box that waits; on the ground, the safety on, no model connected; written and read back by the one road a change has. The front page says that it is on.
 static const uint8_t ELRS_PICK_WIFI_END = 102;    // ... "End the WiFi?"
 static const uint8_t ELRS_PICK_WIFI = 101;        // the picker's page is open for this question (no wheel: the warning's words in its place)
+// "SET IT NOW?" AT THE WRONG MODEL NUMBER (18 Dec 2026, Malcolm: "a newcomer would not know this"): one common cause is the module's own "Only this number"
+// (Model Match) Off for this model while the receiver obeys this number alone. With "Wrong model number" standing on the front page, on the ground, and
+// the module's word on that row PROVEN to be this number's and "Off": the question, once for each hearing of a model (and again behind a change of the
+// number), on the picker's page - nothing waits in it. OK begins the row's own change to "On" (in the picker's OK, where every change of a row begins - no second place); Cancel is the front page again, the warning as it was.
+static const uint8_t ELRS_PICK_MATCH = 103;       // ... the picker's page is open for "Wrong model number: switch 'Only this number' On?"
+static uint32_t ElrsMatchAsked = 0;               // the hearing (ElrsConnects) the question was put up for (0: none)
 static const uint32_t ELRS_WIFI_ANSWER_MS = 700;  // the module's moment to answer, before the same is asked again (ELRS_CHANGE_READS askings in all)
 static const uint32_t ELRS_WIFI_START_MS = 3000;  // its WiFi starting: its line may fall silent, a last link-statistics frame may come - neither says that it is over
 static const uint32_t ELRS_WIFI_GONE_MS = 2000;   // silent for longer than this later on: it has restarted or lost its power (shorter: a busy moment of its WiFi)
@@ -2213,6 +2354,7 @@ FLASHMEM static void ElrsWifiForget();
 FLASHMEM static bool ElrsWifiSecond();
 FLASHMEM static void ElrsWifiLook(uint32_t now);
 FLASHMEM static void ElrsWifiPageLook();
+FLASHMEM static void ElrsMatchLook(); // (18 Dec 2026: the question at the wrong model number - below, with the picker)
 FLASHMEM bool ElrsWifiStands() { return ElrsWifiOn; }
 FLASHMEM static bool ElrsWifiStill();
 FLASHMEM static void ElrsWifiAir(uint32_t now);
@@ -2287,6 +2429,7 @@ static bool ElrsSafetyFlies()
         ElrsAirSeen = false;
     return ElrsAirSeen;
 }
+FLASHMEM static void ElrsBuddySay(uint32_t now);
 static bool ElrsMayFly()
 {
     if (SafetyIsDefined())
@@ -2341,7 +2484,7 @@ static bool ElrsLdrcFlies()
     return ElrsLdrcHeld;
 }
 bool ElrsLowPowerShown() { return ElrsLowShown; } // (x16: Telemetry.h - neither the ESC temperature's line nor the battery check's hide writes over the red box)
-bool ElrsCarries() { return ElrsOn || (ElrsModel && !ElrsLdrcFlies()); }
+bool ElrsCarries() { return ElrsOn || (ElrsWants() && !ElrsLdrcFlies()); } // (not on a pupil's transmitter: there LDRC's radio is the buddy's, as ever)
 // A WAIT MAY FLY THE MODEL (DelayWithDog, a question box's loop: the sticks read and sent through it) - but not before setup()
 // is over: the switches have not been read and the sticks' converter is not started (ElrsLink says the rest).
 static bool ElrsSetupDone = false;
@@ -2740,8 +2883,8 @@ FLASHMEM void ElrsPowerEarly()
     {
         ElrsKeptAtStart = false;
         ElrsPowered = true; // (IT HAS ITS POWER: the hook gave it - whichever of the two follows)
-        char l[150];
-        if (ElrsModel && !held && !ldrcWasFlying)
+        char l[190];
+        if (ElrsWants() && !held && !ldrcWasFlying)
         {
             pinMode(ElrsLinePin, INPUT_PULLDOWN); // (the wire's rest, as ElrsPowerOn sets it)
             ElrsPowerOnMs = millis();
@@ -2750,13 +2893,13 @@ FLASHMEM void ElrsPowerEarly()
         else
         {
             ElrsLineOff();
-            snprintf(l, sizeof(l), PSTR("ELRS: module power OFF (%lu.%lu ms into the start pin 10 was high again, through the restart - but the model in memory is not an ELRS one)"), (unsigned long)(ElrsHookUs / 1000), (unsigned long)(ElrsHookUs % 1000 / 100));
-            if (ElrsModel) // (... or it is, and BARRED: stage 2.1's review)
+            snprintf(l, sizeof(l), PSTR("ELRS: module power OFF (%lu.%lu ms into the start pin 10 was high again, through the restart - but the model in memory is not an ELRS one, or this is a buddy pupil)"), (unsigned long)(ElrsHookUs / 1000), (unsigned long)(ElrsHookUs % 1000 / 100));
+            if (ElrsWants()) // (... or it is, and BARRED: stage 2.1's review)
                 snprintf(l, sizeof(l), PSTR("ELRS: module power OFF (%lu.%lu ms into the start pin 10 was high again, through the restart - but BARRED: no line until a power-on)"), (unsigned long)(ElrsHookUs / 1000), (unsigned long)(ElrsHookUs % 1000 / 100));
         }
         ElrsSay(l);
     }
-    if (ElrsModel && !ElrsPowered && !ldrcWasFlying)
+    if (ElrsWants() && !ElrsPowered && !ldrcWasFlying) // (not a pupil's)
         ElrsPowerOn();
 }
 
@@ -2764,6 +2907,7 @@ FLASHMEM void ElrsPowerEarly()
 // never waits (a frame that would not fit the serial buffer whole is skipped and counted, not queued).
 FASTRUN void ElrsSendIsr()
 {
+    ElrsTickUs = micros(); // (19 Dec 2026, taking turns) when this tick came: the pupil is asked at its own place in the period (ElrsBuddyAsk)
     const uint32_t p = ElrsPacer.nextPeriodUs();
     if (p != ElrsLoadedUs)
     {
@@ -3118,11 +3262,24 @@ __attribute__((noinline)) FLASHMEM static void ElrsBegin() // (x12: noinline - b
 
 // ... and LDRC's radio again: no more frames, the line let go (a module with its power off must not be fed through its
 // signal pin), the module's power off where pin 10 works its switch, and the ELRS model's connection ended.
+static void ElrsLookOver(); // (20 Dec 2026: below, with the look for an LDRC model)
 __attribute__((noinline)) FLASHMEM static void ElrsEnd() // (x12: noinline, as ElrsBegin)
 {
     ElrsHearEnd(); // (2.1a: a hearing that the link's end ends is closed - its one line for the bench is said with the driver's next line)
     ElrsLineOff(); // (stage 2.0: the timer stopped, the line let go, the power off - its own lines, in the routine a check's ending shares)
     ElrsOn = false;
+    ElrsBuddySet = false;
+    ElrsBuddyHeardMs = 0;
+    if (ElrsBuddyRadio)
+    {   // LDRC's RADIO WAS TURNED TO THE PUPIL (2 Mbit/s, the pupil's pipe): put back as the transmitter set it at its start - LDRC's own
+        // connecting sets the pipe and the channel, never the data rate, and an LDRC model chosen next could not connect. NOT when this
+        // transmitter has just been made a PUPIL itself: its radio is listening for its master already (StartBuddyListen).
+        ElrsBuddyRadio = false;
+        if (!BuddyPupilOnWireless)
+            ConfigureRadio();
+        ElrsBuddySay(millis());
+    }
+    ElrsLookOver(); // (20 Dec 2026: LDRC's radio back on the default pipe, should the look still have it - LDRC's own search begins there)
     noInterrupts();
     ElrsCopyMs = 0;
     ElrsOtherLen = 0;
@@ -3159,6 +3316,8 @@ __attribute__((noinline)) FLASHMEM static void ElrsEnd() // (x12: noinline, as E
         {
             SendText((char *)"Connected", na);
             ElrsTitleBack(); // (x18b)
+            ElrsTitleOurs = 1; // (18 Dec 2026) ... and once more a second later (ElrsTitleLook): this one may fall into the front page's own loading - a transmitter
+                               // made a pupil on the Buddy page comes here as the front page is put up, and "NO ELRS MODULE" stood on, red, over a pupil
         }
     }
     ElrsMismatchLooks = 0; // (x21)
@@ -3944,6 +4103,7 @@ __attribute__((noinline)) FLASHMEM static void ElrsNewNumber()
         ElrsChangeResult = 2;
     }
     ElrsListWanted = true;
+    ElrsMatchAsked = 0; // (18 Dec 2026: the question at a wrong number was asked of the old number - of this one it may be asked once more)
     LastConnectionQuality = 0xFFFF; // (the front page writes its word afresh)
     char line[150];
     snprintf(line, sizeof(line), PSTR("ELRS: MODEL NUMBER %u - the module is told, and its settings for that number are read (until then the throttle rule has no word)"), (unsigned)ElrsLinkId);
@@ -4677,12 +4837,267 @@ FLASHMEM __attribute__((noinline)) static void ElrsAmsLookToBegin(uint32_t now)
     ElrsAmsSecond(); // (its words at once)
 }
 // THE SEARCH'S LOOK, every pass of the main loop (ManageTransmitter) - and only there
+// ---- THE LOOK FOR AN LDRC MODEL (20 Dec 2026; the rule and its times: ElrsCrsf::lookDue, above) ------------------------------------------------------
+// WHEN (ElrsLookMay): the module has the link of the memory in the board (ElrsAmsMay: the automatic choice on, the front page, the normal mode, no pupil's
+// transmitter, NOT WHILE IT MAY FLY - ElrsMayFly, the door's own test: the safety on and the motor switch off and the ground stood, or with no safety switch
+// the motor switch off) AND NO ELRS MODEL HAS IT OR HAS HAD IT (not heard, not silent-and-not-given-up: ElrsState.green; AND NONE HAS BEEN HEARD ON THIS LINK AT ALL -
+// the review's S2, 20 Dec 2026, for every transmitter: a model given up "on the ground" - the safety on, or with no safety switch the motor switch off -
+// may be GLIDING out of range, and the look's find would switch its module off. Once an ELRS model has been heard, no look until the link BEGINS AFRESH:
+// ElrsBegin - the transmitter switched off and on, or an LDRC memory in the board and then one set to ELRS again. A fade of any length begins nothing;
+// nor does another memory set to ELRS chosen on the ground: the link follows it, and is the same link), nothing connected or matched on LDRC's side, no "not this one" standing
+// (ModelMatchFailed), LDRC's radio nobody else's (no buddy either way, no model file on it, no receiver update, no binding, no motor-switch box), no wait
+// (the main loop's chores only: ElrsAmsPoll), no asking of an ELRS receiver in hand, no restart in flight.
+// WHAT GOES: Radio1.write of two zero bytes - what SimplePing and TryToReconnect send a connected receiver - on the transmitter's own pipe, SET AFRESH BEFORE
+// EVERY PACKET (SetThePipe, M3 of the review: whoever moved the radio meanwhile; never the default pipe: TryOtherPipe is not used, and no stranger's receiver - nor a V1 receiver waiting unbound - is spoken to).
+// AN ANSWER is read as SuccessfulPacket reads it and handed to LDRC's own ParseAckPayload: the hop it may order, and - nothing matched, the light not green -
+// GetModelsMacAddress, which calls CompareModelsIDs when both halves of the ID have come twice. THAT ROUTINE DOES THE REST, as for any LDRC receiver:
+//  - an LDRC memory holds the ID: it is loaded (memories set to ELRS passed over), named everywhere, saved as the one in use. THE MATCH ITSELF IS NOT KEPT
+//    (ElrsLookPoll puts LDRC's flags back to "no model" at once). The model in the board is then no ELRS one: THE DOOR ends the module's link (ElrsLink,
+//    MODEL_SETTLE_MS on - never while it may fly) and LDRC CONNECTS AS FOR ANY FRESH CONNECTION, with its own packets from the memory now loaded - its own
+//    hearing of the ID and its own match, the safety hold of a Rotorflight model, the motor switch's rule, the announcements, the log. None of that is here.
+//  - no LDRC memory holds it: the memory set to ELRS is read back, nothing is stored, nothing bound (ModelMatch.h: ElrsLookRefused in the place of the box) -
+//    ONE "not found" sound for that ID in this session (the log: the search's own "not found" line and one of the driver's), and THE LOOK IS OVER until a model is chosen by hand (the Models page's OK
+//    takes ModelMatchFailed down) or the transmitter is switched off: that receiver is not spoken to again.
+//  - NO WHOLE ID COMES (S1; the numbers and their reasons: ElrsCrsf::lookIdLate, above): the look rests, LOOK_REST_MS silent - the receiver fails safe -
+//    and after LOOK_ROUNDS such rounds it is over as for an ID no memory holds (one line in the log, no sound).
+// WHAT OF LDRC's OWN SENDING IS NOT DONE HERE, on purpose (SendData, SuccessfulPacket and FailedPacket are not called: they are a connection's):
+//  - no channels are worked out or packed, no parameter is taken from the queue (EncodeTheChangedChannels, GetExtraParameters): the packet is empty;
+//  - SendData's clock, its timing report, "Connected" (the flag), the count of packets, the packet history, the lost packets, the gaps: a connection's figures;
+//  - GreenLedOn and the pipe's hold behind an answer: the connection is LDRC's own, made behind the door;
+//  - TryToConnect / TryOtherPipe behind a packet not answered: the own pipe only, the recovery channel moved on here (HopToNextChannel itself);
+//  - CheckGap's RedLedOn (it empties SendBuffer, which the module's copy is made from - and no LDRC model is lost here): what it is FOR, "no match outlives
+//    its model", is ElrsLookForget - the ID's halves alone - and the rest (S1): a receiver that gives no ID is let fail safe; CheckInactivityTimeout: under a memory set to ELRS nothing asks it, and the look does not either.
+// Kept: FlushFifos before the packet, the reading of the answer with its guard on the length, StartInactvityTimeout at an answer.
+// NOTHING OF THE MODULE'S IS TOUCHED: its frames are the timer's, from the copy ElrsLink makes - of the memory set to ELRS only.
+extern uint32_t MacHalfSeen[2]; // (transceiver.h)
+static bool ElrsLookPipe = false;      // LDRC's radio stands on the transmitter's own pipe for the look (put back to the default pipe when it is over)
+static bool ElrsLookNow = false;       // an answer of the look's is being read (CompareModelsIDs may be running for it: ElrsLookRefused)
+static bool ElrsLookFound = false;     // the look has loaded an LDRC memory; until LDRC has connected it, or it is taken back
+static uint32_t ElrsLookSentMs = 0, ElrsLookHeardMs = 0, ElrsLookFirstMs = 0, ElrsLookFoundMs = 0; // the last packet; the last answer and the first of this receiver's (0: none); the found one's first answer
+static uint32_t ElrsLookBase = 0;      // the count of models heard when this link began (the look only while none has been heard since: S2)
+static uint32_t ElrsLookRestMs = 0;    // S1: silent since then, a round with no whole ID behind it (0: not resting)
+static uint8_t ElrsLookRounds = 0;     // S1: such rounds in this link, since the last whole ID
+static uint16_t ElrsLookPipeUs = 0;    // M3: what SetThePipe took before the look's last packet - the next is asked for that much before its place
+static uint16_t ElrsLookPackets = 0, ElrsLookAnswers = 0; // since the first answer of this receiver's
+static uint8_t ElrsLookChannel = 0;    // which of the three recovery channels is next
+static uint64_t ElrsLookRefusedId = 0; // the ID no LDRC memory held, said once in this session
+static inline void ElrsLookPipeTook(uint32_t us) { ElrsLookPipeUs = us < 2000 ? (uint16_t)us : 2000; } // (never more than two thirds of a period: a wait that was not the pipe's)
+FLASHMEM __attribute__((noinline)) static bool ElrsLookMay()
+{
+    return ElrsAmsMay() && !ElrsState.green && !LedWasGreen && !ModelMatched && !ModelMatchFailed && ElrsConnects == ElrsLookBase &&
+           !BuddyMasterOnWireless && !ElrsBuddySet && !ElrsBuddyRadio && !BuddyRadioBusy && !BindingEnabled && !SendNoData && !ReceiverUpdateQuiet && !ReceiverUpdateBusy() &&
+           !ModalWaits && !InsideDelayWithDog && !ModelMemoryBusy && !ElrsAmsStep && !FlightRestart;
+}
+// The halves of an ID heard are forgotten (as ClearMostParameters forgets them - and nothing else of that routine)
+FLASHMEM __attribute__((noinline)) static void ElrsLookForget()
+{
+    MacHalfSeen[0] = MacHalfSeen[1] = 0;
+    MacHalfStable = 0;
+    ModelsMacUnion.Val64 = 0;
+    ModelIdentified = false;
+    ElrsLookHeardMs = ElrsLookFirstMs = 0;
+    ElrsLookPackets = ElrsLookAnswers = 0;
+}
+// THE LOOK IS OVER (it may no longer be made, or the link ends): LDRC's radio back on the default pipe, where the transmitter's start left it and where
+// LDRC's own search expects it - UNLESS THE RADIO IS SOMEBODY ELSE'S BY NOW (M3 of the review): turned to the pupil (ElrsBuddyRadio: ElrsEnd puts all of it
+// back, ConfigureRadio), listening for a master (a pupil's transmitter), or carrying a model file (BuddyRadioBusy). Their pipe is not touched. NONE OF LDRC's FLAGS IS THE LOOK'S (BoundFlag, the pipe's two, the lights): they say "no model" throughout, as under any
+// memory set to ELRS - but for the one moment an answer is read (below).
+FLASHMEM __attribute__((noinline)) static void ElrsLookOver()
+{
+    if (!ElrsLookPipe)
+        return;
+    ElrsLookPipe = false;
+    if (!ElrsBuddyRadio && !BuddyPupilOnWireless && !BuddyRadioBusy)
+        SetThePipe(DefaultPipe);
+    if (!ElrsLookNow) // (an answer being read may be a find in the making - the door can end the link inside its save's wait: the find forgets for itself)
+        ElrsLookForget(); // (also where an ELRS model has just been called connected, 'matched' its own word: no half of an LDRC receiver's ID stands beside it)
+}
+// S1: A ROUND IS OVER WITH NO WHOLE ID. Silent for LOOK_REST_MS (the receiver's failsafe is its own again); the round counted, and the last one said.
+// (M1 of the re-review) ... OR THE LOOK WAS STOPPED WITH ANSWERS BEHIND IT: the same round, the rest counted from the last packet that receiver took.
+FLASHMEM __attribute__((noinline)) static void ElrsLookRound(uint32_t from)
+{
+    char l[150];
+    const uint16_t answers = ElrsLookAnswers;
+    ElrsLookOver(); // (the radio back on the default pipe, the halves forgotten)
+    ElrsLookRestMs = from ? from : 1;
+    if (ElrsLookRounds < 255)
+        ++ElrsLookRounds;
+    if (ElrsCrsf::lookGivesUp(ElrsLookRounds))
+    {
+        ModelMatchFailed = true; // (as an ID no memory holds: until a model is chosen by hand, or the transmitter is switched off)
+        ElrsLookRounds = 0;      // (... and a model chosen by hand begins the count again)
+        ElrsSay(PSTR("ELRS: an LDRC receiver answers the look and gives no whole ID - NOT connected, not asked again (choose its model by hand)"));
+        return;
+    }
+    snprintf(l, sizeof(l), PSTR("ELRS: an LDRC receiver answered the look %u times and gave no whole ID: silent for %lu s (it fails safe, and its ID begins again)"), (unsigned)answers, (unsigned long)(ElrsCrsf::LOOK_REST_MS / 1000));
+    ElrsSay(l);
+}
+// ModelMatch.h asks, where a receiver's ID is in no LDRC memory and the memory in the board is set to ELRS: was it the look that heard it? Then no box
+// (a box holds the switches, and an ELRS model may be switched on at any moment): as the pilot's "No" - not matched, not bound, no further try - and
+// one sound, one line, once for that ID.
+FLASHMEM bool ElrsLookRefused()
+{
+    if (!ElrsLookNow)
+        return false;
+    ModelMatchFailed = true;
+    ModelMatched = false;
+    BoundFlag = false;
+    UsingDefaultPipeAddress = true;
+    ElrsLookRounds = 0;
+    if (ModelsMacUnion.Val64 != ElrsLookRefusedId)
+    {
+        ElrsLookRefusedId = ModelsMacUnion.Val64;
+        PlaySound(NOTFOUND);
+        ElrsSay(PSTR("ELRS: an LDRC receiver answered whose ID is in no LDRC memory - NOT connected, not asked again (choose its model by hand)"));
+    }
+    return true;
+}
+FLASHMEM __attribute__((noinline)) static void ElrsLookPoll(uint32_t now)
+{
+    if (!ElrsOn)
+    {
+        ElrsLookBase = ElrsConnects; // (S2: THE ONLY PLACE - no link: the next one begins afresh, with no ELRS model heard on it)
+        ElrsLookSentMs = now; // (a link that begins: the module first - the first look LOOK_SEEK_MS behind it)
+        ElrsLookRestMs = 0;
+        ElrsLookRounds = 0;
+    }
+    if (ElrsLookFound)
+    {   // AN LDRC MEMORY WAS LOADED BY THE LOOK. LDRC has connected it (behind the door, by its own match): the bench's line, once. (Not within a
+        // minute - the safety off, the model switched off again: the line is not owed any more. The memory stays loaded, as one chosen by hand.)
+        if (!ElrsOn && LedWasGreen && !ElrsModel)
+        {
+            char l[110];
+            snprintf(l, sizeof(l), PSTR("ELRS: the LDRC model found by the look is connected, %lu ms after its first answer"), (unsigned long)(now - ElrsLookFoundMs));
+            ElrsLookFound = false;
+            ElrsSay(l);
+        }
+        else if (ElrsCrsf::lookForgets((uint32_t)(now - ElrsLookFoundMs)) || ElrsModel)
+            ElrsLookFound = false;
+        return;
+    }
+    if (!ElrsLookMay())
+    {   // (M1 of the re-review) STOPPED - and if this receiver has answered, that was a round: counted, the rest owed from its last answer
+        if (ElrsLookFirstMs)
+            ElrsLookRound(ElrsLookHeardMs);
+        else
+            ElrsLookOver();
+        return;
+    }
+    if (ElrsLookRestMs)
+    {   // S1: RESTING - nothing is sent, the radio is on the default pipe (ElrsLookOver), the halves are forgotten
+        if (!ElrsCrsf::lookRested((uint32_t)(now - ElrsLookRestMs)))
+            return;
+        ElrsLookRestMs = 0;
+        ElrsLookSentMs = now;
+    }
+    if (ElrsLookFirstMs && ElrsCrsf::lookIdLate(ElrsLookAnswers, (uint32_t)(now - ElrsLookFirstMs)))
+    {   // S1: IT ANSWERS (or answered, and went away) AND NO WHOLE ID HAS COME: not kept alive
+        ElrsLookRound(now);
+        return;
+    }
+    if (!ElrsLookPipe)
+    {   // THE LOOK TAKES THE RADIO: what stood half-heard before is nobody's now (M2 of the review: an ID's halves left by LDRC's own search under
+        // the memory before this one), a recovery channel, and the pipe once for its time - THE FIRST PACKET A PACE LATER, as the buddy's first ask
+        if ((uint32_t)(now - ElrsLookSentMs) < ElrsCrsf::LOOK_SEEK_MS)
+            return;
+        ElrsLookSentMs = now;
+        ElrsLookForget();
+        ElrsLookPipe = true;
+        const uint32_t t0 = micros();
+        SetThePipe(TeensyMACAddPipe);
+        ElrsLookPipeTook((uint32_t)(micros() - t0));
+        NextChannel = FHSS_data::Used_Recovery_Channels[ElrsLookChannel];
+        HopToNextChannel();
+        return;
+    }
+    // (M3: the packet's place among the module's is the WRITE's - so it is asked for SetThePipe's own time earlier, as that was found the last time)
+    if (!ElrsCrsf::lookDue(ElrsLookHeardMs != 0, ElrsCrsf::buddyTurns(ElrsPacer.intervalUs), (uint32_t)(micros() - ElrsTickUs) + ElrsLookPipeUs, (uint32_t)(now - ElrsLookSentMs)))
+        return;
+    ElrsLookSentMs = now;
+    {   // THE OWN PIPE, BEFORE EVERY PACKET (M3 of the review; TryOtherPipe's own-pipe half, without its flags): never the default pipe, never the
+        // pupil's, whoever set LDRC's radio since the last one
+        const uint32_t t0 = micros();
+        SetThePipe(TeensyMACAddPipe);
+        ElrsLookPipeTook((uint32_t)(micros() - t0));
+    }
+    uint16_t Empty = 0; // NO CHANNEL, NO PARAMETER: the mask alone, and it says "none"
+    FlushFifos();
+    if (ElrsLookHeardMs && ElrsLookPackets < 65535)
+        ++ElrsLookPackets;
+    if (!Radio1.write(&Empty, 2))
+    {
+        if (!ElrsLookHeardMs)
+        {   // nothing answers: the next of the three recovery channels, turn about (as TryToConnect), set now for the next packet; one that has answered
+            // is followed where its answers say (ParseAckPayload)
+            if (++ElrsLookChannel >= 3)
+                ElrsLookChannel = 0;
+            NextChannel = FHSS_data::Used_Recovery_Channels[ElrsLookChannel];
+            HopToNextChannel();
+        }
+        return;
+    }
+    if (!ElrsLookHeardMs)
+    {
+        ElrsLookFirstMs = now ? now : 1;
+        ElrsLookPackets = 1;
+        ElrsLookAnswers = 0;
+    }
+    ElrsLookHeardMs = now ? now : 1;
+    ++ElrsLookAnswers;
+    StartInactvityTimeout();
+    if (!Radio1.available())
+        return;
+    {   // (as SuccessfulPacket reads it: an answer longer than the six bytes is cut, not written over what stands behind them)
+        uint8_t PayloadSize = Radio1.getDynamicPayloadSize();
+        if (PayloadSize > sizeof(AckPayload))
+        {
+            uint8_t Oversize[32];
+            Radio1.read(Oversize, PayloadSize);
+            memcpy(&AckPayload, Oversize, sizeof(AckPayload));
+        }
+        else
+            Radio1.read(&AckPayload, PayloadSize);
+    }
+    const uint32_t first = ElrsLookFirstMs;
+    const uint16_t packets = ElrsLookPackets, answers = ElrsLookAnswers;
+    ElrsLookNow = true;
+    UsingDefaultPipeAddress = false; // (an ID counts on the transmitter's own pipe only - GetModelsMacAddress: and that is where this answer came from)
+    ParseAckPayload(); // (LDRC's own: the hop, and - not matched, not green - GetModelsMacAddress and CompareModelsIDs: the search of the memories and the load are theirs)
+    ElrsLookNow = false;
+    if (!ModelMatched)
+        UsingDefaultPipeAddress = true; // ("no model", as it stood)
+    if (ModelMatched && !ElrsModel)
+    {   // AN LDRC MEMORY HOLDS THIS RECEIVER'S ID AND IS LOADED. That is all the look does: THE MATCH IS NOT KEPT - LDRC's flags back to "no model"
+        // (ClearMostParameters' words for these, and nothing else of it), the halves of the ID forgotten, the radio on the default pipe. LDRC's own
+        // radio hears the receiver again behind the door, with its own packets from the memory now loaded, and matches and connects it itself
+        // ("Model matched", "Connected"). And where the door does not end the module's link (the safety off, the motor switch on in this very
+        // moment: not ended while it may fly), nothing stands "matched" meanwhile: the memory is loaded as if chosen by hand, no more.
+        const uint32_t done = millis();
+        char l[150];
+        snprintf(l, sizeof(l), PSTR("ELRS: an LDRC receiver answered the look: memory %u loaded %lu ms after its first answer (%u empty packets, %u answered)"),
+                 (unsigned)ModelNumber, (unsigned long)(done - first), (unsigned)packets, (unsigned)answers);
+        ElrsLookFound = true;
+        ElrsLookRounds = 0;
+        ElrsLookFoundMs = first;
+        ModelMatched = false;
+        BoundFlag = false;
+        UsingDefaultPipeAddress = true;
+        Connect_MMmsg = 0;
+        ElrsLookOver();
+        ElrsLookForget(); // (NOT a second forgetting: where the save's wait let the door end the link, ElrsEnd's ElrsLookOver ran while the match still stood, and kept the halves)
+        ElrsSay(l);
+    }
+    else if (ModelMatchFailed)
+        ElrsLookOver(); // (no LDRC memory holds it: said in ElrsLookRefused - silent from here on)
+}
 FLASHMEM void ElrsAmsPoll()
 {
     const uint32_t now = millis();
     ElrsBarLook(now); // (TEST 51: the bar's words, every pass - it was the first line of the check's poll, which is gone with the ELRS search)
     ElrsFlightPoll(now); // (TEST 49) the end-of-flight summary's volts: every battery reading that arrives (in flash; reads and compares)
     ElrsWifiPageLook(); // (17 Dec 2026) the red page while the module's WiFi is on: a page command waits, so it is sent from here, never from the link's service
+    ElrsMatchLook();    // (18 Dec 2026) the question at the wrong model number: a page command too - from here, as that one
+    ElrsLookPoll(now);  // (20 Dec 2026) the look for an LDRC model while no ELRS model has the link: the main loop's chores only, never in a wait
     if (!ElrsAmsStep)
     {
         ElrsAmsLookToBegin(now);
@@ -5119,6 +5534,268 @@ FLASHMEM __attribute__((noinline)) static void ElrsStuck(uint32_t now, bool begu
         snprintf(line, sizeof(line), PSTR("ELRS: the link's service runs again"));
     ElrsSay(line);
 }
+// THE PUPIL (ElrsCrsf::buddyAskDue, buddyRunBroken, buddyTrusted above). LDRC's own routine asks (BuddyWireless.h DoTheSpecialPacket: the
+// packet, the hop, PupilDetected, NeedToRecover) - only its target is never turned back to a receiver: there is none on LDRC's radio.
+void DoTheSpecialPacket();
+// "Are the pupil's channels to be taken?" (BuddyWireless.h GetBuddyData asks, once a pass, for a model set to ELRS.) Only while they are
+// trusted. Not taken: THE MASTER IS TOLD, once, as LDRC's buddy tells him ("Master") - he has the model.
+FLASHMEM bool ElrsBuddyFresh()
+{
+    const uint32_t now = millis();
+    // (PupilIsAlive is the front page's word, and not asked: every return to that page puts it to 0 - the review: the pupil lost the model for 0.8 s)
+    if (ElrsOn && BuddyMasterOnWireless && ElrsCrsf::buddyTrusted(ElrsBuddyRunMs, ElrsBuddyHeardMs, now) && ElrsCrsf::buddyWhole(ElrsBuddySeen, BuddyControlled, ElrsBuddyDataMs, now))
+        return true;
+    if (BuddyMasterOnWireless && CurrentBuddyState != MASTER_HAS_CONTROL)
+    {
+        ++ElrsBuddyLost;
+        PlaySound(MASTERMSG);
+        CurrentBuddyState = MASTER_HAS_CONTROL;
+    }
+    return false;
+}
+FLASHMEM uint64_t ElrsBuddyMark(uint64_t savedId) { return ElrsCrsf::buddyMarked(savedId); }
+FLASHMEM bool ElrsBuddyIsMarked(uint64_t sentId) { return ElrsCrsf::buddyIsMarked(sentId); }
+FLASHMEM uint64_t ElrsBuddyBare(uint64_t sentId) { return ElrsCrsf::buddyBare(sentId); }
+FLASHMEM void ElrsBuddyGot(uint16_t mask) { ElrsBuddyGotMask |= mask; } // (GetPupilAck: these channels have just been put into BuddyBuffer)
+// THE INSTRUCTOR TAKES THE MODEL BACK IN A WAIT TOO (the second review, A): the pupil's sticks are flown through every wait, and no wait reads the
+// switches. So the buddy switch itself is looked at there - ONLY TO TAKE THE MODEL BACK, never to give it (nor to go from "nudge" to "on"): loop()'s
+// own reading (ReadBuddySwitch) does that when the wait is over.
+FLASHMEM static void ElrsBuddyTakeBack()
+{
+    static const uint32_t BUDDY_TAKE_MS = 20; // (as long as this, seen without a break: a switch on its way through a position, or one bad reading, takes nothing)
+    static uint32_t since = 0, looked = 0;
+    static bool off = false;
+    if (BuddyState == BUDDY_OFF)
+    {
+        off = false;
+        return;
+    }
+    const uint32_t now = millis();
+    if (off && now == looked)
+        return; // (once a millisecond is enough)
+    // THE SWITCHES THEMSELVES: GetSwitchPosition works from what was last read, and in a wait nobody reads (ReadTheSwitchesAndTrims is the main loop's,
+    // and has the trims' business in it as well)
+    if (BuddySwitch > 4)
+        ReadFrontSwitches();
+    else
+        for (uint8_t i = 0; i < 8; ++i)
+            Switch[i] = !digitalRead(SwitchNumber[i]);
+    const uint8_t p = GetSwitchPosition(BuddySwitch);
+    const bool offNow = (p == 1 && Buddy_Low_Position == BUDDY_OFF) || (p == 2 && Buddy_Mid_Position == BUDDY_OFF) || (p == 3 && Buddy_Hi_Position == BUDDY_OFF);
+    if (offNow && (!off || (uint32_t)(now - looked) > 50))
+        since = now; // (a new one - or a look from an earlier wait)
+    off = offNow;
+    looked = now;
+    if (off && (uint32_t)(now - since) >= BUDDY_TAKE_MS)
+        BuddyState = BUDDY_OFF;
+}
+FLASHMEM void ElrsPupilTitle() { if (ElrsTitleOurs) ElrsTitleLook(millis()); } // (18 Dec 2026) a pupil's pass: ElrsLink is not called there once the link has ended, and it alone looked
+FLASHMEM bool ElrsMayBePupil() { return !(ElrsOn && ElrsMayFly()); }    // (the Buddy page: not made a pupil while its own ELRS model may fly - its sticks would stop)
+// The log's line of a buddy session: on the ground only, once a minute while there is something to say, and at the link's end
+FLASHMEM static void ElrsBuddySay(uint32_t now)
+{
+    ElrsBuddySaidMs = now;
+    if (!ElrsBuddyAnswers)
+        return;
+    char l[190];
+    snprintf(l, sizeof(l), PSTR("ELRS buddy: asked %lu, answered %lu, with channels %lu, longest without them %lu ms, let go %lu times"), (unsigned long)ElrsBuddyAsks, (unsigned long)ElrsBuddyAnswers,
+             (unsigned long)ElrsBuddyFull, (unsigned long)ElrsBuddyGapMs, (unsigned long)ElrsBuddyLost);
+    ElrsSay(l);
+    ElrsBuddyAsks = ElrsBuddyAnswers = ElrsBuddyFull = ElrsBuddyGapMs = ElrsBuddyLost = 0;
+}
+#ifdef ELRS_TURNS_MEASURE
+// (18 Dec 2026) the turns' measure: its conditions - whenever one of them fails the pupil is asked as in a build without the measure
+FLASHMEM __attribute__((noinline)) static bool ElrsTurnsHolds() { return ElrsOn && BuddyMasterOnWireless && !BuddyRadioBusy && ElrsState.green && !ElrsState.silent && !ElrsMayFly(); }
+FLASHMEM __attribute__((noinline)) static void ElrsTurnsCount(uint32_t phase, uint32_t took, bool answered, bool channels)
+{
+    ++ElrsTurns.asks;
+    ElrsTurns.phaseSum += phase;
+    ElrsTurns.tookSum += took;
+    if (answered)
+        ++ElrsTurns.answers;
+    if (answered && channels)
+        ++ElrsTurns.full;
+}
+#endif
+FLASHMEM __attribute__((noinline)) static void ElrsBuddyAsk(uint32_t now)
+{
+    if (!ElrsOn || !BuddyMasterOnWireless || BuddyRadioBusy)
+    {   // (BuddyRadioBusy: a model file is being sent or received on this radio - ModelExchange.h; its waits come here)   // (the master's switch in the transmitter's own setup is off: nothing is asked, nothing is trusted. The radio stays as it is: the link's end puts it back)
+        ElrsBuddySet = false;
+        ElrsBuddyHeardMs = 0;
+        return;
+    }
+#ifdef ELRS_TURNS_MEASURE
+    const bool measured = ElrsTurns.runs && ElrsTurnsHolds(); // (18 Dec 2026) a segment of the measure is running (in the air, or with any condition gone: never)
+    const bool turn = ElrsTurns.turn;                         // ... and this is the measure's own ask, from ElrsTurnsLook: its phase is tested there; the pace is tested here, as for every ask
+    if (measured && !turn && ElrsTurns.seg != 1)
+        return; // ... "quiet" asks nothing and leaves the radio as it is; a phase's segment asks from ElrsTurnsLook alone - the call behind the copy does not ask as well
+    if (measured)
+        ElrsBuddySaidMs = now; // ... and no "ELRS buddy:" line meanwhile (a write to the card in the middle of a segment): its counts are said a minute behind the measure
+#endif
+    if (!ElrsBuddySet)
+    {
+        SetUpTargetForBuddy();
+        ElrsBuddySet = ElrsBuddyRadio = true;
+        ElrsBuddyAskMs = now;
+        ElrsBuddyHeardMs = 0;
+        return; // (the first ask a pace later: the radio has had its moment)
+    }
+    if (!ElrsCrsf::buddyAskDue(ElrsCrsf::buddyAnswers(ElrsBuddyHeardMs, now), (uint32_t)(now - ElrsBuddyAskMs), PACEMAKER_BUDDY))
+        return;
+    const bool turns = ElrsCrsf::buddyTurns(ElrsPacer.intervalUs); // (19 Dec 2026) TAKING TURNS with the module's radio (ElrsCrsf::buddyTurnNow, above): at 333 Hz the ask that is due
+    bool notYet = turns && !ElrsCrsf::buddyTurnNow((uint32_t)(micros() - ElrsTickUs), (uint32_t)(now - ElrsBuddyAskMs)); // waits for its place in the timer's period - at most TURNS_LATEST_MS behind the last one
+#ifdef ELRS_TURNS_MEASURE
+    if (measured && turn)
+        notYet = false; // (the instrument's own ask: its place was chosen in ElrsTurnsLook)
+#endif
+    if (notYet)
+        return;
+    ElrsBuddyAskMs = now;
+    if ((uint32_t)(now - ElrsBuddySaidMs) >= 60000 && !ElrsMayFly())
+        ElrsBuddySay(now);
+    ++ElrsBuddyAsks;
+    ElrsBuddyGotMask = 0;
+#ifdef ELRS_TURNS_MEASURE
+    const uint32_t phase = turn ? ElrsTurns.phase : (uint32_t)(micros() - ElrsTickUs); // (18 Dec 2026) the turns' measure: where in the timer's period this ask was decided (asked as ever: wherever it fell)
+#endif
+    FlushFifos(); // (as LDRC's SendData does before its packets: no old answer is read for this one's)
+#ifdef ELRS_TURNS_MEASURE
+    const uint32_t turnsUs = micros(); // ... and how long LDRC's routine takes with it
+    const uint8_t turnsPace = FHSS_data::PaceMaker; // (19 Dec 2026) THE PUPIL'S PATIENCE. It leaves for its recovery channel when no ask has come for the time the master's packet names
+    if (measured && turn)                           // (BuddyWireless.h GetSpecialPacket: MasterPaceMaker, 4-5 ms) - and a phase's asks come every SECOND period, 6 ms apart at 333 Hz: the first
+        FHSS_data::PaceMaker = ELRS_TURNS_PACE_MS;  // measure had half of them unanswered, at every phase alike. A phase's ask names a longer time; LDRC's own sending, which reads this too, is silent here
+#endif
+    const uint8_t pace = FHSS_data::PaceMaker; // (19 Dec 2026, taking turns) THE PUPIL'S PATIENCE: LDRC's routine names this in its packet (MasterPaceMaker). An ask in its turn names
+    FHSS_data::PaceMaker = ElrsCrsf::buddyPatience(turns, pace); // a longer time - and at once it is as it was (LDRC's own sending reads it too: silent while the module has the link)
+    DoTheSpecialPacket(); // (it waits for the pupil's acknowledgement, a millisecond or so: the module's frames are the timer's, and this pass's copy is made)
+    FHSS_data::PaceMaker = pace;
+#ifdef ELRS_TURNS_MEASURE
+    FHSS_data::PaceMaker = turnsPace; // (... and at once as it was)
+    if (measured)
+        ElrsTurnsCount(phase, (uint32_t)(micros() - turnsUs), !NeedToRecover, ElrsBuddyGotMask != 0);
+#endif
+    if (!NeedToRecover)
+    {   // this very ask was answered (DoTheSpecialPacket: the pupil's channels are in BuddyBuffer, PupilDetected(true))
+        uint32_t heard = millis();
+        if (!heard)
+            heard = 1;
+        if (ElrsCrsf::buddyRunBroken(ElrsBuddyHeardMs, heard))
+        {   // a new run of answers begins with this one: trusted when it is BUDDY_BACK_MS long, and every channel has come in it
+            ElrsBuddyRunMs = heard;
+            ElrsBuddySeen = 0;
+            ElrsBuddyDataMs = 0;
+        }
+        if (ElrsBuddyGotMask)
+        {
+            if (ElrsBuddyDataMs && (uint32_t)(heard - ElrsBuddyDataMs) > ElrsBuddyGapMs)
+                ElrsBuddyGapMs = heard - ElrsBuddyDataMs;
+            ElrsBuddyDataMs = heard;
+            ElrsBuddySeen |= ElrsBuddyGotMask;
+            ++ElrsBuddyFull;
+        }
+        ElrsBuddyHeardMs = heard;
+        ++ElrsBuddyAnswers;
+    }
+}
+#ifdef ELRS_TURNS_MEASURE
+// (18 Dec 2026) the turns' measure: a segment begins - its counts emptied
+FLASHMEM __attribute__((noinline)) static void ElrsTurnsFresh(uint32_t now)
+{
+    ElrsTurnsBook &t = ElrsTurns;
+    t.segMs = now;
+    t.nStats = ElrsTelem.nStats;
+    t.asks = t.answers = t.full = t.phaseSum = t.tookSum = t.looks = t.n = t.upSum = t.downSum = 0;
+    t.rssiSum = 0;
+    t.upMin = t.downMin = 255;
+}
+// ... and a segment's ONE line for the log (on the ground: written at once), from its book as it stood at its end
+FLASHMEM __attribute__((noinline)) static void ElrsTurnsLine(const ElrsTurnsBook &t)
+{
+    const uint32_t period = ElrsLoadedUs, n = t.n ? t.n : 1, a = t.asks ? t.asks : 1;
+    char l[190], f[80], q[64], w[48];
+    snprintf(f, sizeof(f), PSTR("up LQ avg %lu min %u (n %lu), down LQ avg %lu min %u, RSSI %ld"), (unsigned long)(t.upSum / n), (unsigned)(t.n ? t.upMin : 0), (unsigned long)t.n,
+             (unsigned long)(t.downSum / n), (unsigned)(t.n ? t.downMin : 0), (long)(t.rssiSum / (int32_t)n));
+    snprintf(w, sizeof(w), PSTR("passes %lu us"), (unsigned long)(ELRS_TURNS_SEG_MS * 1000u / (t.looks ? t.looks : 1))); // (the segment's length by its looks: how far apart the passes came, on average)
+    snprintf(q, sizeof(q), PSTR("asked %lu answered %lu ch %lu"), (unsigned long)t.asks, (unsigned long)t.answers, (unsigned long)t.full);
+    if (t.seg == 0)
+        snprintf(l, sizeof(l), PSTR("ELRS turns: quiet: %s; %s"), f, w);
+    else if (t.seg == 1)
+        snprintf(l, sizeof(l), PSTR("ELRS turns: as now: %s; %s; at %lu us, took %lu us; %s"), q, f, (unsigned long)(t.phaseSum / a), (unsigned long)(t.tookSum / a), w);
+    else
+        snprintf(l, sizeof(l), PSTR("ELRS turns: phase %u (%lu-%lu us of %lu): %s; %s; at %lu us, took %lu us; %s"), (unsigned)(t.seg - 2), (unsigned long)((uint32_t)(t.seg - 2) * period / ELRS_TURNS_BINS),
+                 (unsigned long)((uint32_t)(t.seg - 1) * period / ELRS_TURNS_BINS), (unsigned long)period, q, f, (unsigned long)(t.phaseSum / a), (unsigned long)(t.tookSum / a), w);
+    ElrsSay(l);
+}
+// ... and THE LOOK, at every pass of ElrsLink while the link is on (not only where a copy is made: a twelfth of the period is 250 us long). It keeps the
+// cycle's book, reads the module's link figures - every new link-statistics frame (ElrsTelem.nStats: each one, a quality of 0 too) - and, in a phase's
+// segment, asks the pupil when the moment lies in that twelfth. Nothing waits: a moment that does not fit is let go, and the next pass looks again.
+FLASHMEM __attribute__((noinline)) static void ElrsTurnsLook(uint32_t now)
+{
+    ElrsTurnsBook &t = ElrsTurns;
+    const bool gap = (uint32_t)(now - t.lookMs) > ELRS_TURNS_GAP_MS, holds = ElrsTurnsHolds();
+    t.lookMs = now;
+    if (!holds || gap)
+    {   // a condition gone (the air above all), or no look for a second (a wait, the link ended and begun): from segment 0 again, ELRS_TURNS_SETTLE_MS behind their return
+        const bool ran = t.runs;
+        t.runs = t.held = false; // (first the book, then the log: a write to the card may wait, and a wait comes back here)
+        if (ran && holds)
+            ElrsSay(PSTR("ELRS turns: measuring stopped (a break) - it begins afresh"));
+        if (!holds)
+            return;
+    }
+    if (!t.held)
+    {
+        t.held = true;
+        t.heldMs = now;
+    }
+    if (!t.runs)
+    {
+        if ((uint32_t)(now - t.heldMs) < ELRS_TURNS_SETTLE_MS)
+            return;
+        char l[100];
+        snprintf(l, sizeof(l), PSTR("ELRS turns: measuring begins (period %lu us, %u x %lu s)"), (unsigned long)ElrsLoadedUs, (unsigned)ELRS_TURNS_SEGS, (unsigned long)(ELRS_TURNS_SEG_MS / 1000));
+        t.runs = true;
+        t.seg = 0;
+        ElrsTurnsFresh(now);
+        ElrsSay(l);
+        return;
+    }
+    ++t.looks;
+    if (ElrsTelem.nStats != t.nStats)
+    {   // a new link-statistics frame of the module's
+        t.nStats = ElrsTelem.nStats;
+        if ((uint32_t)(now - t.segMs) >= ELRS_TURNS_SKIP_MS)
+        {
+            ++t.n;
+            t.upSum += ElrsTelem.upLq;
+            t.downSum += ElrsTelem.downLq;
+            t.rssiSum += ElrsCrsf::strongerDbm(ElrsTelem);
+            if (ElrsTelem.upLq < t.upMin)
+                t.upMin = ElrsTelem.upLq;
+            if (ElrsTelem.downLq < t.downMin)
+                t.downMin = ElrsTelem.downLq;
+        }
+    }
+    if ((uint32_t)(now - t.segMs) >= ELRS_TURNS_SEG_MS)
+    {
+        const ElrsTurnsBook was = t; // (first the book, then the log - as above)
+        t.seg = (uint8_t)((t.seg + 1) % ELRS_TURNS_SEGS);
+        ElrsTurnsFresh(now);
+        ElrsTurnsLine(was);
+        return;
+    }
+    if (t.seg < 2)
+        return; // (quiet: nothing; as now: the call behind the copy asks, as ever)
+    const uint32_t period = ElrsLoadedUs, phase = (uint32_t)(micros() - ElrsTickUs);
+    if (!period || phase >= period || phase * ELRS_TURNS_BINS / period != (uint32_t)(t.seg - 2))
+        return; // (not this segment's twelfth of the period - or a tick that is late: no ask)
+    t.phase = phase;
+    t.turn = true;
+    ElrsBuddyAsk(now); // (... which asks when the pace allows it: buddyAskDue, as for every ask)
+    t.turn = false;
+}
+#endif
 FASTRUN bool ElrsLink()
 {
     if (!ElrsSetupDone)
@@ -5127,7 +5804,7 @@ FASTRUN bool ElrsLink()
         // read, and after a restart IN FLIGHT taken as they stand (FlightRestartArm), in setup's last lines - and the sticks'
         // converter is not started. A model that was flying had every frame "motor off, disarmed" for the length of setup
         // (the fifth review, 14 Nov 2026). LDRC says nothing either: the model is the module's from the first pass.
-        if (!ElrsModel || ElrsLdrcHeld) // (B215, S2: ... unless this start is a restart in flight of an LDRC model - ElrsPowerEarly: LDRC's radio as it always was)
+        if (!ElrsWants() || ElrsLdrcHeld) // (B215, S2: ... unless this start is a restart in flight of an LDRC model - ElrsPowerEarly: LDRC's radio as it always was)
             return false;
         NewCompressNeeded = false;
         return true;
@@ -5135,15 +5812,18 @@ FASTRUN bool ElrsLink()
     const uint32_t now = millis();
     if (ElrsTitleOurs)
         ElrsTitleLook(now); // (x21, B1: a warning's red title is put back once the front page shows again - link or no link)
-    if (ElrsModel != ElrsWantLast)
+    const bool want = ElrsWants(); // (the model in memory is set to ELRS - and this is not a pupil's transmitter)
+    if (want != ElrsWantLast)
     {
-        ElrsWantLast = ElrsModel;
+        ElrsWantLast = want;
         ElrsWantSinceMs = now;
     }
-    if (!ElrsBusy && ElrsCrsf::linkMayChange(ElrsModel, ElrsOn, (uint32_t)(now - ElrsWantSinceMs) >= ElrsCrsf::MODEL_SETTLE_MS, ElrsMayFly(), ElrsLdrcFlies())) // (x7: not ended while it may fly; x11: not begun while an LDRC model may)
+    // (17 Dec 2026, the tester's run) ON A PUPIL THE LINK ENDS AT ONCE: it can only be made one on the ground (ElrsMayBePupil), and from then on its safety
+    // switch may be its MASTER'S, in the air - its own module stood powered beside the master's until the master had landed
+    if (!ElrsBusy && ElrsCrsf::linkMayChange(want, ElrsOn, (uint32_t)(now - ElrsWantSinceMs) >= ElrsCrsf::MODEL_SETTLE_MS, ElrsMayFly() && !BuddyPupilOnWireless, ElrsLdrcFlies())) // (x7: not ended while it may fly; x11: not begun while an LDRC model may)
     {
         ElrsBusy = true; // (RedLedOn in either may wait for the motor switch: its waits come back here, and find the change already in hand)
-        if (ElrsModel)
+        if (want)
             ElrsBegin();
         else
             ElrsEnd();
@@ -5153,8 +5833,8 @@ FASTRUN bool ElrsLink()
     }
     if (!ElrsOn)
     {
-        if (!ElrsModel || ElrsLdrcFlies())
-            return false; // an LDRC model - or (x11) one that is connected and may fly, whatever was read into memory behind it: SendData goes on as it always has
+        if (!want || ElrsLdrcFlies())
+            return false; // an LDRC model (or a pupil's transmitter) - or (x11) one that is connected and may fly, whatever was read into memory behind it: SendData goes on as it always has
         // A model set to ELRS whose link has not begun yet (its setting has not stood MODEL_SETTLE_MS): LDRC'S RADIO SAYS
         // NOTHING MEANWHILE. (The yellow, 14 Nov 2026: in that tenth of a second at switch-on the heli's own LDRC
         // receiver, in the same model, answered - "Model memory matched", a connection, and at once "Disconnected" as
@@ -5204,6 +5884,13 @@ FASTRUN bool ElrsLink()
             ElrsHeldSaid = false;
             LastConnectionQuality = 0xFFFF; // (the front page writes its word afresh)
         }
+        if (BuddyMasterOnWireless)
+        {
+            if (InsideDelayWithDog || ModalWaits || CurrentMode != NORMAL)
+                ElrsBuddyTakeBack(); // (no wait reads the switches, nor does a Rotorflight backup or restore: the instructor takes the model back all the same)
+            GetBuddyData(); // (the review) THE PUPIL'S STICKS IN EVERY WAIT TOO: a wait works the channels out afresh and loop()'s own asking is not in it - the
+                            // model jumped to the master's sticks and back. (Twice in a pass of loop(): the same values again)
+        }
         FixMotorChannel();  // (the motor switch's word on the throttle: loop() says it only in its normal mode)
         FixArmingChannel(); // (as SendData does before every packet: the safety switch's word on the arming channel)
         const uint16_t motorOff = IntoHigherRes(MotorChannelZero);
@@ -5212,11 +5899,16 @@ FASTRUN bool ElrsLink()
             ElrsChannels[i] = ((ElrsAlsoOff >> i) & 1) ? motorOff : SendBuffer[i]; // (x11, B3; x12: every such channel)
         if ((ElrsHeld || !MotorEnabled) && MotorChannel < 16)
             ElrsChannels[MotorChannel] = motorOff; // THE THROTTLE HELD (ElrsHeld) - and MOTOR OFF WHENEVER THE MOTOR SWITCH IS OFF: FixMotorChannel leaves the throttle
-                                                   // alone on a buddy master whose buddy switch is on (the pupil's channels are flown), and an ELRS model has
-                                                   // no pupil (BuddyWireless.h GetBuddyData): the master's own stick flew the motor with its switch off (review, 14 Nov 2026)
+                                                   // alone on a buddy master whose buddy switch is on (the pupil's channels are flown): the master's own stick flew
+                                                   // the motor with its switch off (review, 14 Nov 2026). With a pupil too: THE MASTER'S MOTOR SWITCH ALWAYS RULES
         ElrsCopyMs = now ? now : 1;
         interrupts();
+        if (BuddyMasterOnWireless || ElrsBuddySet)
+            ElrsBuddyAsk(now); // THE PUPIL, asked behind the copy: what it answers is flown from the next pass on, while it is trusted
     }
+#ifdef ELRS_TURNS_MEASURE
+    ElrsTurnsLook(now); // (18 Dec 2026) the turns' measure: looked at on EVERY pass (in a phase's segment the ask is made there, and the call behind the copy declines - ElrsBuddyAsk)
+#endif
     NewCompressNeeded = false; // the next GetNewChannelValues works the channels out afresh (LDRC's SendData says so with each packet;
                                // without this the sticks would be read once and never again)
     LastPacketSentTime = now;  // (SendData's clock, moved as its own silences move it: the transmitter's chores go on - see there)
@@ -5692,9 +6384,75 @@ FLASHMEM void ElrsRow1Tapped() { ElrsRowTapped(ElrsCrsf::SET_TELEM); }
 FLASHMEM void ElrsRow2Tapped() { ElrsRowTapped(ElrsCrsf::SET_SWITCH); }
 FLASHMEM void ElrsRow3Tapped() { ElrsRowTapped(ElrsCrsf::SET_POWER); }
 FLASHMEM void ElrsRow4Tapped() { ElrsRowTapped(ElrsCrsf::SET_MATCH); } // (x19)
+// "SET IT NOW?" AT THE WRONG MODEL NUMBER (18 Dec 2026; the rule is with ELRS_PICK_MATCH). MAY "Only this number" BE SWITCHED ON NOW - and where is "On"?
+// Its rank on the row's own wheel (ElrsCrsf::pagePlace: the module's own list of that row's choices), found by its word (255: not now). Asked before the question is put up AND AGAIN AT ITS OK -
+// the model may have gone, the safety come off or the warning ended while the question stood: nothing is changed then. Everything the row's own tap and
+// OK ask (ElrsRowTapped, ElrsPickOk), and: the warning stands (ElrsMismatchSaid - kept every second, whatever the page), the row was read under THIS
+// number (ElrsIdRead) and says "Off", the memory in the board is the link's, no pupil, no search of the memories in hand - and the receiver has not said
+// ANOTHER number to that search in this hearing (switched On, the module tells the receiver its number: a receiver of another memory is not taught this one's by a question).
+FLASHMEM __attribute__((noinline)) static uint8_t ElrsMatchOnRank()
+{
+    const ElrsCrsf::Setting &st = ElrsSet[ElrsCrsf::SET_MATCH];
+    char o[40];
+    if (!ElrsOn || !ElrsMismatchSaid || !st.known || st.cut || ElrsIdRead != ElrsLinkId || ModelNumber != ElrsLinkModel || ElrsMayFly() || ElrsChangeStep || ElrsWifiOn || !(ElrsState.green && !ElrsState.silent)
+        || BuddyPupilOnWireless || ElrsAmsStep || ElrsAmsKeep || (ElrsAmsConnect == ElrsConnects && ElrsRxId < 64 && ElrsRxId != ElrsLinkId)
+        || !ElrsCrsf::optionText(st.options, st.value, o, sizeof(o)) || strcmp(o, PSTR("Off")))
+        return 255;
+    for (uint8_t r = 0; r < 40; ++r)
+    {
+        const uint8_t place = ElrsCrsf::pagePlace(ElrsCrsf::SET_MATCH, st.options, r);
+        if (place == 255)
+            break;
+        if (ElrsCrsf::optionText(st.options, place, o, sizeof(o)) && !strcmp(o, PSTR("On")))
+            return r;
+    }
+    return 255;
+}
+// ... its words on the picker's page: the box "warn" in the wheel's place, as the WiFi's question has it. The screen's waking draws the page afresh: said again then (ElrsWifiQuestion).
+FLASHMEM __attribute__((noinline)) static void ElrsMatchQuestion()
+{
+    SendCommand((char *)"vis list,0");
+    SendCommand((char *)"vis warn,1");
+    SendText((char *)"t0", (char *)PSTR("Wrong model number"));
+    ElrsPageWhose();
+    SendText((char *)"warn", (char *)PSTR("This receiver obeys one\r\nmodel number only.\r\n\r\n'Only this number' is Off\r\nfor this model.\r\n\r\nOK: switch it On."));
+}
+// ... put up: every pass of the main loop (ElrsAmsPoll - a page command waits: never from the link's service), when "Wrong model number" stands on the
+// FRONT page, nothing else has it, and it has not been asked in this hearing. The link's service runs on under the page.
+FLASHMEM static void ElrsMatchLook()
+{
+    if (!ElrsMismatchWord || CurrentView != FRONTVIEW || CurrentMode != NORMAL || ElrsMatchAsked == ElrsConnects || ElrsAmsHolds() || ElrsMatchOnRank() == 255)
+        return;
+    ElrsMatchAsked = ElrsConnects;
+    ElrsSay(PSTR("ELRS: wrong number - asked: 'Only this number' On?"));
+    ElrsPickFor = ELRS_PICK_MATCH;
+    SendCommand((char *)"page ElrsPickView");
+    CurrentView = ELRSPICKVIEW;
+    ElrsMatchQuestion();
+}
+// ... its OK (ElrsPickOk): "On"'s rank on the wheel, as if the wheel had been turned to it - the row's own change follows there, under the row's own conditions.
+// Asked afresh here (ElrsMatchOnRank); not any more: 255 - nothing is changed, and the ELRS page is opened as Model options opens it (its rows read again).
+FLASHMEM __attribute__((noinline)) static uint8_t ElrsMatchTaken()
+{
+    const uint8_t rank = ElrsMatchOnRank();
+    ElrsChangeResult = 0; // (the ELRS page is entered from the FRONT page: nothing of an earlier visit's stands in its line - StartElrsView)
+    ElrsTapRefused = 255;
+    if (rank == 255)
+    {
+        ElrsListWanted = true;
+        ElrsIdTries = 0;
+        ElrsIdLaterMs = 0;
+    }
+    return rank;
+}
 // A question about the module's WiFi on the picker's page: the box "warn" in the wheel's place. The screen's waking draws the page afresh: said again then.
 FLASHMEM void ElrsWifiQuestion()
 {
+    if (CurrentView == ELRSPICKVIEW && ElrsPickFor == ELRS_PICK_MATCH)
+    {   // (18 Dec 2026) the question at the wrong model number: the screen woken under it
+        ElrsMatchQuestion();
+        return;
+    }
     if (CurrentView != ELRSPICKVIEW || (ElrsPickFor != ELRS_PICK_WIFI && ElrsPickFor != ELRS_PICK_WIFI_END))
         return;
     const bool end = ElrsPickFor == ELRS_PICK_WIFI_END;
@@ -5764,6 +6522,12 @@ FLASHMEM void ElrsWifiEndTapped()
 }
 FLASHMEM void ElrsPickCancel()
 {
+    if (CurrentView == ELRSPICKVIEW && ElrsPickFor == ELRS_PICK_MATCH)
+    {   // (18 Dec 2026) the question at the wrong model number came from the FRONT page: back to it, nothing changed - its warning stands as before
+        ElrsPickFor = 255;
+        GotoFrontView();
+        return;
+    }
     if (CurrentView == ELRSPICKVIEW)
         ElrsViewOpen();
 }
@@ -5771,7 +6535,8 @@ FLASHMEM void ElrsPickOk()
 {
     if (CurrentView != ELRSPICKVIEW)
         return;
-    const uint8_t k = ElrsPickFor;
+    const bool match = ElrsPickFor == ELRS_PICK_MATCH; // (18 Dec 2026) the question at the wrong model number: its OK is the row "Only this number" taken to "On" - below, as any row's
+    const uint8_t k = match ? ElrsCrsf::SET_MATCH : ElrsPickFor;
     ElrsPickFor = 255;
     if (k == ELRS_PICK_WIFI || k == ELRS_PICK_WIFI_END)
     {   // THE PAGE FIRST: its change waits 20 ms, the link's service runs in that wait, and an asking not from the ELRS page is dropped there.
@@ -5801,7 +6566,9 @@ FLASHMEM void ElrsPickOk()
         ElrsViewShow();
         return;
     }
-    const uint32_t raw = GetValue((char *)"list"); // (a reply that never came is 65535: nothing is changed)
+    uint32_t raw = match ? ElrsMatchTaken() : 65535; // (18 Dec 2026: the question's "On", its rank on the wheel - 255 when it may no longer be; the wheel is not asked for it)
+    if (!match)
+        raw = GetValue((char *)"list"); // (a reply that never came is 65535: nothing is changed)
     if (k == ELRS_PICK_NUMBER)
     {   // (x19) THE MODEL'S NUMBER: into the model's record, and saved. The link's part follows by itself in the next pass on the ground
         // (ElrsLink -> ElrsNewNumber: the module told, its settings forgotten and read again, the throttle held meanwhile).
@@ -5827,6 +6594,8 @@ FLASHMEM void ElrsPickOk()
             ElrsChangeStep = 1;
             ElrsChangeResult = 0;
             ElrsChangeAskedMs = millis();
+            if (match)
+                ElrsSay(PSTR("ELRS: OK - 'Only this number' is switched On")); // (18 Dec 2026)
         }
     }
     ElrsViewOpen();

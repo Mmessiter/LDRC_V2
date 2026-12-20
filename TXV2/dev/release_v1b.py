@@ -301,10 +301,26 @@ def write_teensy_hex(file):
 CLEAN = os.path.join(HERE, 'out', 'screen_build')       # the screen's project WITHOUT its secrets.h: the firmware that is published is built here
 
 def clean_copy():
-    """The screen's project, copied without secrets.h (and without what is not source). What is built here cannot hold a password."""
+    """The screen's project, copied without secrets.h (and without what is not source). What is built here cannot hold a password.
+       THE COPY'S OWN .pio (its libraries as PlatformIO fetched them, its build) IS KEPT (20 Dec 2026, B220): it is moved aside before the rsync and put back after.
+       The rsync was asked to keep it with a protect rule (--filter 'P /.pio') - macOS's rsync (openrsync; macOS 27.3) has no such rule and --delete-excluded
+       emptied the folder at every release. Nobody saw it while PlatformIO could fetch the pinned libraries again; on 20 Dec 2026 its registry no longer had
+       "GFX Library for Arduino 1.3.8" and no screen could be built. Moving the folder works the same with openrsync and with rsync 3.
+       A .pio left aside by a run that was stopped between the two moves is put back first; both there at once is refused (which one is the build's is not known)."""
     os.makedirs(CLEAN, exist_ok=True)
-    run(['rsync', '-a', '--delete', '--delete-excluded', '--exclude', 'secrets.h', '--exclude', '/.pio', '--exclude', '/sd', '--exclude', '/hmi/test_*', '--exclude', '.DS_Store', '--exclude', '__pycache__',
-         '--filter', 'P /.pio', SCREEN + '/', CLEAN + '/'], ROOT)
+    pio, aside = os.path.join(CLEAN, '.pio'), CLEAN.rstrip(os.sep) + '.pio-aside'
+    if os.path.lexists(aside):
+        if os.path.lexists(pio): sys.exit(f'REFUSED: {aside} (the screen copy\'s .pio, left aside by a run that was stopped) AND {pio} are both there: LOOK which holds the pinned libraries (libdeps), keep that one as .pio, remove the other')
+        os.rename(aside, pio); print('  (the screen copy\'s .pio, left aside by a run that was stopped, is put back)')
+    moved = os.path.isdir(pio)
+    if moved: os.rename(pio, aside)
+    try:
+        run(['rsync', '-a', '--delete', '--delete-excluded', '--exclude', 'secrets.h', '--exclude', '/.pio', '--exclude', '/sd', '--exclude', '/hmi/test_*', '--exclude', '.DS_Store', '--exclude', '__pycache__',
+             SCREEN + '/', CLEAN + '/'], ROOT)
+    finally:
+        if moved:
+            if os.path.lexists(pio): sys.exit(f'REFUSED: the copy made a .pio of its own in {CLEAN} though the project\'s is left out: the kept one stays at {aside} - LOOK')
+            os.rename(aside, pio)
     for d, dirs, names in os.walk(CLEAN):
         if '.pio' in dirs: dirs.remove('.pio')
         for n in names:
@@ -805,7 +821,10 @@ TEST_SWITCHES = (   # EVERY VARIABLE A TEST READS FROM THE ENVIRONMENT - ONE LIS
     'A16_TELL', 'ETA_TRACE',                              # test_wholepage (scene_subtrim_door_storm), the screen project's hmi/test_update: more is printed
     # B215 (the ELRS driver's tests, as they came from the bench trees with it): test_elrs's own switches - more is printed, a scene is left out or played another way
     'AMSDBG', 'BENCH', 'ELRS_OPEN_OK', 'ELRS_PERIOD_US', 'ELRS_PLAY_MAXPOWER', 'ELRS_PLAY_POWER', 'LOGDUMP', 'NOAMSPLAY', 'NOAMSPOLL', 'NOX24PLAY', 'NOX25PLAY',
-    'RESTON', 'WDBG', 'WIREDUMP', 'WORDOFF', 'WORDON', 'X16DBG', 'X19TRACE', 'X21DBG', 'XDBG', 'XDBG12', 'XTRACE')
+    'RESTON', 'WDBG', 'WIREDUMP', 'WORDOFF', 'WORDON', 'X16DBG', 'X19TRACE', 'X21DBG', 'XDBG', 'XDBG12', 'XTRACE',
+    'TURNS_PERIOD_US',                                    # (19 Dec 2026) test_elrs (the turns' measure's play): the module's packet interval, set by the test itself for its own two runs
+    'ELRS_TC', 'BUDDYPAIR_TC', 'BUDDYPAIR_KEEP',           # (17 Dec 2026) test_elrs, test_buddypair: another copy of the firmware is tested (a break-it); the pair's programs are kept
+    'LDRCLOOK_TC')                                         # (20 Dec 2026) test_ldrclook: another copy of the firmware is tested (a break-it)
 
 def test_env():
     """B211 (the sixteenth review, reviewer A's finding 3): A VARIABLE LEFT IN THE SHELL SWITCHED THE GATE'S CHECKS OFF WITHOUT A WORD. The tests have

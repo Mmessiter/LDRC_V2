@@ -113,6 +113,9 @@ FLASHMEM void SendModelFile()
         MsgBox(pModelsView, (char *)PSTR("The model is connected.\r\nSwitch it off to send\r\nor receive a model."));
         return;
     }
+#ifdef ELRS_TEST
+    const BuddyRadioHeld held; // (17 Dec 2026) this radio is the file's until we return: an ELRS model's pupil is not asked from the waits in here
+#endif
     uint64_t TXPipe;
     uint8_t Fack[32];
     unsigned long Fsize = 0;
@@ -381,6 +384,9 @@ FLASHMEM void ReceiveModelFile()
         MsgBox(pModelsView, (char *)PSTR("The model is connected.\r\nSwitch it off to send\r\nor receive a model."));
         return;
     }
+#ifdef ELRS_TEST
+    const BuddyRadioHeld held; // (17 Dec 2026) this radio is the file's until we return: an ELRS model's pupil is not asked from the waits in here
+#endif
     uint64_t RXPipe;
     uint32_t RXTimer = 0;
     char ModelsView_filename[] = "filename";
@@ -519,6 +525,9 @@ FLASHMEM void ReceiveModelFile()
         BuddyMacAddress[q] = Fbuffer[q + 16]; // sender's macaddress is in buffer at offset 16 - get it 
                                               //  if (q == 0) ++BuddyMacAddress[q];     // add one to lowest byte to make it unique 
     }
+    ConvertBuddyPipeTo64BITS(); // (18 Dec 2026) THE PUPIL'S LISTENING ADDRESS FOLLOWS THE SENDER AT ONCE: it was worked out only at switch-on (setup), so a
+                                // transmitter made a pupil after a model had been sent to it listened on the address it had before - "Master missing" until
+                                // it was switched off and on (his bench of TEST 70; "this was also the case with the old version of LDRC buddy box")
 
 #ifdef DB_MODEL_EXCHANGE
     Serial.println("CONNECTED!");

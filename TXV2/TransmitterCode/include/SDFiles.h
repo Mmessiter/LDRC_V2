@@ -174,7 +174,10 @@ void DeleteThisLogFile()
 // delete all the log files."): the Log files page's "Delete all" (code 231) - every .LOG in /log/ after ONE question.
 // Today's log is among them, so the logger's handle is shut first; it opens a fresh file at its next line.
 // BuildDirectory lists at most MAXBACKUPFILES at a time, so the list is read again until it is empty (or nothing went).
-void DeleteAllLogFiles()
+// (B220, 20 Dec 2026) IN FLASH: the fast memory's code stood 856 bytes from its next 32 kB step, and the release wants 1024 at the least. This routine is
+// the Log files page's button and nothing else's (main.cpp's table, code 231), stands behind its own question box, and spends its time on the card: no
+// stick, no packet, no timer and no interrupt goes through it, and it is in no hurry.
+FLASHMEM void DeleteAllLogFiles()
 {
     char pLogFiles[] = "page LogFiles";
     char t0[] = "t0";
