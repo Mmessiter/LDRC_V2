@@ -1,5 +1,5 @@
 These five files flash a bare Seeed XIAO ESP32-S3 into an LDRC dongle or receiver.
-Build: RXV2-0.9.930-empty-no-wake
+Build: RXV2-0.9.931-look-help
 
 esptool write_flash offsets:
   0x0       bootloader.bin

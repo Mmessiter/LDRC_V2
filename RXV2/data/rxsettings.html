@@ -8,8 +8,8 @@
 <meta name=apple-mobile-web-app-status-bar-style content=black-translucent>
 <meta name=apple-mobile-web-app-title content="LDRC RX V2">
 <title>Receiver settings &middot; LDRC RX V2</title>
-<link rel=stylesheet href="/style.css?v=419">
-<script src="/app.js?v=419" defer></script>
+<link rel=stylesheet href="/style.css?v=420">
+<script src="/app.js?v=420" defer></script>
 </head>
 <body class=hasFab>
 <button class=helpBtn aria-label=Help title=Help onclick="LDRC.showHelp()">?</button>
@@ -170,6 +170,10 @@ setInterval(refresh, 2000);
 <p>The safety net for forgetting <b>Fly now</b>: about a second after the model is armed &mdash; still on the ground, during spool-up &mdash; the receiver switches its WiFi and Bluetooth off by itself, so nothing interferes with the radio link. Disarming brings everything back, and so does switching the transmitter off after landing. With this on, the front page hides the Fly now button. On Rotorflight the arming channel is found automatically from the flight controller; for other setups, set it on the Transmitter channels page. It is always on when Rotorflight is present, and not switchable.</p>
 <h3>Failsafe positions</h3>
 <p>Used when the transmitter link is <b>lost in flight</b>: the receiver drives every channel to the positions you save here. Set the model where you want it on signal loss (motor off, disarmed), then tap Save. To capture positions, first open <b>View channels</b>, set the sticks and switches, then come here and save.</p>
-<p>On <b>CRSF</b> the flight controller (Rotorflight) runs its own failsafe and overrules this &mdash; set that in its Failsafe tab. These positions apply on <b>SBUS / IBUS / PPM</b> models. A no-transmitter power-up is always disarmed-safe regardless.</p></template>
+<p>On <b>CRSF</b> the flight controller (Rotorflight) runs its own failsafe and overrules this &mdash; set that in its Failsafe tab. These positions apply on <b>SBUS / IBUS / PPM</b> models. A no-transmitter power-up is always disarmed-safe regardless.</p>
+<h3>Coming back from a failsafe</h3>
+<p>After more than 3&nbsp;seconds without the transmitter, the receiver leaves failsafe only on a packet that carries stick positions. On a good link that is at most 0.05&nbsp;s later. It never acts on old stick positions. A link that is alive stays alive on every packet, as before. (From 0.9.930.)</p>
+<h3>Found by a transmitter set to an ELRS model</h3>
+<p>A V2 transmitter (B220 or later) with an ELRS model memory loaded and its safety on finds this model when you switch it on. It loads the model&rsquo;s own memory and connects. This receiver must be on 0.9.930 or later.</p></template>
 </body>
 </html>

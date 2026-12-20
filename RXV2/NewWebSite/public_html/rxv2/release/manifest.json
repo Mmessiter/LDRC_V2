@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "name": "RXV2-0.9.931-look-help",
+      "url": "https://messiter.com/rxv2/release/v0.9.931/firmware.bin",
+      "fs_url": "https://messiter.com/rxv2/release/v0.9.931/littlefs.bin",
+      "fs_md5": "b1bb65cc8515d8b327d54c46f56014a6",
+      "notes": "Help pages only: Receiver settings help now says how the receiver comes back from a failsafe (only on a packet that carries stick positions, since 0.9.930), and that a transmitter on B220 set to an ELRS model finds this model. Dongle help: fit an LDRC receiver to a Nexus-XR only if it is the primary receiver; otherwise use a dongle."
+    },
+    {
       "name": "RXV2-0.9.930-empty-no-wake",
       "url": "https://messiter.com/rxv2/release/v0.9.930/firmware.bin",
       "fs_url": "https://messiter.com/rxv2/release/v0.9.930/littlefs.bin",
@@ -76,13 +83,6 @@
       "fs_url": "https://messiter.com/rxv2/release/v0.9.919/littlefs.bin",
       "fs_md5": "e9a0ab2ece7b9e4585440e99cdae701f",
       "notes": "0.9.919: the 'a flight controller is on this line' switch turns itself on when Rotorflight answers (on the line or over USB) or was seen here before; unticking it on purpose forgets the flight controller, so the receiver never fights the pilot. A plain servo converter never answers MSP, so it is never mistaken for one."
-    },
-    {
-      "name": "RXV2-0.9.918-fc-line-switch",
-      "url": "https://messiter.com/rxv2/release/v0.9.918/firmware.bin",
-      "fs_url": "https://messiter.com/rxv2/release/v0.9.918/littlefs.bin",
-      "fs_md5": "e8773369a3b18e02728d474d4c0a9e18",
-      "notes": "0.9.918: the Protocol page's 'a flight controller is on this line' switch explained; unticking it with a Rotorflight FC present asks first; the home page warns when it is off and switches it back on with one button (BT1 had it off: no volts or RPM, the collective held low at power-up)."
     }
   ],
   "rotorflight": {

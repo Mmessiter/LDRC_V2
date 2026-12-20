@@ -14,8 +14,8 @@ android {
         // Bump BOTH for every release published to messiter.com — the in-app
         // update check compares versionCode against rxv2app/release/manifest.json
         // (publish with ../publish_app.sh, which reads these values).
-        versionCode = 621
-        versionName = "5.221"
+        versionCode = 622
+        versionName = "5.222"
     }
     buildTypes {
         release { isMinifyEnabled = false }

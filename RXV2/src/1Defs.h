@@ -32,7 +32,7 @@
 //  Firmware version
 //*********************************************************************
 
-constexpr const char* FW_VERSION = "RXV2-0.9.930-empty-no-wake";
+constexpr const char* FW_VERSION = "RXV2-0.9.931-look-help";
 
 //*********************************************************************
 //  Auto-update manifest URLs
