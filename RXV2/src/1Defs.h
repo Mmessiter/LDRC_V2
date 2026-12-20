@@ -815,7 +815,8 @@ inline rmt_obj_t*  ppmRmt      = nullptr;
 
 struct RxStats {
     uint32_t packets       = 0;
-    uint32_t lastMillis    = 0;
+    uint32_t lastMillis    = 0;      // RADIO HEARD: the last packet of any kind (hopping, the choice of radio, every "a transmitter is there" gate)
+    uint32_t aliveMillis   = 0;      // CONTROL ALIVE: what the output's failsafe goes by (controlAliveAfterPacket, below). 0 = no channels since power-on
     uint8_t  lastPayload   = 0;
     uint8_t  lastBytes[32] = {0};
     uint8_t  maxPayload    = 0;
@@ -823,6 +824,32 @@ struct RxStats {
     uint32_t acksWritten   = 0;
 };
 inline RxStats rx;
+
+// CONTROL-ALIVE-BEGIN (dev/empty_packet_test.sh compiles this block on the Mac)
+// (20 Dec 2026, Malcolm's decision) A PACKET WITHOUT CHANNELS DOES NOT WAKE THE OUTPUTS. Until now the output's
+// failsafe was the age of rx.lastMillis, which EVERY packet moves: one acknowledged empty packet (2 bytes, the flags
+// only) ended a failsafe, a CRSF line let go was taken back, and the frames flowed again carrying channelMicros AS
+// HELD - never emptied behind a loss. A receiver left powered after a link lost while armed would have given its old
+// arming and throttle values to the flight controller as valid ones, until real channels came. The transmitter is
+// to LOOK for its receivers with exactly such packets (an ELRS model memory loaded, its safety switch on: it reads the
+// ID from the acknowledgement and then loads the right memory), so:
+//  - rx.lastMillis stays what it was, RADIO HEARD: every packet moves it, and the acknowledgement, the hopping, the
+//    choice of radio and every "a transmitter is there" gate go by it exactly as before;
+//  - rx.aliveMillis is CONTROL ALIVE, and the output's failsafe is ITS age. A packet whose channels were taken always
+//    moves it. A packet without channels (empty, or parameters only) moves it ONLY WHILE THE LINK IS ALIVE - channels
+//    taken since power-on and no failsafe (its age not over the hold) - so it keeps a live link alive exactly as
+//    before, and can neither end a failsafe nor be the first contact.
+// THE TRAP: in ordinary flight MOST packets are empty (the transmitter sends only the channels that changed or are
+// due: with still sticks one channel packet every 50 ms and about 24 empty ones between, transceiver.h
+// EncodeTheChangedChannels). While the link is alive the two times are THE SAME NUMBER after every packet, so nothing
+// of a connected flight changes: not the hold, not the moment of the failsafe (dev/empty_packet_test.sh plays both
+// rules side by side). "Alive" here and "no failsafe" in Output.h are one comparison: age <= hold / age > hold.
+inline uint32_t controlAliveAfterPacket(uint32_t aliveMs, uint32_t nowMs, bool channelsTaken, uint32_t holdMs) {
+    if (channelsTaken) return nowMs;                                         // real channels: first contact, or the failsafe's end, or one more of a live link
+    if (aliveMs && (uint32_t)(nowMs - aliveMs) <= holdMs) return nowMs;      // no channels, link alive: it stays alive (THE TRAP)
+    return aliveMs;                                                          // no channels, never connected or in failsafe: heard, and nothing wakes
+}
+// CONTROL-ALIVE-END
 
 // BLE-interference quarantine for the link statistics (Malcolm 2026-07-27,
 // lodge test: TX-side perfect at 1 m, RX blackbox pessimistic). The ESP32's

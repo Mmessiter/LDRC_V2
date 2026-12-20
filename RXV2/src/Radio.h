@@ -820,6 +820,7 @@ inline void radioPoll() {
 
         rx.packets   += 1;
         rx.lastMillis = millis();
+        bool channelsTaken = false;   // (20 Dec 2026) did this packet write channels? Only then may it wake the outputs
 
         // tryBind switches pipes and pre-loads acks itself if it fires.
         if (!bindState.bound) {
@@ -829,7 +830,21 @@ inline void radioPoll() {
             // from the TX), not channel data — route it to the param parser.
             uint16_t mask = (size >= 2) ? ((uint16_t)rx.lastBytes[0] | ((uint16_t)rx.lastBytes[1] << 8)) : 0xFFFF;
             if (mask == 0) readExtraParameters(rx.lastBytes, size);
-            else           decodeChannelData(rx.lastBytes, size);
+            else           channelsTaken = decodeChannelData(rx.lastBytes, size);
+        }
+        // (20 Dec 2026) CONTROL ALIVE, beside RADIO HEARD above (1Defs.h CONTROL-ALIVE): a packet without channels keeps
+        // a live link alive as it always did, but it neither ends a failsafe nor is a first contact. Everything below -
+        // the acknowledgement with its payload (the transmitter's look reads the ID there) and the hop - is as it was,
+        // for every packet: the link is ready the instant real channels come.
+        rx.aliveMillis = controlAliveAfterPacket(rx.aliveMillis, rx.lastMillis, channelsTaken, OUTPUT_FAILSAFE_MS);
+        if (bindState.bound && rx.aliveMillis != rx.lastMillis) {
+            // Heard, and not woken: one line for each such spell (RAM only), so that the log tells it.
+            static uint32_t saidFor = 1;
+            if (saidFor != rx.aliveMillis) {
+                saidFor = rx.aliveMillis;
+                events.add(rx.aliveMillis ? "Transmitter heard: waiting for its channels (failsafe kept)"
+                                          : "Transmitter heard: waiting for its channels (not connected yet)");
+            }
         }
 
         loadNextAck();

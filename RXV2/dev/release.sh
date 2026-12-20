@@ -193,6 +193,8 @@ zsh dev/armlock_test.sh | tail -1 | grep -q "ALL PASS" || die "dev/armlock_test.
 ok "armlock_test"
 zsh dev/sim_notx_test.sh | tail -1 | grep -q "ALL PASS" || die "dev/sim_notx_test.sh failed - run it to see why"
 ok "sim_notx_test"
+EMPTY_TEST_QUIET=1 zsh dev/empty_packet_test.sh | tail -1 | grep -q "ALL PASS" || die "dev/empty_packet_test.sh failed - run it to see why"
+ok "empty_packet_test (a packet without channels keeps a live link alive, and wakes nothing)"
 node dev/gear_test.js | tail -1 | grep -q "ALL PASS" || die "dev/gear_test.js failed - run it to see why"
 ok "gear_test"
 node dev/escprog_proto_test.js | tail -1 | grep -q "ALL PASS" || die "dev/escprog_proto_test.js failed - run it to see why"

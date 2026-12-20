@@ -436,8 +436,12 @@ inline void sbusTick() {
     // rx.lastMillis updates on EVERY received packet, so it tracks the true link
     // state; hold the last channel values meanwhile (correct — nothing changed).
     // Fall back to lastChannelDataMs pre-bind / before the first packet.
-    uint32_t linkRef   = (bindState.bound && rx.lastMillis) ? rx.lastMillis
-                                                            : lastChannelDataMs;
+    // (20 Dec 2026) rx.aliveMillis, not rx.lastMillis: the same number after every packet of a LIVE link, empty ones
+    // included - all of the above stands. But a packet without channels no longer ENDS a failsafe, and is no first
+    // contact: it used to bring the frames back with channelMicros as held behind the loss, the arming and throttle
+    // values of a lost model among them (1Defs.h CONTROL-ALIVE; the transmitter's look sends exactly such packets).
+    uint32_t linkRef   = (bindState.bound && rx.aliveMillis) ? rx.aliveMillis
+                                                             : lastChannelDataMs;
     uint32_t age       = millis() - linkRef;
     bool     frameLost = age > 100;
     bool     failsafe  = age > OUTPUT_FAILSAFE_MS;   // v1 FAILSAFE_TIMEOUT — hold last good values below this

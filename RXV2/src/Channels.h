@@ -48,12 +48,14 @@ inline uint8_t decompressedSize(uint8_t payloadBytes) {
 //*********************************************************************
 // Mirrors v1's Decompress() + RearrangeTheChannels() (no MapToSBUS — that
 // happens at frame build time in Output.h).
+// True = its channels were taken into channelMicros[] (20 Dec 2026: only such a packet is a first contact or ends a
+// failsafe - Radio.h, 1Defs.h CONTROL-ALIVE). False = nothing was written: too short, no channels, or crazy values.
 
-inline void decodeChannelData(const uint8_t* payload, uint8_t size) {
+inline bool decodeChannelData(const uint8_t* payload, uint8_t size) {
     channelPacketsRx++;
-    if (size < 4) return;
+    if (size < 4) return false;
     uint16_t mask = (uint16_t)payload[0] | ((uint16_t)payload[1] << 8);
-    if (mask == 0) return;                               // parameter packet, not channel data
+    if (mask == 0) return false;                         // parameter packet, not channel data
 
     uint16_t compressed[16] = {0};
     uint8_t  nData = size - 2;
@@ -76,7 +78,7 @@ inline void decodeChannelData(const uint8_t* payload, uint8_t size) {
         for (uint8_t i = 0; i < 16; ++i) {
             if (mask & (1u << i)) {
                 uint16_t v = raw[q++];
-                if (v < CH_MIN_MICROS || v > CH_MAX_MICROS) return;   // crazy → hold last good
+                if (v < CH_MIN_MICROS || v > CH_MAX_MICROS) return false;   // crazy → hold last good
             }
         }
     }
@@ -121,6 +123,7 @@ inline void decodeChannelData(const uint8_t* payload, uint8_t size) {
         }
     }
     lastChannelDataMs = nowc;
+    return true;
 }
 
 #endif // _SRC_CHANNELS_H

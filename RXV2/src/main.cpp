@@ -903,8 +903,9 @@ void loop() {
         // transmitter is heard too (1Defs.h SIM-NOTX: a restart with the transmitter off started the sim's motor).
         {
             static bool simFsPosture = false;
-            uint32_t linkRef = (bindState.bound && rx.lastMillis) ? rx.lastMillis
-                                                                  : lastChannelDataMs;
+            // (20 Dec 2026: rx.aliveMillis, as sbusTick - a packet without channels does not end the sim's failsafe either)
+            uint32_t linkRef = (bindState.bound && rx.aliveMillis) ? rx.aliveMillis
+                                                                   : lastChannelDataMs;
             const bool everHeard = lastChannelDataMs != 0;
             const bool lost = simGivenFailsafe(everHeard, (uint32_t)(millis() - linkRef), OUTPUT_FAILSAFE_MS);
             const bool driven = lost && failsafeDrive();   // B29: the ticked channels only
