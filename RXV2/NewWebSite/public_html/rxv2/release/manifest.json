@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "name": "RXV2-0.9.930-empty-no-wake",
+      "url": "https://messiter.com/rxv2/release/v0.9.930/firmware.bin",
+      "fs_url": "https://messiter.com/rxv2/release/v0.9.930/littlefs.bin",
+      "fs_md5": "fc8971b738725fb75cd8dd673e54125b",
+      "notes": "After a real failsafe (over 3 seconds without the transmitter) the receiver now waits for a packet that carries stick positions before it leaves failsafe, so it never acts on old stick positions. An empty packet still keeps a live link alive, as before. Needed for the transmitter's new search for an LDRC model under an ELRS memory."
+    },
+    {
       "name": "RXV2-0.9.928-flight-swaps",
       "url": "https://messiter.com/rxv2/release/v0.9.928/firmware.bin",
       "fs_url": "https://messiter.com/rxv2/release/v0.9.928/littlefs.bin",
@@ -76,13 +83,6 @@
       "fs_url": "https://messiter.com/rxv2/release/v0.9.918/littlefs.bin",
       "fs_md5": "e8773369a3b18e02728d474d4c0a9e18",
       "notes": "0.9.918: the Protocol page's 'a flight controller is on this line' switch explained; unticking it with a Rotorflight FC present asks first; the home page warns when it is off and switches it back on with one button (BT1 had it off: no volts or RPM, the collective held low at power-up)."
-    },
-    {
-      "name": "RXV2-0.9.917-fc-armed-word",
-      "url": "https://messiter.com/rxv2/release/v0.9.917/firmware.bin",
-      "fs_url": "https://messiter.com/rxv2/release/v0.9.917/littlefs.bin",
-      "fs_md5": "d87d1569b5a3a2e7b27164bd29740914",
-      "notes": "With a Rotorflight flight controller answering, its own word on ARMED now rules the radios: Bluetooth and WiFi stay up while it says disarmed, transmitter on or off, and go down when it says armed. The arming channel is only a fallback. The Receiver settings page says when the saved failsafe applies."
     }
   ],
   "rotorflight": {

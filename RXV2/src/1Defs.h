@@ -32,7 +32,7 @@
 //  Firmware version
 //*********************************************************************
 
-constexpr const char* FW_VERSION = "RXV2-0.9.928-flight-swaps";
+constexpr const char* FW_VERSION = "RXV2-0.9.930-empty-no-wake";
 
 //*********************************************************************
 //  Auto-update manifest URLs
