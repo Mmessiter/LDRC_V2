@@ -26,7 +26,7 @@
 - 4 banks (flight modes), or 6 with **Six banks** on (Model options), each with its own curves, trims and mixes. With a Version 2 receiver, the phone app follows the transmitter's count.
 - Curves of 3, 5, 7 or 9 points for every channel in every bank (every point keeps its height when you change the count), 3 rates, 32 mixes, 8 timed macros, servo speed, subtrim, reverse, failsafe.
 - **Eight switches, any job:** banks, motor, safety, rates, buddy, or the input of any channel 5–16.
-- **Wireless buddy box** with no extra hardware, and a "nudge" mode for the instructor.
+- **Wireless buddy box** with no extra hardware, and a "nudge" mode for the instructor. From B220, also with a model flown by ELRS.
 
 **Model memories**
 - 90 model memories, and as many backups as the card holds.
@@ -270,6 +270,12 @@ motherboard is coming later on. This is because it's much more convenient to mod
 The transmitter can also carry an **ExpressLRS (ELRS) transmitter module** inside its case, to fly models that have an ELRS receiver as well as your LDRC models: for example a helicopter on a RadioMaster Nexus-XR, which has Rotorflight and an ELRS receiver built in. Malcolm uses a RadioMaster Ranger Nano. **The released firmware flies ELRS from B216** (December 2026). LDRC flying is unchanged.
 
 **To fly a model, follow the build guide's [Connecting an ELRS model](https://messiter.com/ldrc/build.html#elrs):** what must match at both ends (the ExpressLRS version, the binding phrase, the region), ten steps in the transmitter's own words, and what to do when it does not connect.
+
+**From release B220** (December 2026):
+
+- **LDRC models beside ELRS ones.** With an ELRS memory loaded and the safety on, switch an LDRC model on. The transmitter finds it, loads its own memory and ends the ELRS link, in about two seconds. Automatic model selection must be on, and the model's receiver needs firmware 0.9.930 or later. Once an ELRS model has been heard, it looks again only after the transmitter is switched off and on, or after you choose an LDRC memory and then the ELRS one again.
+- **The wireless buddy box works with an ELRS model.** The two transmitters still talk by LDRC. Only the instructor's needs the module: set **Updates a second** to 333Hz Full there, and do a range check with the buddy switched on before the first flight.
+- **A Nexus-XR and an LDRC receiver:** fit an LDRC receiver to a Nexus-XR only if it is the primary receiver. Otherwise use a [dongle](https://messiter.com/rotorflight/dongle.html).
 
 **To update the module, or change its binding phrase, leave it in the transmitter** (from release B218; tried for real on Malcolm's own, a Ranger Nano on ExpressLRS 4.1.0). On the ground only, safety on, model off:
 

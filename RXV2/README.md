@@ -29,7 +29,7 @@
   - **Nothing can be changed while the model is armed.** Every setting it writes is read back to check it.
   - **A tune that cannot fly is refused.** It will not pass on rates, PIDs or governor settings that would leave roll, pitch or yaw with no response, or no head speed. That holds from the phone and from the transmitter. A blank box stops the save: it is never sent as zero.
 - **The same board has other jobs:**
-  - **Dongle:** with no radios fitted, on a spare flight-controller port, it gives the phone app to a helicopter flown with any make of radio. See [messiter.com/rotorflight/dongle.html](https://messiter.com/rotorflight/dongle.html).
+  - **Dongle:** with no radios fitted, on a spare flight-controller port, it gives the phone app to a helicopter flown with any make of radio. See [messiter.com/rotorflight/dongle.html](https://messiter.com/rotorflight/dongle.html). On a Nexus-XR (ELRS receiver built in): fit an LDRC receiver only if it is the primary receiver; otherwise use a dongle.
   - **Simulator mode:** plugged into a computer (flight controller unplugged), it becomes a USB joystick and keyboard, so your transmitter flies RealFlight or neXt.
   - **Simulator interface** (no radios fitted): turns another make of receiver, wired to D5, into the same USB joystick.
 
@@ -243,7 +243,7 @@ Blades off for every test. Unplug the motor too, unless the test needs it. The f
 2. **Link:** switch the transmitter on and off. Watch each radio go "receiving", "standby", "listening".
 3. **Controls:** *View channels* shows 16 live bars and a 3-D helicopter that follows your sticks.
 4. **Telemetry:** wired to the flight controller, the transmitter shows volts, head speed and ESC temperature.
-5. **Failsafe:** set it first (SBUS/IBUS/PPM: on the transmitter; CRSF with Rotorflight: Rotorflight's own Failsafe tab, in the Configurator). Blades off, model held down, run the motor slowly, then switch the transmitter off: the motor stops and stays stopped.
+5. **Failsafe:** set it first (SBUS/IBUS/PPM: on the transmitter; CRSF with Rotorflight: Rotorflight's own Failsafe tab, in the Configurator). Blades off, model held down, run the motor slowly, then switch the transmitter off: the motor stops and stays stopped. From 0.9.930, after a real failsafe (over 3 seconds without the transmitter) the receiver leaves it only on a packet that carries stick positions, never on old ones.
 6. **Range:** walk well past your flying distance with a helper at the model, safety on ([Build one](https://messiter.com/ldrc/build.html#testing) has the steps).
 7. **After the first hover:** *Flight analysis* shows the link. A longest gap under about 30 ms is excellent.
 8. **Back up** the Rotorflight settings before the first real flight.

@@ -130,7 +130,7 @@ We checked the makers' own documents in October 2026, and read Rotorflight's thr
 
 Other systems have most of these too.
 
-- **Wireless buddy box** with no extra modules, and a "nudge" mode: the pupil flies, the instructor can nudge. Once it has the model, the pupil's transmitter loads it by itself. (Spektrum's Pilot Link avoids the need another way: the pupil's radio needs no model at all.)
+- **Wireless buddy box** with no extra modules, and a "nudge" mode: the pupil flies, the instructor can nudge. Once it has the model, the pupil's transmitter loads it by itself. From B220 it also teaches on a model flown by ELRS: the two transmitters still talk by LDRC, and only the instructor's needs the ELRS module. (Spektrum's Pilot Link avoids the need another way: the pupil's radio needs no model at all.)
 - **Send a model memory to a friend's transmitter** over the radio link. A Version 1 transmitter can send its models to a Version 2 over the air (tested), and two Version 2s swap them.
 - **One-button updates from the internet** for the whole transmitter. It can update the receiver too, and it tells you when a new version is ready.
 - **Updates that protect your models**: a firmware that would read your models differently is refused, and the old one comes back by itself.
