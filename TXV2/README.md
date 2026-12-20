@@ -101,7 +101,7 @@
 | `Help files for SD/` | The help texts (74): one for each of the 72 help pages, and two kept for reference |
 | `Noises/` | The sounds: voice messages, prompts and sound effects |
 | `Circuits/` | The circuit boards as Proteus projects, with Gerbers in the `CADCAM` folders. `Transmitter - CADCAM` is the transmitter's main board. The `Receiver` and `SensorHub` folders are Version 1's receiver boards |
-| `STL files/` | The printed case. `STL files/V2/` holds the Version 2 parts. The rest are the Version 1 parts that Version 2 shares. STEP sources in `STL files/STEP files/` |
+| `STL files/` | The printed case. `STL files/V2 lean/` holds the new case (December 2026). `STL files/V2/` holds the Version 2 parts. The rest are the Version 1 parts that Version 2 shares. STEP sources in `STL files/STEP files/` |
 | `Images/` | Photographs |
 | `dev/` | Malcolm's tools: the release tool, the firmware packager, the publisher of this folder |
 | `V1B-UPDATES.md` | The change log, newest first. Version 2 was called "V1B" while it was being made |
@@ -188,6 +188,7 @@
 
 <sub>The printed parts. Previews drawn from the CAD files.</sub>
 
+- **The new case** (December 2026) in [`STL files/V2 lean`](STL%20files/V2%20lean): smaller and lighter, deep finger grooves, and an ELRS module is screwed in under a gate. For a new transmitter with the 16 MB screen, print this one. Its README lists every part and screw; the build guide has a section, [The new case](https://messiter.com/ldrc/build.html#tx-case-lean). Choose one case: the parts of the two do not mix.
 - **Version 2 parts** in [`STL files/V2`](STL%20files/V2): **two case fronts**, one for each screen (`TXV12_FRONT_16m_V2.step` for the 16 MB IPS panel, `TXV12a_Front_4meg_V2.step` for the 4 MB CrowPanel: their dimensions differ slightly), the case back `TXV12a_BACK_V2.step`, and the charger bay `CHARGERBAY.stl`, which takes the place of Version 1's JR module bay on the back and holds the USB-C charger module. The fronts and the back are STEP files; most slicers open them directly.
 - **Shared with Version 1** in `STL files/`: `TX_HANDLE`, `TX_SUPPORT`, `GimbalP` (gimbal protector), `LEDMOUNT`, `SPACER`. (`MODBAY` and `Blank` are Version 1's JR module bay: a Version 2 prints the charger bay there instead.)
 - **For an ELRS module** (optional): a new back, the module and charger bay, a gluing jig, a dummy module and a storage box in [`STL files/V2/ELRS`](STL%20files/V2/ELRS). See [Optional: an ELRS module](#optional-an-elrs-module).

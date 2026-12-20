@@ -4,6 +4,8 @@ For a transmitter that carries an ExpressLRS (ELRS) module inside its case. Thes
 
 First add the signal wire to the main board: [Optional: an ELRS module](https://messiter.com/ldrc/build.html#tx-elrs). To fly a model: [Connecting an ELRS model](https://messiter.com/ldrc/build.html#elrs).
 
+**Building the new case?** Its own back, bay and gate are in [`../../V2 lean`](../../V2%20lean): there the module is screwed in under a gate, which is far more secure. From this folder the new case uses only the jig, the dummy module and the storage box. The back and the click bay here are for the Version 2 case.
+
 There is one set of parts: the module sits high in the back, and it clicks into its bay. Each part is here twice: a STEP file for editing and an STL file lying as it prints.
 
 <img src="elrs-case-parts.png" width="800" alt="The new case back seen from behind in two views, drawn from the design files: the module and charger bay in its longer, higher opening; the module in its pocket under two straps, its aerial going up through the taller handle; the charger's USB-C lead plugged in from the right.">

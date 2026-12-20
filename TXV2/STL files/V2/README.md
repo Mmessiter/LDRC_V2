@@ -18,4 +18,6 @@ The other parts (handle, supports, gimbal protector, antenna parts) are the Vers
 
 **For an ELRS module inside the case** (optional): a new back with a higher opening, the module and charger bay that the module clicks into, a jig for gluing the module's pin strip, a dummy module and a storage box are in the [`ELRS`](ELRS) folder.
 
+**A new case** (December 2026), smaller and lighter, with the ELRS module screwed in, is in [`../V2 lean`](../V2%20lean). For a new transmitter with the 16 MB screen, print that one. This case stays as it is.
+
 How to build the whole transmitter: https://messiter.com/ldrc/build.html
