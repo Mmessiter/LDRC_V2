@@ -81,6 +81,8 @@ holds the ID it connects; if not, you are asked again.|
 An ELRS memory loaded, safety on, and an LDRC model switched|
 on: AMS finds it and loads its memory too. See the ELRS|
 settings help: 'An LDRC model switched on'.|
+An ELRS model is known by its number, not by an ID: see|
+'Which memory is loaded (AMS)' in the ELRS settings help.|
 With AMS off, the model now loaded is used, whatever its ID.|
 Switch AMS on or off in 'Transmitter setup', then 'System'.|
 Store each model's ID on 'Model setup', then 'Model IDs'. An ID|

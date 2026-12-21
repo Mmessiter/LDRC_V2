@@ -4,6 +4,17 @@ SET 'ONLY THIS NUMBER' TO ON FOR EVERY ELRS MODEL:|
 (ExpressLRS calls it Model Match.) While it is Off, the model's|
 receiver obeys EVERY model memory set to ELRS, at once, with that|
 memory's sticks. Nothing on the transmitter stops it.||
+WHICH MEMORY IS LOADED (AMS):|
+An LDRC model is found whatever memory is loaded, an ELRS|
+memory too: see 'An LDRC model switched on' below.|
+An ELRS model has no ID to search by. Its number protects it:|
+with Only this number On, its receiver takes sticks from a|
+memory with that number and from no other.|
+A wrong ELRS memory loaded? With AMS on, the safety on and|
+the front page showing, the transmitter asks the receiver its|
+number. If just one other ELRS memory has that number, that|
+memory is loaded. If not, WRONG MODEL NUMBER stays: choose the|
+model's memory by hand.||
 THIS MODEL'S NUMBER:|
 Give every ELRS model its own number, 0 to 62. The module keeps|
 its settings once for each number, so each model has its own.|
