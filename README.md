@@ -277,6 +277,35 @@ Prices are approximate retail prices in October 2026. LDRC prices are for parts 
 
 ---
 
+## Where LDRC stands, and what comes next
+
+Written 21 December 2026. The same list, with pictures, is on the website: [Where LDRC stands, and what comes next](https://messiter.com/ldrc/roadmap.html).
+
+### Today (published, and can be built now)
+
+- **Its own radio link**, with receivers of one to three radios.
+- **ExpressLRS too:** fit an ExpressLRS module in the bay and the same transmitter flies ExpressLRS receivers. The module is set up on the transmitter's own screen.
+- **It finds the model:** switch on an LDRC model and its memory is loaded, even if an ExpressLRS memory was loaded.
+- **Wireless buddy** with no cable and no extra hardware, on LDRC models and on ExpressLRS models. Range-tested through walls.
+- **Rotorflight without a laptop:** on the transmitter's screen or on your phone (iPhone and Android).
+- **Updates with no cable:** the transmitter, its screen, the receivers and the dongles.
+- **Telemetry you can read**, spoken warnings, and a flight log in plain English.
+- **Help on every page** of the transmitter, and the same help on the website.
+- **A case you can print:** two to choose from. The new one holds the ExpressLRS module behind a screwed gate.
+- **A main board made for you:** ordered ready-built from the published files.
+- **Stick modes 1 to 4.**
+- **Free and open:** firmware, boards, case and phone apps.
+
+### Planned before the summer of 2027
+
+- **Most other receivers:** support for a multiprotocol module in the same bay. **A transmitter built today will need no change to its electronics:** the support comes as a free update, by Check for update. Each protocol will be listed as we test it.
+- **The revised main board:** revision 2, with the power switch built in, checked and published for every builder to order.
+- **Buddy flying, proven at the field:** wireless buddy with an ExpressLRS model has passed its range tests. Next come flights with real pupils.
+
+Nothing here is a reason to wait: a transmitter built today gets every new feature as a free update, with no cable.
+
+---
+
 ## How to get one
 
 There is nothing to buy from us. You build your own, and Malcolm will help.
