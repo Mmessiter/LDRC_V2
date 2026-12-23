@@ -1,0 +1,130 @@
+// A dongle, and the phone app's walk through the banks (0.9.932) - run by dev/dongle_banks_test.sh against the REAL code of src/MspFc.h.
+// The pretend flight controller does what Rotorflight 4.6 does (read in its sources, seen on the bench): a select while armed is
+// answered and not done; its bank switch is applied when it MOVES, and afresh after every save (250).
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <functional>
+#include <random>
+#include <string>
+#include <vector>
+static int fails = 0, checks = 0;
+#define OK(c, what) do { ++checks; const bool good_ = (c); if (!good_) ++fails; printf("%s %s\n", good_ ? "PASS" : "FAIL", what); } while (0)
+#define QUIET(c, what) do { ++checks; if (!(c)) { ++fails; printf("FAIL %s\n", what); } } while (0)
+// ---- what the code stands on
+static uint32_t nowMs = 100000;
+static uint32_t millis() { return nowMs; }
+struct EventLog { static constexpr size_t MSG_LEN = 80; std::vector<std::string> said; void add(const char* m) { said.push_back(m); } } events;
+static bool dongleEnabled = true, fcTelemetryEnabled = true, mspBridgeActive = false, txParamBusy = false, bbCheckActive = false;
+struct { bool detected = true, armed = false; uint32_t armedMs = 1; } fcInfo;
+struct { uint32_t lastMillis = 0; } rx;
+enum { PROTO_CRSF = 1, PROTO_SBUS = 2 }; static int currentProtocol = PROTO_CRSF;
+constexpr uint32_t LINK_QUIET_MS = 2000;
+namespace UsbHostMsp { static bool on = false; static bool active() { return on; } }
+static volatile uint8_t mspWaitFunction = 0xFF; static bool mspProbeOutstanding() { return false; }
+static uint8_t telemGuardBeforeSave(const char*) { return 0; }
+constexpr uint8_t MSP_PID = 112, MSP_SET_PID = 202, MSP_PID_PROFILE = 94, MSP_SET_PID_PROFILE = 95, MSP_RC_TUNING = 111, MSP_SET_RC_TUNING = 204, MSP_SELECT_SETTING = 210, MSP_STATUS = 101,
+                  MSP_EEPROM_WRITE = 250, MSP_REBOOT = 68, MSP_GOVERNOR_PROFILE = 148, MSP_SET_GOVERNOR_PROFILE = 149;
+#include STATE_BLOCK
+#include RULES_BLOCK
+// ---- the pretend flight controller
+struct Fc {
+    int pid = 0, rate = 0, sw = -1, swLast = 0;        // sw: its bank switch says (-1: it has none, or no signal), swLast: what the switch last applied
+    bool armed = false, deaf = false; int P[6], boot = 0;
+    char by = 'S';                                      // who moved the bank last: S its switch (or its start), P the phone or the dongle
+    void reset() { pid = rate = 0; sw = -1; swLast = 0; armed = deaf = false; boot = 0; by = 'S'; for (int i = 0; i < 6; ++i) P[i] = 1000 + i; }
+    void look() { if (sw >= 0 && sw != swLast) { pid = sw; swLast = sw; by = 'S'; } }
+    void moveSwitch(int b) { sw = b; look(); }
+} fc;
+static std::vector<int> selects;                       // every select that reached it
+static bool mspRequestAndWait(uint8_t fn, const uint8_t* req, uint8_t len, uint8_t* out, uint16_t* outLen, uint32_t) {
+    nowMs += 12; if (fc.deaf) { nowMs += 1200; return false; }
+    if (outLen) *outLen = 0;
+    if (fn == MSP_SELECT_SETTING && len) { selects.push_back(req[0]); if (!fc.armed) { int v = req[0] & 0x7F; if (v >= 6) v = 0; (req[0] & 0x80 ? fc.rate : fc.pid) = v; if (!(req[0] & 0x80)) fc.by = 'P'; } }
+    else if (fn == MSP_SET_PID && len >= 2) fc.P[fc.pid] = req[0] | req[1] << 8;
+    else if (fn == MSP_PID && out) { out[0] = fc.P[fc.pid] & 255; out[1] = fc.P[fc.pid] >> 8; if (outLen) *outLen = 2; }
+    else if (fn == MSP_EEPROM_WRITE) { fc.boot = fc.pid; fc.swLast = fc.pid; fc.look(); }
+    else if (fn == MSP_STATUS) {                       // the digest, as mspDeliverResponse has it
+        fcInfo.armed = fc.armed; fcInfo.armedMs = nowMs; banks.fcPid = fc.pid; banks.fcRate = fc.rate; banks.pidCount = banks.rateCount = 6;
+        phonePid.heard(banks.fcPid, nowMs); phoneRate.heard(banks.fcRate, nowMs);
+    }
+    return true;
+}
+#include HOLD_BLOCK
+// ---- the board: the four-a-second question and the put-back, then the door the phone comes through (handleMspApi)
+static uint32_t pollAt = 0;
+static void run(uint32_t ms) { const uint32_t end = nowMs + ms; while ((int32_t)(end - nowMs) > 0) { nowMs += 10; if (dongleEnabled && nowMs - pollAt >= 250) { pollAt = nowMs; if (!fc.deaf) mspRequestAndWait(MSP_STATUS, nullptr, 0, nullptr, nullptr, 0); } bankPutBackTick(); } }
+static int ask(uint8_t fn, int d0 = -1, int d1 = -1, bool walk = false) {   // -> the value read, or 0
+    uint8_t d[2] = {(uint8_t)d0, (uint8_t)d1}; const uint8_t n = d0 < 0 ? 0 : d1 < 0 ? 1 : 2; uint8_t r[8] = {0}; uint16_t rn = 0;
+    bankBeforeClientRequest(fn, d, n, walk); const bool ok = mspRequestAndWait(fn, d, n, r, &rn, 1200); bankAfterClientRequest(fn, d, n, ok);
+    return rn >= 2 ? r[0] | r[1] << 8 : 0;
+}
+static int told() { return banks.fcPid == 0xFF || (dongleEnabled && phonePid.holds(banks.fcPid)) ? -1 : banks.fcPid; }   // banks.json's fc_pid
+static void fresh(bool dongle = true) { banks = BankState(); phonePid = phoneRate = PhoneBank(); oldAppWalk = OldAppWalk(); fc.reset(); fcInfo.armed = false; dongleEnabled = dongle; rx.lastMillis = 0; events.said.clear(); selects.clear(); run(600); }
+
+int main() {
+    // ================= 1. what a page is told
+    fresh();                                  OK(told() == 0, "a dongle, nothing chosen: the page is told where the flight controller is");
+    ask(210, 0); run(9000);                   OK(told() == -1, "a page selects the bank it is on already: its own choice, not told ...");
+    run(1500);                                OK(told() == 0, "... told again after ten seconds: the phone has left it where it was");
+    { bool ever = false; for (int b = 1; b < 6; ++b) { ask(210, b); run(300); if (told() >= 0) ever = true; ask(112); run(1500); if (told() >= 0) ever = true; } OK(!ever, "the old app's walk, banks 2 to 6: a page open on bank 1 is never told of it - it does not follow"); }
+    ask(210, 0); run(300);                    OK(told() == -1, "... nor as it comes back to bank 1"); run(10500); OK(told() == 0, "... told again ten seconds after its end");
+    ask(210, 2); run(5000);                   OK(told() == -1 && fc.pid == 2, "a page's own choice, bank 3: not told, and it stays (no put-back for a page on a dongle)");
+    fc.moveSwitch(1); run(300);               OK(told() == 1, "the pilot moves his switch to bank 2: told within a third of a second");
+    ask(210, 4); run(300);                    OK(told() == -1, "the page chooses bank 5: not told");
+    fc.moveSwitch(4); run(300);               OK(fc.pid == 4, "the switch moves to that very bank: nothing changes");
+    fc.moveSwitch(3); run(300);               OK(told() == 3, "... and moves on: told");
+    fresh(); fc.moveSwitch(1); run(300); ask(210, 3); ask(202, 77, 0); ask(250); run(300);
+                                              OK(fc.pid == 1 && told() == 1, "a save on bank 4 with the switch at 2: Rotorflight goes back to its switch, and that is told");
+    ask(210, 3); run(300);                    OK(fc.P[3] == 77 && told() == -1, "... the page selects bank 4 again to read it back: not told");
+    // ================= 2. an app from before: its walk is refused at its first question, a page's question never is for long
+    { OldAppWalk w; OK(!w.sayNo(1000), "no list of flights asked for: nobody is refused");
+      w.listAsked(8000, 100000);   OK(w.sayNo(100900), "the list asked for 8 s after connecting: the walk's first MSP 101 is refused");
+      OK(!w.sayNo(140000), "... once");
+      w.listAsked(8000, 200000);   OK(w.sayNo(230000) && !w.sayNo(230280) && w.sayNo(260000) && !w.sayNo(261000), "a page's question in between: asked again after 0.28 s, answered - and the walk's own, half a minute on, is refused");
+      w.listAsked(45000, 300000);  OK(!w.sayNo(300700), "the pilot's own Back up, 45 s after connecting: let through");
+      w.listAsked(8000, 400000);   OK(!w.sayNo(400001 + OLDWALK_DUE_MS), "after two and a half minutes nothing is due any more");
+      w.listAsked(8000, 4294967290u); OK(w.sayNo(700) && !w.sayNo(900), "the clock turns over in between: the same"); }
+    // ================= 3. a walk the pilot asked for (walk=1), cut short
+    auto walkTo = [](int upTo) { ask(101, -1, -1, true); for (int b = 1; b <= upTo; ++b) { ask(210, b, -1, true); run(400); ask(112, -1, -1, true); run(400); } };
+    fresh(); walkTo(3); OK(fc.pid == 3, "the walk has reached bank 4 and the app is closed");
+    run(4000); OK(fc.pid == 3, "... 4 s later still there"); run(3500); OK(fc.pid == 0 && !bankHeld(), "... within 8 s the dongle has put the flight controller back on bank 1");
+    OK(fc.boot == 0 && told() == 0, "nothing was saved, and the pages are told bank 1 again (the dongle put it there, not the phone)");
+    fresh(); walkTo(5); ask(210, 0, -1, true); selects.clear(); run(12000); OK(selects.empty() && !bankHeld(), "a walk that ends by itself: the dongle finds nothing to do, and sends nothing");
+    fresh(); walkTo(3); fc.armed = true; run(60000); OK(fc.pid == 3 && bankHeld(), "armed in the middle: the flight controller takes no select - it is waited out");
+    fc.armed = false; run(8000); OK(fc.pid == 0 && !bankHeld(), "... disarmed: put back on bank 1");
+    fresh(); fc.moveSwitch(1); run(300); walkTo(3); fc.moveSwitch(2); run(9000); OK(fc.pid == 2 && !bankHeld(), "the pilot's switch moves after the walk was cut short: the switch's bank stands, it is not taken back");
+    fresh(); walkTo(3); ask(210, 4); run(20000); OK(fc.pid == 4 && !bankHeld(), "a page chooses a bank after the walk: the page's bank stands");
+    fresh(); walkTo(3); fc.deaf = true; run(40000); fc.deaf = false; run(3000); OK(!bankHeld(), "a flight controller that has gone deaf: given up after five tries, no more questions");
+    // a restore that goes on after a break in the link longer than the put-back
+    fresh(); ask(101, -1, -1, true); ask(210, 3, -1, true); run(9000); OK(fc.pid == 0, "a restore, bank 4 selected, then 9 s without the phone: put back");
+    ask(202, 55, 0, true); OK(fc.P[3] == 55 && fc.P[0] == 1000, "... it goes on and writes: into bank 4, not into bank 1"); run(9000); OK(fc.pid == 0, "... and is put back again");
+    fresh(); ask(210, 3); run(300); fc.moveSwitch(1); run(300); selects.clear(); ask(112); OK(selects.empty() && fc.pid == 1, "a PAGE's read after the switch has moved: no bank is selected behind the pilot's back (as before)");
+    // ================= 4. at random, with a page that looks every 0.4 s and follows what it is told (app.js followSwitch): it may be moved by the pilot's switch alone
+    { std::mt19937 r(932); long followed = 0, wrong = 0, notTold = 0, left = 0, walks = 0, cut = 0, plays = 0;
+      for (int g = 0; g < 500; ++g) {
+        fresh(); fc.moveSwitch(r() % 6); run(300); int page = told();
+        auto look = [&](uint32_t ms) { for (uint32_t t = 0; t < ms; t += 400) { run(400); const int b = told(); if (b >= 0 && b != page) { if (fc.by == 'S') ++followed; else ++wrong; page = b; } } };
+        for (int k = 0; k < 14; ++k) {
+            const int what = r() % 6;
+            if (what == 0) { const int b = r() % 6; ask(210, b); page = b; look(800); }                                   // the pilot taps a bank on the page
+            else if (what == 1) { ask(210, page); ask(202, 9, 9); ask(250); ask(210, page); ask(112); look(800); }        // ... saves
+            else if (what == 2) { const int b = r() % 6; const bool seen = b != fc.pid && b != fc.swLast; fc.moveSwitch(b); look(800); if (seen && page != b) ++notTold; }   // ... moves his switch
+            else if (what == 3) { const int was = fc.pid; for (int b = 0; b < 6; ++b) { ask(210, b); look(1200); } ask(210, was); look(400); }   // an old app's walk, the page open and looking
+            else if (what == 4) {                                                                                          // the newer app's: the page waits meanwhile; sometimes cut short
+                run(9000); const int was = fc.pid; ++walks; ask(101, -1, -1, true); const int n = r() % 6; const bool whole = r() % 2;
+                for (int b = 0; b <= n; ++b) { ask(210, b, -1, true); run(500); } if (whole) ask(210, was, -1, true); else ++cut;
+                run(9000); if (fc.pid != was) ++left; look(400); }
+            else look(r() % 3000);
+        }
+        ++plays; }
+      char m[260]; snprintf(m, sizeof m, "%ld plays at random: the page followed the switch %ld times (%ld not told), was moved by a walk or a page %ld times; %ld walks, %ld cut short, %ld left the flight controller on another bank", plays, followed, notTold, wrong, walks, cut, left);
+      OK(followed > 800 && wrong == 0 && notTold == 0 && walks > 500 && cut > 200 && left == 0, m); }
+    // ================= 5. a receiver: as before (a phone's banks are put back while its transmitter is off, never touched under a live one)
+    fresh(false); ask(210, 3); run(300); OK(fc.pid == 3 && bankHeld() && !banks.walk, "a receiver, its transmitter off: a page's select opens the hold, as ever");
+    run(8000); OK(fc.pid == 0 && !bankHeld(), "... put back when the phone is quiet"); OK(told() == 0, "... and the pages are told as ever");
+    ask(112); OK(fc.pid == 3, "... a read of the page's gets its bank back first, as ever"); run(8000);
+    rx.lastMillis = nowMs; fresh(false); rx.lastMillis = nowMs; ask(210, 3); OK(!bankHeld(), "its transmitter on: no hold, as ever"); QUIET(told() == 3, "a receiver tells a phone's own bank as ever");
+    printf("%d checks, %d failures\n", checks, fails);
+    return fails ? 1 : 0;
+}

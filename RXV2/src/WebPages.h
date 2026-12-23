@@ -490,8 +490,10 @@ inline void handleBanksJson() {
     // Where the flight controller IS (0.9.844): fresh every 2 s while the
     // transmitter is on and a phone is watching (bankFollowTick), so a page
     // can follow the switch. -1 = unknown.
-    j += ",\"fc_pid\":";     j += (banks.fcPid  == 0xFF ? -1 : (int)banks.fcPid);
-    j += ",\"fc_rate\":";    j += (banks.fcRate == 0xFF ? -1 : (int)banks.fcRate);
+    // On a dongle (0.9.932) not when it is the phone itself that has it there: a page follows the switch, never the phone's own walk.
+    const bool ownPid = dongleEnabled && phonePid.holds(banks.fcPid), ownRate = dongleEnabled && phoneRate.holds(banks.fcRate);
+    j += ",\"fc_pid\":";     j += (banks.fcPid  == 0xFF || ownPid  ? -1 : (int)banks.fcPid);
+    j += ",\"fc_rate\":";    j += (banks.fcRate == 0xFF || ownRate ? -1 : (int)banks.fcRate);
     j += ",\"tx\":";         j += (bankTxLive() ? "true" : "false");
     j += ",\"armed\":";      j += (fcInfo.armed ? "true" : "false");
     j += ",\"fresh\":";      j += (fresh ? "true" : "false");          // fc_pid/fc_rate were read for this answer (0.9.908)
@@ -1165,9 +1167,19 @@ inline void handleMspApi() {
         return;
     }
 
+    // (0.9.932) A dongle and an app from before 23 Dec 2026: its automatic backup would now walk the flight controller through
+    // all its banks. This answer ends it before the first one (OldAppWalk, MspFc.h); a page asks again and is answered.
+    const bool walk = server.hasArg("walk");      // the newer apps mark what belongs to their own walk
+    if (dongleEnabled && fn == MSP_STATUS && bleActive && !walk && oldAppWalk.sayNo(millis())) {
+        events.add("Dongle: old app - its automatic backup (a walk through the banks) refused");
+        server.sendHeader("Cache-Control", "no-store");
+        server.send(503, "text/plain", "busy: ask again");
+        return;
+    }
+
     // Bank bookkeeping (0.9.567): note the switch's banks before a page's
     // first select, re-select the page's bank after a put-back. MspFc.h.
-    bankBeforeClientRequest(fn, reqBuf, reqLen);
+    bankBeforeClientRequest(fn, reqBuf, reqLen, walk);
 
     // 0.9.912: Rotorflight reads a fixed number of bytes for these and fills the rest from whatever its buffer held, so a
     // short block (an older backup replayed, a page that read nothing) is refused before it goes. The pages and the
@@ -3608,6 +3620,7 @@ inline void handleApiFlights() {
     // pilot is demonstrably on the ground, phone in hand (Malcolm 2026-08-03).
     // The async writer does the actual work over the next loop passes; the
     // page's 5 s refresh then shows the freshly saved flight.
+    if (dongleEnabled && bleActive) oldAppWalk.listAsked((uint32_t)(millis() - bleConnectedAtMs), millis());   // (0.9.932) only the app's backup asks a dongle for flights
     fltSaveAsapMs = millis();
     fltIndexWanted();             // a linked receiver reads any unread slot gently from now on (FlightLog.h)
     String j; buildFlightsListJson(j);

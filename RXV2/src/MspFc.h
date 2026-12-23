@@ -137,6 +137,7 @@ inline volatile uint32_t mspLastForegroundMs = 0;
 //*********************************************************************
 //  Bank put-back state (0.9.567) — see bankBeforeClientRequest below
 //*********************************************************************
+// BANKSTATE-BEGIN
 struct BankState {
     uint8_t  fcPid = 0xFF, fcRate = 0xFF;          // where the FC is now, as far as we know (0xFF = unknown)
     uint8_t  pidCount = 6, rateCount = 6;          // from MSP 101 bytes 24/26
@@ -148,10 +149,54 @@ struct BankState {
     uint32_t holdSinceMs = 0, lastClientMs = 0, lastTryMs = 0;
     uint32_t lastPollMs = 0;                       // a page last polled /api/banks.json (0.9.908: it is watching the switch)
     uint32_t holds = 0, putBacks = 0;
+    bool     walk = false;                         // (0.9.932) a dongle's hold: the app's own walk through the banks opened it
 };
 inline BankState banks;
+// BANKSTATE-END
+// DONGLEBANKS-BEGIN (dev/dongle_banks_test.sh compiles this block on the Mac)
+// A DONGLE AND THE PHONE'S BACKUP (0.9.932, 23 Dec 2026). A dongle user wrote: PIDs "written and verified", and after a
+// reconnect numbers that were neither the old ones nor the new. The app's automatic backup, a minute after EVERY
+// connection, walks the flight controller through all its banks. On a receiver it stands down while the transmitter is
+// on, and what it leaves behind is put back (below). A dongle cannot see the model's transmitter: the walk always ran -
+// and the PIDs and Rates pages FOLLOWED it from bank to bank, as if the pilot had moved his switch. A save then went
+// into whichever bank the walk had reached, read back the same and "verified". Three rules, for a dongle only:
+//  1. PhoneBank: a page follows the SWITCH, never the phone itself. A bank that a phone's own select has the flight
+//     controller on is not told to the pages (banks.json: -1, not known). A bank that changes without a select of ours is
+//     the switch (or a save: Rotorflight then looks at its switch afresh) - from there on it is told again.
+//  2. OldAppWalk: an app from before this fault was known (iPhone 5.228, Android 5.222 and older) is asked to leave its
+//     automatic walk alone, by the one answer it stops at: "no" to its first question for the banks. It asks for the list
+//     of flights seconds after connecting - no page of a dongle ever does - and that says the walk is coming.
+//  3. A walk that the pilot asked for (the newer apps mark its selects walk=1) and that is cut short - the app closed, the
+//     link lost - is undone like a receiver's: the hold below, for these selects only. A bank chosen on a PAGE stays, as
+//     ever on a dongle: with no bank switch that is how a pilot chooses the bank he flies.
+constexpr uint32_t PHONEBANK_BACK_MS = 10000;   // the flight controller left where it was this long: the phone has given it back (a walk only passes: 4 to 5 s a bank)
+struct PhoneBank {
+    uint8_t  at = 0xFF, base = 0xFF;            // the bank a phone's select has the flight controller on (0xFF: none), and where it was before the phone's first select
+    uint32_t sinceMs = 0;
+    void selecting(uint8_t fcNow)              { if (at == 0xFF) base = fcNow; }
+    void selected(uint8_t bank, uint32_t now)  { at = bank; sinceMs = now; }
+    void heard(uint8_t fcNow, uint32_t now)    { if (at != 0xFF && (fcNow != at || (at == base && (uint32_t)(now - sinceMs) >= PHONEBANK_BACK_MS))) at = 0xFF; }   // it moved without us; or it has long been back
+    bool holds(uint8_t fcNow) const            { return at != 0xFF && at == fcNow; }
+};
+constexpr uint32_t OLDWALK_LIST_MS  = 20000;    // the automatic backup asks for the list of flights 6 s after the app is ready: well inside this of the connection
+constexpr uint32_t OLDWALK_DUE_MS   = 150000;   // it waits up to two minutes for the pages to fall quiet before it asks for the banks
+constexpr uint32_t OLDWALK_AGAIN_MS = 600;      // a page that was told "busy" asks again 200 ms later (app.js, LDRC.msp); the walk never does
+struct OldAppWalk {
+    uint32_t dueMs = 0, saidNoMs = 0;                                           // 0 = nothing
+    void listAsked(uint32_t sinceConnectMs, uint32_t now) { dueMs = sinceConnectMs < OLDWALK_LIST_MS ? (now | 1) : 0; saidNoMs = 0; }
+    bool sayNo(uint32_t now) {                                                  // a question for the banks (MSP 101) has come
+        if (saidNoMs && (uint32_t)(now - saidNoMs) < OLDWALK_AGAIN_MS) { dueMs = saidNoMs; saidNoMs = 0; return false; }   // asked again at once: a page. Answered - and the walk is still to come
+        if (!dueMs) return false;
+        const bool due = (uint32_t)(now - dueMs) < OLDWALK_DUE_MS;
+        dueMs = 0; saidNoMs = due ? (now | 1) : 0;
+        return due;
+    }
+};
+inline PhoneBank  phonePid, phoneRate;
+inline OldAppWalk oldAppWalk;
 constexpr uint32_t BANK_IDLE_MS       = 5000;     // phone quiet this long → put the switch's banks back
 constexpr uint32_t BANK_CLIENT_TTL_MS = 600000;   // a phone select older than this is not re-selected for a stray read
+// DONGLEBANKS-END
 // millis() of a probe (or other fire-and-forget request) the FC has not yet
 // answered, 0 = none outstanding. The other half of the 0.9.562 hold-off:
 // Rotorflight keeps ONE request buffer, so a page read sent while a probe
@@ -586,6 +631,7 @@ inline void mspDeliverResponse(uint8_t func, const uint8_t* payload, uint16_t si
             if (size >= 27) {
                 banks.fcPid  = payload[23];
                 banks.fcRate = payload[25];
+                phonePid.heard(banks.fcPid, millis()); phoneRate.heard(banks.fcRate, millis());   // (0.9.932, used on a dongle)
                 if (payload[24] >= 1 && payload[24] <= 8) banks.pidCount  = payload[24];
                 if (payload[26] >= 1 && payload[26] <= 8) banks.rateCount = payload[26];
             }
@@ -1059,6 +1105,7 @@ inline bool telemApplySpeedSync(bool fast, bool* changed, char* msg, size_t msgL
 // Every exchange here is synchronous like a page's, from loop() only when
 // no other MSP traffic is outstanding (one request at a time at the FC).
 
+// BANKHOLD-BEGIN (dev/dongle_banks_test.sh compiles from here to BANKHOLD-END on the Mac, over a pretend flight controller)
 inline bool bankFnPidSide(uint8_t fn) {
     return fn == MSP_PID || fn == MSP_SET_PID || fn == MSP_PID_PROFILE || fn == MSP_SET_PID_PROFILE ||
            fn == 146 || fn == 147 ||                       // rescue profile read / write
@@ -1114,7 +1161,7 @@ inline bool bankTxLive() {
     return rx.lastMillis != 0 && (uint32_t)(millis() - rx.lastMillis) < LINK_QUIET_MS;   // (0.9.922: while its held channels still go out, the transmitter's bank switch is in command)
 }
 inline bool bankHeld()   { return banks.switchPid != 0xFF; }
-inline void bankRelease() { banks.switchPid = banks.switchRate = 0xFF; banks.savedPid = banks.savedRate = 0xFF; banks.tries = 0; }
+inline void bankRelease() { banks.switchPid = banks.switchRate = 0xFF; banks.savedPid = banks.savedRate = 0xFF; banks.tries = 0; banks.walk = false; }
 
 // What the FC does with a 210 byte (msp.c MSP_SELECT_SETTING: bit 7 = rates,
 // out of range → 0). Only a PHONE's select is the phone's choice — the
@@ -1142,16 +1189,17 @@ inline bool bankSelectSync(uint8_t b) {
     return true;
 }
 // Open a hold if none: note the switch's banks before the phone moves them.
-inline void bankOpenHold() {
+// walk (0.9.932): the select belongs to the app's own walk through the banks (a backup, a restore), not to a page.
+inline void bankOpenHold(bool walk = false) {
     if (bankHeld()) return;
-    if (dongleEnabled) {
+    if (dongleEnabled && !walk) {
         // The dongle cannot see the model's own transmitter, so it never
         // puts banks back by itself: a phone's bank stays until the switch
         // moves (Rotorflight re-applies the switch only on a change).
         if (!banks.txWarned) { banks.txWarned = true; events.add("Dongle: a phone's bank selection stays until the model's own bank switch is moved"); }
         return;
     }
-    if (bankTxLive()) {
+    if (!dongleEnabled && bankTxLive()) {
         if (!banks.txWarned) {
             banks.txWarned = true;
             events.add("A phone page selected a bank with the transmitter ON: the switch takes its bank back only when moved");
@@ -1167,23 +1215,28 @@ inline void bankOpenHold() {
     banks.holdSinceMs = millis();
     banks.savedPid = banks.savedRate = 0xFF;
     banks.tries = 0;
+    banks.walk = dongleEnabled;
     banks.holds++;
     char m[EventLog::MSG_LEN];
-    snprintf(m, sizeof(m), "Phone is selecting banks: the switch had PID bank %u, rates bank %u - back when the phone is quiet",
+    snprintf(m, sizeof(m), dongleEnabled ? "The app walks the banks (from PID bank %u, rates bank %u): back when it ends"
+                                         : "Phone is selecting banks: the switch had PID bank %u, rates bank %u - back when the phone is quiet",
              banks.switchPid + 1, banks.switchRate + 1);
     events.add(m);
 }
 
 // Called by handleMspApi for every page/app request, before it goes to the
 // FC. May run MSP exchanges of its own first (snapshot, re-select).
-inline void bankBeforeClientRequest(uint8_t fn, const uint8_t* data, uint8_t len) {
+inline void bankBeforeClientRequest(uint8_t fn, const uint8_t* data, uint8_t len, bool walk = false) {
     const uint32_t now = millis();
     if (banks.lastClientMs && (uint32_t)(now - banks.lastClientMs) > BANK_CLIENT_TTL_MS)
         banks.clientPid = banks.clientRate = 0xFF;          // yesterday's page is not today's
     banks.lastClientMs = now;
     if (fn == MSP_REBOOT) { banks.fcPid = banks.fcRate = 0xFF; return; }   // boots on its saved banks
     if (fn == MSP_SELECT_SETTING) {
-        if (len >= 1) bankOpenHold();
+        if (len < 1) return;
+        if (banks.walk && !walk) bankRelease();             // (0.9.932) a dongle: a page takes over from the walk - its bank stays, as ever
+        bankOpenHold(walk);
+        if (data[0] & 0x80) phoneRate.selecting(banks.fcRate); else phonePid.selecting(banks.fcPid);
         return;
     }
     const bool pidSide  = bankFnPidSide(fn)  || fn == MSP_EEPROM_WRITE;
@@ -1194,23 +1247,27 @@ inline void bankBeforeClientRequest(uint8_t fn, const uint8_t* data, uint8_t len
     const bool needPid  = pidSide  && banks.clientPid  != 0xFF && banks.fcPid  != banks.clientPid;
     const bool needRate = rateSide && banks.clientRate != 0xFF && banks.fcRate != banks.clientRate;
     if (!needPid && !needRate) return;
-    if (bankTxLive()) {   // 0.9.912: the transmitter's switch owns the banks - a re-select here would fly the phone's bank under a switch set elsewhere
+    // (0.9.932: the app's own walk on a dongle gets its bank back - a restore that goes on after a break in the link, and a put-back in it, must not write into the switch's bank)
+    if (bankTxLive() && !(dongleEnabled && walk)) {   // 0.9.912: the transmitter's switch owns the banks - a re-select here would fly the phone's bank under a switch set elsewhere
         static uint32_t lastSaid = 0;
         if ((uint32_t)(now - lastSaid) > 10000) { lastSaid = now; events.add("Bank re-select for the phone skipped: the transmitter is on, its switch owns the banks"); }
         return;
     }
-    bankOpenHold();
+    bankOpenHold(walk);
     char m[EventLog::MSG_LEN];
     snprintf(m, sizeof(m), "Bank re-selected for the phone before MSP %u:%s%s", fn,
              needPid ? " PID" : "", needRate ? " rates" : "");
     events.add(m);
-    if (needPid)  bankSelectSync(banks.clientPid);
-    if (needRate) bankSelectSync((uint8_t)(0x80 | banks.clientRate));
+    if (needPid)  { phonePid.selecting(banks.fcPid);   if (bankSelectSync(banks.clientPid)) phonePid.selected(banks.fcPid, now); }
+    if (needRate) { phoneRate.selecting(banks.fcRate); if (bankSelectSync((uint8_t)(0x80 | banks.clientRate))) phoneRate.selected(banks.fcRate, now); }
 }
 // ...and after the FC answered (ok = it did).
 inline void bankAfterClientRequest(uint8_t fn, const uint8_t* data, uint8_t len, bool ok) {
     if (!ok) return;
-    if (fn == MSP_SELECT_SETTING && len >= 1) bankNoteSelect(data[0], true);
+    if (fn == MSP_SELECT_SETTING && len >= 1) {
+        bankNoteSelect(data[0], true);
+        if (data[0] & 0x80) phoneRate.selected(banks.fcRate, millis()); else phonePid.selected(banks.fcPid, millis());
+    }
     // A phone that asks MSP_STATUS now BELIEVES the banks it was just told.
     // Until 0.9.582 the receiver kept the bank of the phone's LAST select
     // (10-minute TTL) and re-selected it before the next bank-side read -
@@ -1242,8 +1299,8 @@ inline void bankAfterClientRequest(uint8_t fn, const uint8_t* data, uint8_t len,
 inline void bankPutBackTick() {
     if (!bankHeld()) return;
     const uint32_t now = millis();
-    if ((currentProtocol != PROTO_CRSF || !fcTelemetryEnabled) && !UsbHostMsp::active()) { bankRelease(); return; }   // over USB the banks are still ours to put back (0.9.640)
-    if (bankTxLive()) {
+    if (!banks.walk && (currentProtocol != PROTO_CRSF || !fcTelemetryEnabled) && !UsbHostMsp::active()) { bankRelease(); return; }   // over USB the banks are still ours to put back (0.9.640)
+    if (!banks.walk && bankTxLive()) {
         // Rotorflight owns the banks from here; a note says where it was left.
         char m[EventLog::MSG_LEN];
         snprintf(m, sizeof(m), "Transmitter on before the banks went back: FC left on PID bank %u, rates bank %u "
@@ -1265,6 +1322,11 @@ inline void bankPutBackTick() {
     if (!bankReadSync()) {
         if (++banks.tries >= 5) { events.add("Bank put-back given up: the flight controller is not answering"); bankRelease(); }
         return;
+    }
+    if (banks.walk) {   // (0.9.932) a dongle
+        if (fcInfo.armed) return;                                                                  // it takes no select now: after the flight
+        if (banks.clientPid  != 0xFF && banks.fcPid  != banks.clientPid)  banks.switchPid  = banks.fcPid;    // not where the walk left it: the switch has moved it since
+        if (banks.clientRate != 0xFF && banks.fcRate != banks.clientRate) banks.switchRate = banks.fcRate;
     }
     const uint8_t wasPid = banks.fcPid, wasRate = banks.fcRate;
     bool ok = true;
@@ -1313,6 +1375,7 @@ inline void bankPutBackTick() {
     if (bootWrong) { banks.savedPid = banks.switchPid; banks.savedRate = banks.switchRate; }
     bankRelease();
 }
+// BANKHOLD-END
 
 //*********************************************************************
 //  Periodic probe — call from loop(), runs at low rate
