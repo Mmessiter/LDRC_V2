@@ -1735,7 +1735,7 @@ class MainActivity : AppCompatActivity() {
             // FC restart — reboot only after a CONFIRMED save (an unsaved
             // reboot would throw the whole restore away).
             if ((wroteGov || wroteMotor) && saved) req("/api/msp?fn=68")
-            if (!isHome) restError += (if (restError.isEmpty()) "" else ". ") + BankWalk.WARNING
+            if (!isHome || txCame) restError += (if (restError.isEmpty()) "" else ". ") + BankWalk.WARNING
             BankLease.giveBack()
             restDone++
             restPhase = "done"
@@ -1963,6 +1963,7 @@ class MainActivity : AppCompatActivity() {
             // page waits for the banks; what it has read stays good as long as
             // nothing is changed, and it goes on from there when all is quiet.
             val havePid = HashSet<Int>(); val haveRate = HashSet<Int>()   // banks read and confirmed
+            val missed = HashMap<Int, Int>()                              // reads without an answer, by bank (rates: 100 + bank); read again later, they count no more
             var yielded = false; var notHome = false
             fun walk(nPid: Int, nRate: Int) {
                 // Where the FC is NOW: a page may have chosen a bank since the start.
@@ -2002,13 +2003,14 @@ class MainActivity : AppCompatActivity() {
                         if ((if (rates) now.second else now.first) == b && missing == 0) {
                             for ((fn, r) in got) SessionCache.recordBanked(fn, b, r.contentType, r.body)
                             if (rates) haveRate.add(b) else havePid.add(b)
+                            missed.remove(if (rates) 100 + b else b)
                             snapDone += fns.size                       // planned items, however many tries
                             return
                         }
                         if (turn == 1) snapRetries++
                     }
                     snapDone += fns.size
-                    if (missing > 0) { failures += missing; return }
+                    if (missing > 0) { missed[if (rates) 100 + b else b] = missing; return }
                     trouble = "the flight controller did not stay on bank ${b + 1} while it was read — leave the transmitter off and back up again"
                 }
                 for (b in 0 until nPid) if (b !in havePid) bank(b, false, 112, 94, 148, 146)   // 146 = Rescue (per bank)
@@ -2078,6 +2080,7 @@ class MainActivity : AppCompatActivity() {
                         walking = true
                         try { walk(nPid, nRate) } finally { walking = false; BankLease.giveBack() }   // the FC is on its own banks: the pages go on
                     } while (yielded && trouble.isEmpty() && !notHome && !whole())
+                    failures += missed.values.sum()
                     sweepOK = whole() && failures == 0 && !tooFar && !updating && !lost
                     if (sweepOK && changed()) { sweepOK = false; snapError = changedWords() }
                     if (updating) snapError = "an update started — back up again once it has finished"
@@ -2088,9 +2091,9 @@ class MainActivity : AppCompatActivity() {
             }
             if (lost) snapError = "the link was lost — back up again"
             // Not home, or nobody could look.
-            if (notHome && !(lost && putsBack)) {
-                snapWarn = BankWalk.WARNING
-                sayCheckBank()
+            if ((notHome && !(lost && putsBack)) || txCame) {
+                snapWarn = if (notHome) BankWalk.WARNING else BankWalk.WARNING_TX
+                sayCheckBank(snapWarn)
             }
             // Full sweep completed → freeze the restore point (the rolling
             // cache keeps updating; this copy never follows the pilot's later
@@ -2128,11 +2131,11 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    /** The backup could not put the flight controller back on its bank. */
-    private fun sayCheckBank() = runOnUiThread {
+    /** The backup could not put the flight controller back on its bank, or the transmitter came on in it. */
+    private fun sayCheckBank(words: String) = runOnUiThread {
         android.app.AlertDialog.Builder(this)
             .setTitle("Check your bank")
-            .setMessage("A backup could not put the flight controller back on its bank. " + BankWalk.WARNING + ".")
+            .setMessage("$words.")
             .setPositiveButton("OK", null)
             .show()
     }

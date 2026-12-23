@@ -41,7 +41,8 @@ struct RootView: View {
     // A backup file opened from Messages, Mail or Files (Malcolm 2026-09-10:
     // "I sent a backup to myself over iMessage - how do I get it in?").
     @State private var importNotice: String? = nil
-    @State private var checkBank = false   // the backup could not put the flight controller back (23 Dec 2026)
+    @State private var checkBank = false   // the backup could not put the flight controller back, or the transmitter came on in it (23 Dec 2026)
+    @State private var checkBankWords = ""
 
     var body: some View {
         Group {
@@ -119,11 +120,11 @@ struct RootView: View {
         // a live link → drop it and land on the model list. Quick app-switches
         // keep the connection; demo and armchair review are left alone.
         .onOpenURL { url in importBackupFile(url) }
-        .onReceive(NotificationCenter.default.publisher(for: .rxv2CheckBank)) { _ in checkBank = true }
+        .onReceive(NotificationCenter.default.publisher(for: .rxv2CheckBank)) { n in checkBankWords = n.object as? String ?? BankWalk.warning; checkBank = true }
         .alert("Check your bank", isPresented: $checkBank) {
             Button("OK") { }
         } message: {
-            Text("A backup could not put the flight controller back on its bank. " + BankWalk.warning + ".")
+            Text(checkBankWords + ".")
         }
         .alert("Backup file", isPresented: Binding(get: { importNotice != nil }, set: { if !$0 { importNotice = nil } })) {
             Button("OK") { }

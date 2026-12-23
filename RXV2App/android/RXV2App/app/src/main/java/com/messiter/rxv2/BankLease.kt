@@ -126,6 +126,10 @@ class BankWalk private constructor(
             (ask() ?: ask())?.let { BankWalk(ask, choose, it) }
         /** What the pilot must know when goHome() did not succeed. */
         const val WARNING = "Before you fly, move your bank switch once, or switch the model off and on"
+        /** ... and when the transmitter came on in the middle: the banks went
+         *  back, but a switch that had been moved to the very bank the walk
+         *  stood on cannot be told from the walk itself. */
+        const val WARNING_TX = "The transmitter came on during a backup. Before you fly, move your bank switch once"
     }
 
     /** Choose a bank. Nothing is sent when the flight controller is on it

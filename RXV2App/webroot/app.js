@@ -527,6 +527,7 @@
             catch (e) { return {}; }
         },
         async fetchBanks() {
+            this.busyStart();                       // (it may wait for a backup or a restore: say so, as for every other question - 23 Dec 2026)
             try {
                 const r = await fetch('/api/banks.json', { cache: 'no-store' });
                 if (!r.ok) return this.bankInfo();
@@ -534,6 +535,7 @@
                 if ((b.pid | 0) >= 1) localStorage.setItem('rfBanks', JSON.stringify(b));
                 return b;
             } catch (e) { return this.bankInfo(); }
+            finally { this.busyEnd(); }
         },
 
         // WHERE A BANK PAGE OPENS (0.9.908, Malcolm 28 Oct 2026, Mehul's RAW
@@ -578,7 +580,8 @@
             try {
                 if (this.replayReady) await this.replayReady;
                 if (!this.replay) {
-                    const r = await fetch('/api/banks.json?fresh=1', { cache: 'no-store' });
+                    this.busyStart();
+                    const r = await fetch('/api/banks.json?fresh=1', { cache: 'no-store' }).finally(() => this.busyEnd());
                     if (r.ok) {
                         const b = await r.json();
                         if ((b.pid | 0) >= 1) { localStorage.setItem('rfBanks', JSON.stringify(b)); info = b; }

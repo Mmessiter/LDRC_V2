@@ -25,7 +25,7 @@ final class Fc {
     func choose(_ b: Int) -> Bool { sent.append(b); if !stuck { if b >= 0x80 { rate = b & 0x7f } else { pid = b } }; return !loseReply }
     func walk() -> BankWalk? { BankWalk(ask: ask, choose: choose) }
 }
-do { let f = Fc(2, 1), w = f.walk()!; ok(w.go(pid: 2) && w.go(rate: 1) && f.sent.isEmpty, "nothing is sent when it is there already"); ok(w.go(pid: 4) && w.go(pid: 4) && f.sent == [4], "... and nothing twice") }
+do { let f = Fc(2, 1), w = f.walk()!; ok(w.go(pid: 2) && w.go(rate: 1) && f.sent.isEmpty, "nothing is sent when it is there already"); ok(w.go(pid: 4) && w.go(pid: 4) && f.sent == [4], "... and nothing twice"); ok(w.go(rate: 3) && f.sent == [4, 0x83], "a rates bank is 0x80 + its number") }
 do { let f = Fc(2, 1); f.deaf = 1; ok(f.walk() != nil, "asked twice where it is"); f.deaf = 2; ok(f.walk() == nil && f.sent.isEmpty, "no step without knowing the way back") }
 do { let f = Fc(2, 1), w = f.walk()!; for b in 0...5 { _ = w.go(pid: b); _ = w.look() }; for r in 0...5 { _ = w.go(rate: r) }; ok(w.goHome() && f.pid == 2 && f.rate == 1, "home again, whatever was walked") }
 do { let f = Fc(2, 1), w = f.walk()!; _ = w.go(pid: 3); _ = w.look(); _ = w.go(pid: 4); f.pid = 0; ok(w.look()!.pid == 0, "the model's switch moves in the middle"); _ = w.go(pid: 5); _ = w.look(); f.rate = 4; _ = w.look(); ok(w.goHome() && f.pid == 0 && f.rate == 4, "... both switches: that is home from then on") }

@@ -130,4 +130,8 @@ final class BankWalk {
 
     /// What the pilot must know when that did not succeed.
     static let warning = "Before you fly, move your bank switch once, or switch the model off and on"
+    /// ... and when the transmitter came on in the middle: the banks went back,
+    /// but a switch that had been moved to the very bank the walk stood on
+    /// cannot be told from the walk itself.
+    static let warningTx = "The transmitter came on during a backup. Before you fly, move your bank switch once"
 }

@@ -1208,7 +1208,7 @@ final class RestoreRunner {
             // FC restart — reboot only after a CONFIRMED save (an unsaved
             // reboot would throw the whole restore away).
             if (wroteGov || wroteMotor) && saved { _ = req("/api/msp?fn=68") }
-            if !isHome { error += (error.isEmpty ? "" : ". ") + BankWalk.warning }
+            if !isHome || txCame { error += (error.isEmpty ? "" : ". ") + BankWalk.warning }
             done += 1
             phase = "done"
             running = false
@@ -1510,6 +1510,7 @@ final class SessionPrefetcher {
             // page waits for the banks; what it has read stays good as long as
             // nothing is changed, and it goes on from there when all is quiet.
             var havePid = Set<Int>(), haveRate = Set<Int>()   // banks read and confirmed
+            var missed: [Int: Int] = [:]                       // reads without an answer, by bank (rates: 100 + bank); read again later, they count no more
             var yielded = false, notHome = false
             func walk(nPid: Int, nRate: Int) {
                 // Where the FC is NOW: a page may have chosen a bank since the start.
@@ -1551,13 +1552,14 @@ final class SessionPrefetcher {
                                 for g in got { SessionCache.shared.recordBanked(fn: g.fn, bank: b, type: g.type, body: g.body) }
                             }
                             if rates { haveRate.insert(b) } else { havePid.insert(b) }
+                            missed[rates ? 100 + b : b] = nil
                             done += fns.count                       // planned items, however many tries
                             return
                         }
                         if turn == 1 { retries += 1 }
                     }
                     done += fns.count
-                    if missing > 0 { failures += missing; return }
+                    if missing > 0 { missed[rates ? 100 + b : b] = missing; return }
                     trouble = "the flight controller did not stay on bank \(b + 1) while it was read — leave the transmitter off and back up again"
                 }
                 for b in 0..<nPid where !havePid.contains(b) { bank(b, rates: false, [112, 94, 148, 146]) }   // 146 = Rescue (per bank)
@@ -1624,6 +1626,7 @@ final class SessionPrefetcher {
                     walking = false
                     DispatchQueue.main.sync { BankLease.giveBack() }   // the FC is on its own banks: the pages go on
                 } while yielded && trouble.isEmpty && !notHome && !(havePid.count == nPid && haveRate.count == nRate)
+                failures += missed.values.reduce(0, +)
                 sweepOK = havePid.count == nPid && haveRate.count == nRate && failures == 0 && !tooFar && !updating && !lost
                 if sweepOK && changed() { sweepOK = false; error = changedWords() }
                 if updating {
@@ -1640,9 +1643,10 @@ final class SessionPrefetcher {
             }
             if lost { error = "the link was lost — back up again" }
             // Not home, or nobody could look.
-            if notHome && !(lost && putsBack) {
-                warn = BankWalk.warning
-                DispatchQueue.main.async { NotificationCenter.default.post(name: .rxv2CheckBank, object: nil) }
+            if (notHome && !(lost && putsBack)) || txCame {
+                warn = notHome ? BankWalk.warning : BankWalk.warningTx
+                let say = warn
+                DispatchQueue.main.async { NotificationCenter.default.post(name: .rxv2CheckBank, object: say) }
             }
             // Full sweep completed → freeze the restore point (the rolling
             // cache keeps updating; this copy never follows the edits).
