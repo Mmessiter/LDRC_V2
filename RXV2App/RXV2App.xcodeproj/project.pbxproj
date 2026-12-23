@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		3AA89EB53805065D6FAFD118 /* BankLease.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93402678458D9496722D881E /* BankLease.swift */; };
 		401FD3A2C9F6A4D2A9A87810 /* BleSchemeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 768FFE82BD28C7F04C99E65F /* BleSchemeHandler.swift */; };
 		415BAB5783EBC1ED3A676E59 /* demo in Resources */ = {isa = PBXBuildFile; fileRef = FDDCB715D750EDF362DB8F99 /* demo */; };
 		4CA87BA26BA9F8385EEE8702 /* ModelPhotos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13CA58766A611D447EA8070C /* ModelPhotos.swift */; };
@@ -27,6 +28,7 @@
 		49DABC3AF434C057351F857E /* WebScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebScreen.swift; sourceTree = "<group>"; };
 		768FFE82BD28C7F04C99E65F /* BleSchemeHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BleSchemeHandler.swift; sourceTree = "<group>"; };
 		8A8133B438815492A32B4447 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		93402678458D9496722D881E /* BankLease.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BankLease.swift; sourceTree = "<group>"; };
 		D6AEA16683099B890ED7F1E6 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F3007D2643EBD787A085BCC6 /* RXV2App.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = RXV2App.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F98EE89DF588F895922BB9AF /* webroot */ = {isa = PBXFileReference; lastKnownFileType = folder; path = webroot; sourceTree = SOURCE_ROOT; };
@@ -45,6 +47,7 @@
 		AE8834431DB9FC11734CAB39 /* Sources */ = {
 			isa = PBXGroup;
 			children = (
+				93402678458D9496722D881E /* BankLease.swift */,
 				31D9CCE1F50EA255F61EE94E /* BleLink.swift */,
 				768FFE82BD28C7F04C99E65F /* BleSchemeHandler.swift */,
 				13CA58766A611D447EA8070C /* ModelPhotos.swift */,
@@ -141,6 +144,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				3AA89EB53805065D6FAFD118 /* BankLease.swift in Sources */,
 				9043763AFAD3A29085FDD2FA /* BleLink.swift in Sources */,
 				401FD3A2C9F6A4D2A9A87810 /* BleSchemeHandler.swift in Sources */,
 				4CA87BA26BA9F8385EEE8702 /* ModelPhotos.swift in Sources */,

@@ -183,12 +183,12 @@ constexpr uint32_t OLDWALK_DUE_MS   = 150000;   // it waits up to two minutes fo
 constexpr uint32_t OLDWALK_AGAIN_MS = 600;      // a page that was told "busy" asks again 200 ms later (app.js, LDRC.msp); the walk never does
 struct OldAppWalk {
     uint32_t dueMs = 0, saidNoMs = 0;                                           // 0 = nothing
-    void listAsked(uint32_t sinceConnectMs, uint32_t now) { dueMs = sinceConnectMs < OLDWALK_LIST_MS ? (now | 1) : 0; saidNoMs = 0; }
+    void listAsked(uint32_t sinceConnectMs, uint32_t now) { dueMs = sinceConnectMs < OLDWALK_LIST_MS ? (now ? now : 1) : 0; saidNoMs = 0; }
     bool sayNo(uint32_t now) {                                                  // a question for the banks (MSP 101) has come
         if (saidNoMs && (uint32_t)(now - saidNoMs) < OLDWALK_AGAIN_MS) { dueMs = saidNoMs; saidNoMs = 0; return false; }   // asked again at once: a page. Answered - and the walk is still to come
         if (!dueMs) return false;
         const bool due = (uint32_t)(now - dueMs) < OLDWALK_DUE_MS;
-        dueMs = 0; saidNoMs = due ? (now | 1) : 0;
+        dueMs = 0; saidNoMs = due ? (now ? now : 1) : 0;
         return due;
     }
 };

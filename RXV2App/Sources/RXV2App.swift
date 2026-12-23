@@ -253,7 +253,8 @@ extension RootView {
     func sendPendingEdits() {
         let edits = pendingEdits
         let banked = edits.contains(where: { $0.bank != nil })
-        func select(_ b: Int) -> String { "/api/msp?fn=210&data=" + String(format: "%02X", b) }
+        // (&walk=1: the app's own walk through the banks - a dongle puts them back if it is cut short, 0.9.932)
+        func select(_ b: Int) -> String { "/api/msp?fn=210&data=" + String(format: "%02X", b) + "&walk=1" }
         // Each edit lands in the bank it was made in: select first (fn=210,
         // 0x80|idx for rates), then write. Bankless edits (gov global) go bare.
         // `orig` = the FC's own banks (MSP 101) noted before the first select:
@@ -262,6 +263,7 @@ extension RootView {
         // switch only when it MOVES — a model saved on the last edit's bank
         // would fly on that bank with the switch still saying another.
         var queue: [String] = []
+        var putBack: [String] = []   // the FC back on its own banks, when a step has failed
         func buildQueue(orig: (pid: Int, rate: Int)?) {
             var curPid = orig?.pid, curRate = orig?.rate
             for e in edits {
@@ -272,13 +274,14 @@ extension RootView {
                         queue.append(select(b)); curPid = b
                     }
                 }
-                queue.append("/api/msp?fn=\(e.fn)&data=\(e.hex)")
+                queue.append("/api/msp?fn=\(e.fn)&data=\(e.hex)&walk=1")
             }
             if let o = orig {
+                putBack = [select(o.pid), select(0x80 | o.rate)]
                 if curPid != o.pid { queue.append(select(o.pid)) }
                 if curRate != o.rate { queue.append(select(0x80 | o.rate)) }
             }
-            queue.append("/api/msp?fn=250")                       // save to EEPROM
+            queue.append("/api/msp?fn=250&walk=1")                // save to EEPROM
             if edits.contains(where: { $0.fn == 143 }) {
                 queue.append("/api/msp?fn=68")                    // gov config needs an FC reboot
             }
@@ -287,8 +290,9 @@ extension RootView {
         sendDone = 0
         sendResult = nil
         sendShowing = true
-        var failures = 0
-        func finish(_ msg: String, keepEdits: Bool) {
+        var failures = 0, triedAgain = false
+        func finish(_ msg: String, keepEdits: Bool) {   // every way out comes here, once
+            BankLease.giveBack()                         // the pages go on
             if !keepEdits { SessionCache.savePending(model: "", edits: []) }
             sendResult = msg
             DispatchQueue.main.asyncAfter(deadline: .now() + (keepEdits ? 6 : 3)) {
@@ -302,9 +306,9 @@ extension RootView {
                 } else {
                     // A step never arrived (model off? radio drop?) — the
                     // edits are NOT lost; offer again next time.
-                    finish("⚠️ \(failures) step(s) didn't arrive — the edits are "
-                         + "kept. Check the model is powered and try again "
-                         + "(transmitter off).", keepEdits: true)
+                    finish("⚠️ The link broke off and nothing was saved. The "
+                         + "edits are kept. Switch the model off and on, then "
+                         + "try again (transmitter off).", keepEdits: true)
                 }
                 return
             }
@@ -313,9 +317,19 @@ extension RootView {
             SessionPrefetcher.lastPageMspMs = Date().timeIntervalSince1970 * 1000
             link.request(method: "GET", path: p, headers: [:], body: nil) { result in
                 if case .success(let resp) = result, resp.code == 0 || resp.code == 200 {
-                    // step landed
-                } else {
-                    failures += 1
+                    triedAgain = false                   // step landed
+                } else if failures == 0 && !triedAgain {
+                    triedAgain = true                    // a hiccup: the same step once more
+                    queue.insert(p, at: 0)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { next() }
+                    return
+                } else if failures == 0 {
+                    // It did not arrive (23 Dec 2026: the rest used to be sent
+                    // all the same). A write behind a bank select that failed
+                    // lands in ANOTHER bank, and the save would keep it: nothing
+                    // more is written and nothing is saved.
+                    failures = 1
+                    queue = putBack
                 }
                 sendDone += 1
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { next() }
@@ -323,6 +337,9 @@ extension RootView {
         }
         // Foolish-user guard: the offer dialog may have sat open a while —
         // re-check the transmitter at PRESS time, not just at connect time.
+        // The banks for itself first (BankLease): a backup that is walking them
+        // gives them back, and the pages wait until the edits are in.
+        BankLease.takeWhenFree {
         link.request(method: "GET", path: "/api/state.json", headers: [:], body: nil) { result in
             var txLive = false
             if case .success(let resp) = result,
@@ -345,7 +362,7 @@ extension RootView {
                     // Unreadable → nothing is sent: we could neither put the FC
                     // back nor be sure which bank a write landed in.
                     SessionPrefetcher.lastPageMspMs = Date().timeIntervalSince1970 * 1000
-                    link.request(method: "GET", path: "/api/msp?fn=101", headers: [:], body: nil) { r in
+                    link.request(method: "GET", path: "/api/msp?fn=101&walk=1", headers: [:], body: nil) { r in
                         var orig: (pid: Int, rate: Int)? = nil
                         if case .success(let resp) = r, resp.code == 0 || resp.code == 200,
                            let hex = String(data: resp.body, encoding: .utf8) {
@@ -365,6 +382,7 @@ extension RootView {
                     }
                 }
             }
+        }
         }
     }
 }

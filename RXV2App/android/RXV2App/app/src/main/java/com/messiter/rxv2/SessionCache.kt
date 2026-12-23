@@ -162,6 +162,7 @@ object SessionCache {
         if (!pathAndQuery.startsWith("/api/msp?") || pathAndQuery.contains("data=")) return pathAndQuery
         val fn = pathAndQuery.substringAfter("?").split("&")
             .firstOrNull { it.startsWith("fn=") }?.removePrefix("fn=") ?: ""
+        if (pathAndQuery.contains("&bank=")) return pathAndQuery     // (recordBanked: it says its bank itself)
         if (fn in pidBankFns) return "$pathAndQuery&bank=$pidBank"
         if (fn == "111") return "$pathAndQuery&bank=$rateBank"
         return pathAndQuery
@@ -229,7 +230,7 @@ object SessionCache {
     // saved the old model's file with it inside. Mirrors the iOS SessionCache.
     @Volatile private var awaitingIdentity = false
     private val held = ArrayList<Array<Any>>()
-    @Synchronized fun connectionStarted() { awaitingIdentity = true; held.clear() }
+    @Synchronized fun connectionStarted() { awaitingIdentity = true; held.clear(); BankLease.connected() }
 
     fun stateName(body: ByteArray): String? =
         runCatching { JSONObject(String(body)).getJSONObject("info").getString("name") }.getOrNull()?.takeIf { it.isNotEmpty() }
@@ -257,6 +258,16 @@ object SessionCache {
             return
         }
         store(pathAndQuery, type, body)
+    }
+
+    /** A bank's block read by the backup's walk, its bank CONFIRMED by the
+     *  flight controller afterwards: filed under that bank, whatever a page
+     *  has chosen before or since (23 Dec 2026). */
+    @Synchronized
+    fun recordBanked(fn: Int, bank: Int, type: String, body: ByteArray) {
+        val key = "/api/msp?fn=$fn&bank=$bank"
+        if (awaitingIdentity) { if (held.size < 64) held.add(arrayOf(key, type, body)); return }
+        store(key, type, body)
     }
 
     private fun store(pathAndQuery: String, type: String, body: ByteArray) {
@@ -459,6 +470,8 @@ object SessionCache {
      *  them): a 'rejected' answer is not a backup failure, the item is simply
      *  not in the backup. No answer at all still is. */
     val optionalReadFns = setOf(123, 154, 70)
+    /** Reads whose parameter (an index) rides in data=: never mistaken for writes (mixer inputs, RPM notches). */
+    val indexedReadFns = setOf(174, 154)
     /** A telemetry image (MSP 73, 52 bytes) worth restoring: link rate and ratio non-zero
      *  and at least one sensor in the 40 slots. */
     fun telemImageGood(hex: String): Boolean {

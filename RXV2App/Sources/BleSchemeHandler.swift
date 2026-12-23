@@ -458,11 +458,21 @@ final class BleSchemeHandler: NSObject, WKURLSchemeHandler {
         #endif
 
         // 2) everything else goes over Bluetooth
-        // Page-originated MSP: stamp it so the background sweep yields —
-        // interleaved bank selects made pages read the WRONG bank's values.
-        if path == "/api/msp" {
-            SessionPrefetcher.lastPageMspMs = Date().timeIntervalSince1970 * 1000
+        // Anything about the banks: the backup hears that a page is at work,
+        // and while a backup or a restore has the banks the request waits -
+        // it is not sent at all - until the flight controller is on its own
+        // banks again (BankLease.swift, 23 Dec 2026: saves landed in whichever
+        // bank the backup had reached).
+        if path == "/api/msp" || path == "/api/banks.json" {
+            SessionPrefetcher.pageAsked(path: path, query: url.query)
+            if BankLease.pageWaits({ [weak self] in self?.overBluetooth(task, url: url, path: path, method: method) }) { return }
         }
+        overBluetooth(task, url: url, path: path, method: method)
+    }
+
+    /// The request goes out to the receiver (at once, or when the banks are back).
+    private func overBluetooth(_ task: WKURLSchemeTask, url: URL, path: String, method: String) {
+        guard live.contains(ObjectIdentifier(task)) else { return }   // the page has gone meanwhile
         // Reboot-ish traffic (anything that can restart or silence the
         // receiver deliberately): keep the ride-through reconnect armed.
         // Plain browsing never arms it — a disconnect then = model off.

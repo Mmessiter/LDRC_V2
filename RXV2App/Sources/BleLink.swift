@@ -39,6 +39,8 @@ final class BleLink: NSObject, ObservableObject {
     }
 
     @Published var state: State = .idle
+    /// A receiver or dongle is connected and answers (main thread).
+    var isReady: Bool { if case .ready = state { return true }; return false }
     @Published var found: [Discovered] = []
 
     /// Out-of-band "S|us0,..,us15|age" channel frames pushed by the receiver

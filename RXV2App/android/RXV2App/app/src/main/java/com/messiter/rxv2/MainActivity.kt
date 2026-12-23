@@ -1297,6 +1297,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 return true
             }
+            // Another page: what the last one still had waiting for the banks is
+            // not sent any more (BankLease - on the iPhone WebKit says so itself).
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) { pageNo++ }
             override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
                 // Only GET page/asset loads reach here (fetch is bridged in JS).
                 if (req.url.host != Uri.parse(ORIGIN).host) return null
@@ -1453,7 +1456,8 @@ class MainActivity : AppCompatActivity() {
                            "Keep the transmitter OFF and the model ON."
             }
         }
-        fun finish(msg: String, holdMs: Long) {
+        fun finish(msg: String, holdMs: Long) {   // every way out comes here, once
+            BankLease.giveBack()                   // the pages go on
             runOnUiThread {
                 lab.text = msg
                 bar.visibility = android.view.View.GONE
@@ -1462,6 +1466,9 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread { dlg.dismiss() }
         }
         Thread {
+            // The banks for itself first (BankLease): a backup that is walking
+            // them gives them back, and the pages wait until the edits are in.
+            java.util.concurrent.CountDownLatch(1).let { mine -> BankLease.takeWhenFree { mine.countDown() }; mine.await() }
             // Foolish-user guard: the offer may have sat open a while —
             // re-check the transmitter at PRESS time.
             var txLive = false
@@ -1484,10 +1491,11 @@ class MainActivity : AppCompatActivity() {
             // channel value with its own last-applied value) — a model saved
             // on the last edit's bank would fly on that bank with the switch
             // still saying another. Unreadable → nothing is sent.
+            // (&walk=1: the app's own walk through the banks - a dongle puts them back if it is cut short, 0.9.932)
             var orig: Pair<Int, Int>? = null
             if (banked) {
-                lastPageMspMs = System.currentTimeMillis()
-                orig = bleSyncQuiet("/api/msp?fn=101")?.let { SessionCache.fcBanks(String(it)) }
+                BankLease.stamp(System.currentTimeMillis())
+                orig = bleSyncQuiet("/api/msp?fn=101&walk=1")?.let { SessionCache.fcBanks(String(it)) }
                 if (orig == null) {
                     finish("⚠️ Could not read which bank the flight controller is on — " +
                            "nothing was sent.\nThe edits are kept; check the model is " +
@@ -1496,37 +1504,43 @@ class MainActivity : AppCompatActivity() {
                 }
                 Thread.sleep(300)
             }
-            var curPid = orig?.first
-            var curRate = orig?.second
-            fun select(b: Int): Boolean {
-                lastPageMspMs = System.currentTimeMillis()
-                val ok = bleSyncQuiet("/api/msp?fn=210&data=%02X".format(b)) != null
-                Thread.sleep(300)
-                return ok
-            }
+            fun select(b: Int) = "/api/msp?fn=210&data=%02X&walk=1".format(b)
+            // Each edit lands in the bank it was made in: select first (fn=210,
+            // 0x80|idx = rate bank), then write; gov global goes bankless.
+            val queue = ArrayDeque<String>()
+            var curPid = orig?.first; var curRate = orig?.second
             for (e in edits) {
-                // Land each edit in the bank it was made in (fn=210 select
-                // first, 0x80|idx = rate bank); gov global goes bankless.
-                // Stamp so the background sweep's bank selects yield to ours.
-                lastPageMspMs = System.currentTimeMillis()
                 e.bank?.let { b ->
                     if ((b and 0x80) != 0) {
-                        if (curRate != (b and 0x7F)) { step(select(b)); curRate = b and 0x7F } else step(true)
+                        if (curRate != (b and 0x7F)) { queue.add(select(b)); curRate = b and 0x7F } else step(true)
                     } else {
-                        if (curPid != b) { step(select(b)); curPid = b } else step(true)
+                        if (curPid != b) { queue.add(select(b)); curPid = b } else step(true)
                     }
                 }
-                step(bleSyncQuiet("/api/msp?fn=${e.fn}&data=${e.hex}") != null)
-                Thread.sleep(400)
+                queue.add("/api/msp?fn=${e.fn}&data=${e.hex}&walk=1")
             }
+            val putBack = ArrayList<String>()   // the FC back on its own banks, when a step has failed
             orig?.let { o ->
-                if (curPid != o.first) step(select(o.first))
-                if (curRate != o.second) step(select(0x80 or o.second))
+                putBack.add(select(o.first)); putBack.add(select(0x80 or o.second))
+                if (curPid != o.first) queue.add(select(o.first))
+                if (curRate != o.second) queue.add(select(0x80 or o.second))
             }
-            step(bleSyncQuiet("/api/msp?fn=250") != null)      // save to EEPROM
-            if (edits.any { it.fn == 143 }) {
-                Thread.sleep(300)
-                step(bleSyncQuiet("/api/msp?fn=68") != null)   // gov config needs an FC reboot
+            queue.add("/api/msp?fn=250&walk=1")                      // save to EEPROM
+            if (edits.any { it.fn == 143 }) queue.add("/api/msp?fn=68")   // gov config needs an FC reboot
+            while (queue.isNotEmpty()) {
+                val p = queue.removeFirst()
+                BankLease.stamp(System.currentTimeMillis())
+                var ok = bleSyncQuiet(p) != null
+                if (!ok && failures == 0) { Thread.sleep(500); ok = bleSyncQuiet(p) != null }   // a hiccup: the same step once more
+                step(ok || failures > 0)                             // (counted once: the way back is no further failure)
+                if (!ok && failures == 1 && putBack.isNotEmpty()) {
+                    // It did not arrive (23 Dec 2026: the rest used to be sent
+                    // all the same). A write behind a bank select that failed
+                    // lands in ANOTHER bank, and the save would keep it: nothing
+                    // more is written and nothing is saved.
+                    queue.clear(); queue.addAll(putBack); putBack.clear()
+                } else if (!ok && failures == 1) queue.clear()
+                Thread.sleep(400)
             }
             if (failures == 0) {
                 SessionCache.savePending("", emptyList())
@@ -1534,8 +1548,8 @@ class MainActivity : AppCompatActivity() {
             } else {
                 // A step never arrived (model off? radio drop?) — the edits
                 // are NOT lost; the offer returns next time.
-                finish("⚠️ $failures step(s) didn't arrive — the edits are kept.\n" +
-                       "Check the model is powered and try again (transmitter off).", 6000)
+                finish("⚠️ The link broke off and nothing was saved. The edits are kept.\n" +
+                       "Switch the model off and on, then try again (transmitter off).", 6000)
             }
         }.start()
     }
@@ -1572,9 +1586,14 @@ class MainActivity : AppCompatActivity() {
         val items = SessionCache.restoreItems(mine = restoreUseMine)
         restTotal = items.size + 1
         Thread {
+            // The banks for itself (BankLease): a backup that is walking them
+            // gives them back first, and the pages wait until this has ended.
+            java.util.concurrent.CountDownLatch(1).let { mine -> BankLease.takeWhenFree { mine.countDown() }; mine.await() }
+            // &walk=1: the app's own walk through the banks (receiver 0.9.932: a
+            // dongle puts the banks back if it is cut short; older ones ignore it).
             fun req(p: String): Pair<Boolean, String> {
-                lastPageMspMs = System.currentTimeMillis()   // sweep yields to us
-                val body = bleSyncQuiet(p)
+                BankLease.stamp(System.currentTimeMillis())   // (the next backup waits a moment behind it)
+                val body = bleSyncQuiet(if (p.startsWith("/api/msp?")) "$p&walk=1" else p)
                 Thread.sleep(250)
                 return Pair(body != null, body?.let { String(it) } ?: "")
             }
@@ -1591,6 +1610,7 @@ class MainActivity : AppCompatActivity() {
             val orig = fcBanks()
             if (orig == null) {
                 restError = "could not read the flight controller's bank (MSP 101) — nothing was written"
+                BankLease.giveBack()
                 restDone = restTotal; restPhase = "done"; restRunning = false
                 return@Thread
             }
@@ -1706,17 +1726,22 @@ class MainActivity : AppCompatActivity() {
             // FC restart — reboot only after a CONFIRMED save (an unsaved
             // reboot would throw the whole restore away).
             if ((wroteGov || wroteMotor) && saved) req("/api/msp?fn=68")
+            BankLease.giveBack()
             restDone++
             restPhase = "done"
             restRunning = false
         }.start()
     }
 
-    // Page MSP traffic stamps this; the sweep's bank switching yields to it
-    // (Malcolm 2026-08-06: interleaved selects showed the WRONG bank's values).
-    @Volatile private var lastPageMspMs = 0L
-    private fun pageMspQuiet() = System.currentTimeMillis() - lastPageMspMs > 10_000
+    // A tuning page at work must never meet the sweep's bank selects: it would
+    // show ANOTHER bank's values (Malcolm 2026-08-06: "occasionally it reads
+    // the wrong values") and save into it (23 Dec 2026, a dongle user). The
+    // walk through the banks begins only after 10 s without a page's request
+    // about them, and from then on such a request WAITS, not sent, while the
+    // walk gives the banks back (BankLease.kt).
+    private fun pageMspQuiet() = BankLease.quiet(System.currentTimeMillis())
 
+    @Volatile private var pageNo = 0          // counts the pages shown (onPageStarted)
     @Volatile private var prefetchRunning = false
     @Volatile private var snapPhase = "idle"   // idle | running | done
     @Volatile private var snapDone = 0
@@ -1776,6 +1801,7 @@ class MainActivity : AppCompatActivity() {
             fun mspRead(p: String, optional: Boolean = false) {
                 try {
                     if (otaBusy()) updating = true         // an install started: leave the FC alone
+                    while (BankLease.isTaken) Thread.sleep(1000)   // a restore is writing: what it has not written yet is no backup
                     if (tooFar || updating) return         // the link is gone: skip the rest, finish fast
                     val first = reqCoded(p)
                     if (first.second != null) { straightFails = 0; return }
@@ -1789,22 +1815,38 @@ class MainActivity : AppCompatActivity() {
                     if (straightFails >= 5) tooFar = true
                 } finally { snapDone++ }                 // one planned item, however many tries
             }
-            fun selectBank(byte: Int) {
-                if (otaBusy()) { updating = true; return }   // never switch a bank under an install
-                val hex = "%02X".format(byte)
-                SessionCache.noteBankSelect(hex)
-                req("/api/msp?fn=210&data=$hex")
+            // &walk=1 = the app's own walk through the banks (receiver 0.9.932: a
+            // dongle puts the banks back if it is cut short; older firmware
+            // ignores it). Nothing of it is recorded here: a bank's block is
+            // filed when the FC has said which bank it was (recordBanked).
+            var walking = false   // this run has the flight controller's banks (BankLease)
+            fun ask(p: String): Pair<Int, Rxv2Ble.Response?> {
+                val latch = java.util.concurrent.CountDownLatch(1)
+                var code = 0; var resp: Rxv2Ble.Response? = null
+                ble.request("GET", "$p&walk=1", emptyMap(), null) { res ->
+                    res.fold(onSuccess = { r -> code = if (r.code == 0) 200 else r.code; if (code == 200) resp = r }, onFailure = { code = -1 })
+                    latch.countDown()
+                }
+                latch.await(20, java.util.concurrent.TimeUnit.SECONDS)
+                // The pace leaves the link to the pages - no pause while one of them waits for the banks.
+                if (!(walking && BankLease.wanted)) Thread.sleep(pace)
+                return Pair(code, resp)
             }
-            // The FC's banks now, from MSP_STATUS bytes 23/25 (null = no answer).
-            fun fcBanks(): Pair<Int, Int>? = req("/api/msp?fn=101")?.let { SessionCache.fcBanks(String(it)) }
+            // MSP_STATUS: the FC's banks now (bytes 23/25), and how many it has.
+            fun status(): String? = ask("/api/msp?fn=101").second?.let { String(it.body) }
+            fun fcBanks(): Pair<Int, Int>? = status()?.let { SessionCache.fcBanks(it) }
+            // The pilot's own "Back up": this run, or a tap that came while it was on its way.
+            fun asked() = explicit || pendingExplicit
             snapTotal = 4                                // state, flights, events x2
             var txLive = false
+            var dongle = false
             req("/api/state.json")?.let { body ->
                 runCatching {
                     // AGE in ms, -1 = never — the bank sweep must NEVER run
                     // when this is small (TX live).
-                    val lastPkt = org.json.JSONObject(String(body))
-                        .getJSONObject("rf").optLong("last_pkt_ms", -1)
+                    val st = org.json.JSONObject(String(body))
+                    dongle = st.optBoolean("dongle", false)
+                    val lastPkt = st.getJSONObject("rf").optLong("last_pkt_ms", -1)
                     txLive = lastPkt in 0..2999
                 }
             }
@@ -1819,7 +1861,9 @@ class MainActivity : AppCompatActivity() {
                         ?.let { "${it.opt("saved_at") ?: 0}-${it.opt("count") ?: 0}-${it.opt("dur_ms") ?: 0}" }
                 }.getOrNull()
             }
-            val firstList = req("/api/flights.json")
+            // (Not on a dongle: it has no flights - and from 0.9.932 on it
+            // takes this question for an older app's automatic backup.)
+            val firstList = if (dongle) null else req("/api/flights.json")
             firstList?.let { body ->
                 runCatching {
                     val arr = org.json.JSONArray(String(body))
@@ -1856,36 +1900,132 @@ class MainActivity : AppCompatActivity() {
                     lastPkt in 0..2999
                 }.getOrDefault(false)
             }
-            // After a bank's reads: is the FC STILL on that bank? A TX that
-            // came on between the select and the reads drags the FC onto its
-            // switch's bank — the reads would then be another bank's values
-            // filed under this one. null (no answer) counts as not verified.
-            fun stillOn(pid: Int?, rate: Int?): Boolean {
-                val now = fcBanks() ?: return false
-                if (pid != null && now.first != pid) return false
-                if (rate != null && now.second != rate) return false
-                return true
+            // THE BANKS ARE TAKEN IN ONE STEP with the look at the pages
+            // (BankLease's lock, where every page request passes): nothing can
+            // slip in between. A page that is open and follows the bank switch
+            // asks every few seconds - it is "at work" too.
+            fun takeTheBanks(): Boolean {
+                val patience = 600                          // the automatic copy waits for a quiet moment
+                for (waited in 0..patience) {
+                    val mine = asked()
+                    if (ble.state !is Rxv2Ble.State.Ready) return false
+                    if (BankLease.pageWrote && !mine) {
+                        snapError = "a setting was changed first — the automatic copy from the last connection stays"
+                        return false
+                    }
+                    if (BankLease.takeIfQuiet(System.currentTimeMillis(), mine)) return true
+                    if (otaBusy()) { updating = true; return false }
+                    if (mine && waited >= 120) break
+                    Thread.sleep(1000)
+                }
+                snapError = "a Rotorflight page was in use — back up again when you have finished there"
+                return false
             }
-            // Yield to the user's tuning pages: wait (≤2 min) for a 10 s gap
-            // in page MSP traffic before ANY bank switching; still busy →
-            // skip the MSP sweep this run.
-            var waited = 0L
-            while (!pageMspQuiet() && waited < 120_000) { Thread.sleep(2000); waited += 2000 }
-            var sweepOK = false
-            if (txLive) {
-                snapError = "the transmitter is on — switch it off, then back up"
-            } else if (!pageMspQuiet()) {
-                snapError = "a Rotorflight page was busy reading — back up again in a moment"
-            } else {
+
+            // THE WALK: every bank chosen, read, and believed only when the FC
+            // says afterwards that it is STILL on it (a transmitter that came
+            // on drags it onto its switch's bank: the reads would be another
+            // bank's values under this one's name). It stops at once when a
+            // page waits for the banks. true = every bank was read.
+            fun walk(nPid: Int, nRate: Int): Boolean {
+                // Where the FC is NOW: a page may have chosen a bank since the start.
                 val orig = fcBanks()
                 if (orig == null) {
                     snapError = "could not read the flight controller's bank (MSP 101) — is it powered and connected, and are you close enough?"
+                    return false
+                }
+                var curPid = orig.first; var curRate = orig.second
+                var aborted = false; var yielded = false
+                fun stop(): Boolean {
+                    if (!yielded && BankLease.wanted) yielded = true
+                    return tooFar || updating || aborted || yielded
+                }
+                fun select(byte: Int) {
+                    if (otaBusy()) { updating = true; return }   // never switch a bank under an install
+                    ask("/api/msp?fn=210&data=%02X".format(byte))
+                }
+                // One bank: its blocks read, the FC asked, then filed under it.
+                fun bank(b: Int, rates: Boolean, vararg fns: Int) {
+                    if (stop()) return
+                    if (txAppeared()) { aborted = true; return }
+                    // Every bank select makes the FC write flash — a brief
+                    // servo stall (the swash twitch). Skip selects that are
+                    // already true.
+                    if ((if (rates) curRate else curPid) != b) {
+                        if (rates) curRate = b else curPid = b
+                        select(if (rates) 0x80 or b else b)
+                    }
+                    val got = ArrayList<Pair<Int, Rxv2Ble.Response>>()
+                    for (fn in fns) {
+                        for (attempt in 1..2) {
+                            if (stop()) break
+                            if (attempt == 2) Thread.sleep(500)
+                            val r = ask("/api/msp?fn=$fn").second
+                            if (r != null) {
+                                got.add(Pair(fn, r)); straightFails = 0
+                                if (attempt == 2) snapRetries++
+                                break
+                            }
+                            if (attempt == 2) {
+                                failures++; straightFails++
+                                if (straightFails >= 5) tooFar = true
+                            }
+                        }
+                        snapDone++                               // one planned item, however many tries
+                    }
+                    if (stop()) return
+                    val now = fcBanks()
+                    if (now == null || (if (rates) now.second else now.first) != b) { aborted = true; return }
+                    for ((fn, r) in got) SessionCache.recordBanked(fn, b, r.contentType, r.body)
+                }
+                for (b in 0 until nPid) bank(b, false, 112, 94, 148, 146)   // 146 = Rescue (per bank)
+                for (r in 0 until nRate) bank(r, true, 111)
+                // Put the FC back exactly — always, and LOOK that it is — unless
+                // a live TX now owns the bank switch (our select would fight it).
+                if (curPid != orig.first || curRate != orig.second) {
+                    for (turn in 1..3) {
+                        if (!dongle && txAppeared()) break
+                        if (curPid != orig.first) select(orig.first)
+                        if (curRate != orig.second) select(0x80 or orig.second)
+                        if (fcBanks() == orig) break
+                    }
+                }
+                if (updating) snapError = "an update started — back up again once it has finished"
+                else if (tooFar) snapError = "too far from the receiver — the link kept dropping. Move within a metre and back up again"
+                else if (yielded) snapError = "it stopped because a Rotorflight page was opened — back up again when you have finished there"
+                else if (aborted) snapError = "the transmitter came on (or the flight controller changed bank) mid-backup — switch it off and back up again"
+                else if (failures > 0) snapError = "$failures read${if (failures == 1) "" else "s"} got no answer — back up again"
+                return !(aborted || yielded || tooFar || updating) && failures == 0
+            }
+
+            // Yield to the user's tuning pages: wait (≤2 min) for a 10 s gap
+            // in page MSP traffic before anything is read; still busy → skip
+            // the MSP sweep this run.
+            fun quiet(): Boolean {
+                var waited = 0L
+                while (!pageMspQuiet()) { if (waited >= 120_000) return false; Thread.sleep(2000); waited += 2000 }
+                return true
+            }
+            var sweepOK = false
+            if (txLive) {
+                snapError = "the transmitter is on — switch it off, then back up"
+            } else if (dongle && !asked()) {
+                // NEVER BY ITSELF ON A DONGLE (23 Dec 2026). "Only with the
+                // transmitter off" cannot be kept there: a dongle has no radio
+                // to hear it with, and a pilot who arms in the middle of the
+                // walk flies on whichever bank it had reached.
+                snapError = "on a dongle nothing is backed up by itself — tap Back up"
+            } else if (!quiet()) {
+                snapError = "a Rotorflight page was busy reading — back up again in a moment"
+            } else {
+                val st = status()
+                if (st == null || SessionCache.fcBanks(st) == null) {
+                    snapError = "could not read the flight controller's bank (MSP 101) — is it powered and connected, and are you close enough?"
                 } else {
-                    val origPid = orig.first; val origRate = orig.second
                     // How many banks this flight controller HAS (0.9.742). It
                     // used to sweep four flat, so on a full-size board banks 5
                     // and 6 were never saved - and the bar still read 100 %.
-                    val counts = req("/api/msp?fn=101")?.let { SessionCache.fcBankCounts(String(it)) } ?: Pair(4, 4)
+                    val counts = SessionCache.fcBankCounts(st)
                     val nPid  = minOf(counts.first,  SessionCache.MAX_BANKS)
                     val nRate = minOf(counts.second, SessionCache.MAX_BANKS)
                     // Exactly the planned reads: bankless + 4 mixer inputs + 3 RPM
@@ -1906,37 +2046,13 @@ class MainActivity : AppCompatActivity() {
                     for (i in 1..4) mspRead("/api/msp?fn=174&data=%02X".format(i))
                     // RPM filter notches, one read per axis (roll, pitch, yaw).
                     for (a in 0..2) mspRead("/api/msp?fn=154&data=%02X".format(a), optional = true)
-                    // Every bank select makes the FC write flash — a brief
-                    // servo stall (the swash twitch). Skip no-op selects.
-                    var curPid = origPid; var curRate = origRate
-                    var aborted = false
-                    for (b in 0 until nPid) {
-                        if (tooFar || updating) break
-                        if (txAppeared()) { aborted = true; break }
-                        if (b != curPid) { selectBank(b); curPid = b }
-                        else SessionCache.noteBankSelect("%02X".format(b))
-                        mspRead("/api/msp?fn=112"); mspRead("/api/msp?fn=94"); mspRead("/api/msp?fn=148"); mspRead("/api/msp?fn=146")
-                        if (!stillOn(b, null)) { aborted = true; break }
-                    }
-                    if (!aborted) for (r in 0 until nRate) {
-                        if (tooFar || updating) break
-                        if (txAppeared()) { aborted = true; break }
-                        if (r != curRate) { selectBank(0x80 or r); curRate = r }
-                        else SessionCache.noteBankSelect("%02X".format(0x80 or r))
-                        mspRead("/api/msp?fn=111")
-                        if (!stillOn(null, r)) { aborted = true; break }
-                    }
-                    // Put the FC back exactly — always — unless a live TX now
-                    // owns the bank switch (our select would fight it).
-                    if (!txAppeared()) {
-                        if (curPid != origPid) selectBank(origPid)
-                        if (curRate != origRate) selectBank(0x80 or origRate)
+                    if (tooFar) {
+                        snapError = "too far from the receiver — the link kept dropping. Move within a metre and back up again"
+                    } else if (!updating && takeTheBanks()) {
+                        walking = true
+                        sweepOK = try { walk(nPid, nRate) } finally { walking = false; BankLease.giveBack() }   // the FC is on its own banks: the pages go on
                     }
                     if (updating) snapError = "an update started — back up again once it has finished"
-                    else if (tooFar) snapError = "too far from the receiver — the link kept dropping. Move within a metre and back up again"
-                    else if (aborted) snapError = "the transmitter came on (or the flight controller changed bank) mid-backup — switch it off and back up again"
-                    else if (failures > 0) snapError = "$failures read${if (failures == 1) "" else "s"} got no answer — back up again"
-                    sweepOK = !aborted && !tooFar && !updating && failures == 0
                 }
             }
             // Full sweep completed → freeze the restore point (the rolling
@@ -1944,7 +2060,7 @@ class MainActivity : AppCompatActivity() {
             // edits). A pilot's own backup (explicit) is sticky: the
             // automatic sweep at connection must never replace it.
             if (sweepOK) {
-                val wanted = explicit || pendingExplicit
+                val wanted = asked()
                 val froze = SessionCache.snapshotRestorePoint(wanted)
                 if (wanted) pendingExplicit = false
                 snapOk = froze || !wanted
@@ -1952,7 +2068,7 @@ class MainActivity : AppCompatActivity() {
             }
             // A flight saved WHILE this sweep ran is not in the list read at
             // the start: look once more and record the newest.
-            if (!otaBusy()) {
+            if (!otaBusy() && !dongle) {
                 val lastList = req("/api/flights.json")
                 val newest = newestFlightId(lastList)
                 if (newest != null && newest != newestFlightId(firstList)) req("/api/flightlog.json?f=1")
@@ -2109,10 +2225,11 @@ class MainActivity : AppCompatActivity() {
             }
             // Armchair-review recorder: tee every successful read.
             if (resp != null && method == "GET" && (resp.code == 0 || resp.code == 200)) {
-                val bare = pathAndQuery.substringBefore("?")
-                val q = if (pathAndQuery.contains("?")) pathAndQuery.substringAfter("?") else null
+                val key = pathAndQuery.replace("&walk=1", "")   // (a mark for the receiver, no part of the question)
+                val bare = key.substringBefore("?")
+                val q = if (key.contains("?")) key.substringAfter("?") else null
                 if (SessionCache.cacheable(bare, q))
-                    SessionCache.record(pathAndQuery, bare, resp.contentType, resp.body)
+                    SessionCache.record(key, bare, resp.contentType, resp.body)
             }
             if (resp != null && resp.code in 300..399 && resp.location.isNotEmpty() && hops < 3) {
                 val loc = if (resp.location.startsWith("/")) resp.location else "/" + resp.location
@@ -2409,9 +2526,23 @@ class MainActivity : AppCompatActivity() {
                 }
                 return
             }
-            // Page-originated MSP: stamp it so the background sweep yields —
-            // interleaved bank selects showed pages the WRONG bank's values.
-            if (p == "/api/msp") lastPageMspMs = System.currentTimeMillis()
+            // Anything about the banks: the backup hears that a page is at work,
+            // and while a backup or a restore has the banks the request waits -
+            // it is not sent at all - until the flight controller is on its own
+            // banks again (BankLease.kt, 23 Dec 2026: saves landed in whichever
+            // bank the backup had reached). A page that has gone meanwhile
+            // sends nothing any more.
+            if (!demoMode && !reviewMode && (p == "/api/msp" || p == "/api/banks.json")) {
+                val fn = uri.getQueryParameter("fn")?.toIntOrNull() ?: -1
+                val write = p == "/api/msp" && !uri.getQueryParameter("data").isNullOrEmpty() && fn != 210 && fn !in SessionCache.indexedReadFns
+                val from = pageNo
+                if (BankLease.pageWaits(System.currentTimeMillis(), write) { if (from == pageNo) overBluetooth(id, method, p, pathAndQuery, headersJson, body) }) return
+            }
+            overBluetooth(id, method, p, pathAndQuery, headersJson, body)
+        }
+
+        /** The request goes out to the receiver (at once, or when the banks are back). */
+        private fun overBluetooth(id: Int, method: String, p: String, pathAndQuery: String, headersJson: String, body: String) {
             // Reboot-ish traffic keeps the ride-through reconnect armed;
             // plain browsing doesn't — a disconnect then = model off.
             if (method.uppercase() == "POST" && p != "/api/time")
