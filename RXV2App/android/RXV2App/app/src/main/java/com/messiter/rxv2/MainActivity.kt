@@ -1601,6 +1601,11 @@ class MainActivity : AppCompatActivity() {
         restWritten = 0; restSame = 0; restBlind = 0; restWrittenNames = ArrayList()
         val items = SessionCache.restoreItems(mine = restoreUseMine)
         restTotal = items.size + 1
+        if (items.isEmpty()) {
+            restError = "there is no backup on this phone for this model"
+            restDone = restTotal; restPhase = "done"; restRunning = false
+            return
+        }
         val conn = ble.breaks   // this connection: nothing of this restore is ever sent on another one (it went on into the NEXT MODEL, 23 Dec 2026)
         Thread {
             // The banks for itself (BankLease): a backup that is walking them

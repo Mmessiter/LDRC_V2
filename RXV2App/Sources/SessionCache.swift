@@ -1054,6 +1054,11 @@ final class RestoreRunner {
         written = 0; same = 0; blind = 0; writtenLabels = []
         let items = SessionCache.shared.restoreItems(mine: useMine)
         total = items.count + 1   // + EEPROM save
+        if items.isEmpty {
+            error = "there is no backup on this phone for this model"
+            done = total; phase = "done"; running = false
+            return
+        }
 
         let breaks = link.breaks   // this connection: nothing of this restore is ever sent on another one (it went on into the NEXT MODEL, 23 Dec 2026)
         var lost = false
