@@ -1297,9 +1297,6 @@ class MainActivity : AppCompatActivity() {
                 }
                 return true
             }
-            // Another page: what the last one still had waiting for the banks is
-            // not sent any more (BankLease - on the iPhone WebKit says so itself).
-            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) { pageNo++ }
             override fun shouldInterceptRequest(view: WebView, req: WebResourceRequest): WebResourceResponse? {
                 // Only GET page/asset loads reach here (fetch is bridged in JS).
                 if (req.url.host != Uri.parse(ORIGIN).host) return null
@@ -1741,7 +1738,6 @@ class MainActivity : AppCompatActivity() {
     // walk gives the banks back (BankLease.kt).
     private fun pageMspQuiet() = BankLease.quiet(System.currentTimeMillis())
 
-    @Volatile private var pageNo = 0          // counts the pages shown (onPageStarted)
     @Volatile private var prefetchRunning = false
     @Volatile private var snapPhase = "idle"   // idle | running | done
     @Volatile private var snapDone = 0
@@ -2545,10 +2541,17 @@ class MainActivity : AppCompatActivity() {
             if (!demoMode && !reviewMode && (p == "/api/msp" || p == "/api/banks.json")) {
                 val fn = uri.getQueryParameter("fn")?.toIntOrNull() ?: -1
                 val write = p == "/api/msp" && !uri.getQueryParameter("data").isNullOrEmpty() && fn != 210 && fn !in SessionCache.indexedReadFns
-                val from = pageNo
-                if (BankLease.pageWaits(System.currentTimeMillis(), write) { if (from == pageNo) overBluetooth(id, method, p, pathAndQuery, headersJson, body) }) return
-            }
-            overBluetooth(id, method, p, pathAndQuery, headersJson, body)
+                aboutTheBanks(id, write) { overBluetooth(id, method, p, pathAndQuery, headersJson, body) }
+            } else overBluetooth(id, method, p, pathAndQuery, headersJson, body)
+        }
+
+        /** Send it now, or when the banks are back - if the page is still there
+         *  and waiting for it (it says so itself; on the iPhone WebKit does).
+         *  Behind the wait it passes the same gate again. */
+        private fun aboutTheBanks(id: Int, write: Boolean, send: () -> Unit) {
+            if (!BankLease.pageWaits(System.currentTimeMillis(), write) {
+                    runOnUiThread { webView?.evaluateJavascript("!!(window.__blePending&&window.__blePending[$id])") { if (it == "true") aboutTheBanks(id, write, send) } }
+                }) send()
         }
 
         /** The request goes out to the receiver (at once, or when the banks are back). */
@@ -2643,7 +2646,10 @@ class MainActivity : AppCompatActivity() {
         private const val JS_SHIM = """
         (function(){
           if (window.__bleShim) return; window.__bleShim = true;
-          window.__blePending = {}; window.__bleSeq = 0;
+          // Every page counts its requests from a number of its own (23 Dec 2026).
+          // They all began at 1: a late reply to the page just left then answered
+          // the NEW page's request of the same number - PIDs into a rates page.
+          window.__blePending = {}; window.__bleSeq = Math.floor(Math.random() * 1e9);
           window.__bleResolve = function(id, code, type, b64){
             var p = window.__blePending[id]; if(!p) return; delete window.__blePending[id];
             var bytes; try { bytes = Uint8Array.from(atob(b64||''), function(c){return c.charCodeAt(0);}); }
