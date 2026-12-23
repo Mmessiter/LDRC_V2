@@ -1935,6 +1935,7 @@ class MainActivity : AppCompatActivity() {
                     return false
                 }
                 var curPid = orig.first; var curRate = orig.second
+                var seenPid = orig.first; var seenRate = orig.second   // where the FC last said it was
                 var aborted = false; var yielded = false
                 fun stop(): Boolean {
                     if (!yielded && BankLease.wanted) yielded = true
@@ -1976,18 +1977,27 @@ class MainActivity : AppCompatActivity() {
                     if (stop()) return
                     val now = fcBanks()
                     if (now == null || (if (rates) now.second else now.first) != b) { aborted = true; return }
+                    if (rates) seenRate = b else seenPid = b
                     for ((fn, r) in got) SessionCache.recordBanked(fn, b, r.contentType, r.body)
                 }
                 for (b in 0 until nPid) bank(b, false, 112, 94, 148, 146)   // 146 = Rescue (per bank)
                 for (r in 0 until nRate) bank(r, true, 111)
                 // Put the FC back exactly — always, and LOOK that it is — unless
                 // a live TX now owns the bank switch (our select would fight it).
-                if (curPid != orig.first || curRate != orig.second) {
+                // Where it belongs: where it was. But if it is neither where this
+                // walk put it nor where it last was, the model's own switch has
+                // moved it meanwhile (a dongle cannot see that transmitter): there.
+                var homePid = orig.first; var homeRate = orig.second
+                fcBanks()?.let { now ->
+                    if (now.first != curPid) { if (now.first != seenPid) homePid = now.first; curPid = now.first }
+                    if (now.second != curRate) { if (now.second != seenRate) homeRate = now.second; curRate = now.second }
+                }
+                if (curPid != homePid || curRate != homeRate) {
                     for (turn in 1..3) {
                         if (!dongle && txAppeared()) break
-                        if (curPid != orig.first) select(orig.first)
-                        if (curRate != orig.second) select(0x80 or orig.second)
-                        if (fcBanks() == orig) break
+                        if (curPid != homePid) select(homePid)
+                        if (curRate != homeRate) select(0x80 or homeRate)
+                        if (fcBanks() == Pair(homePid, homeRate)) break
                     }
                 }
                 if (updating) snapError = "an update started — back up again once it has finished"

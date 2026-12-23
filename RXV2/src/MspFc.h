@@ -168,7 +168,9 @@ inline BankState banks;
 //     of flights seconds after connecting - no page of a dongle ever does - and that says the walk is coming.
 //  3. A walk that the pilot asked for (the newer apps mark its selects walk=1) and that is cut short - the app closed, the
 //     link lost - is undone like a receiver's: the hold below, for these selects only. A bank chosen on a PAGE stays, as
-//     ever on a dongle: with no bank switch that is how a pilot chooses the bank he flies.
+//     ever on a dongle: with no bank switch that is how a pilot chooses the bank he flies. And if the model's own switch
+//     moves in the middle of the walk, the flight controller goes to the SWITCH's bank at the end, not to the one from
+//     before (bankWalkHome).
 constexpr uint32_t PHONEBANK_BACK_MS = 10000;   // the flight controller left where it was this long: the phone has given it back (a walk only passes: 4 to 5 s a bank)
 struct PhoneBank {
     uint8_t  at = 0xFF, base = 0xFF;            // the bank a phone's select has the flight controller on (0xFF: none), and where it was before the phone's first select
@@ -1112,6 +1114,9 @@ inline bool bankFnPidSide(uint8_t fn) {
            fn == MSP_GOVERNOR_PROFILE || fn == MSP_SET_GOVERNOR_PROFILE;
 }
 inline bool bankFnRateSide(uint8_t fn) { return fn == MSP_RC_TUNING || fn == MSP_SET_RC_TUNING; }
+inline bool bankFnWrites(uint8_t fn) {                     // (0.9.932) of these, the ones that change the bank they land in
+    return fn == MSP_SET_PID || fn == MSP_SET_PID_PROFILE || fn == 147 || fn == MSP_SET_GOVERNOR_PROFILE || fn == MSP_SET_RC_TUNING || fn == MSP_EEPROM_WRITE;
+}
 
 // A RATES BLOCK THAT WOULD LEAVE AN AXIS WITH NO RESPONSE (0.9.909, Malcolm 28 Oct 2026, Mehul's RAW 420: "I quickly
 // realised I had zero aileron control. I landed immediately ... in all four banks the gain on the aileron was zero").
@@ -1188,6 +1193,13 @@ inline bool bankSelectSync(uint8_t b) {
     bankNoteSelect(b, false);
     return true;
 }
+// (0.9.932) A dongle, the app's walk under way, and the flight controller is not where the walk left it: the model's own
+// switch has moved it (or a save, after which Rotorflight looks at its switch afresh). Where it is now is where it belongs.
+inline void bankWalkHome() {
+    if (!banks.walk || !bankHeld()) return;
+    if (banks.clientPid  != 0xFF && banks.fcPid  != 0xFF && banks.fcPid  != banks.clientPid)  banks.switchPid  = banks.fcPid;
+    if (banks.clientRate != 0xFF && banks.fcRate != 0xFF && banks.fcRate != banks.clientRate) banks.switchRate = banks.fcRate;
+}
 // Open a hold if none: note the switch's banks before the phone moves them.
 // walk (0.9.932): the select belongs to the app's own walk through the banks (a backup, a restore), not to a page.
 inline void bankOpenHold(bool walk = false) {
@@ -1235,6 +1247,7 @@ inline void bankBeforeClientRequest(uint8_t fn, const uint8_t* data, uint8_t len
     if (fn == MSP_SELECT_SETTING) {
         if (len < 1) return;
         if (banks.walk && !walk) bankRelease();             // (0.9.932) a dongle: a page takes over from the walk - its bank stays, as ever
+        if (banks.walk && bankHeld() && bankReadSync()) bankWalkHome();   // ... the walk's next bank: has the switch moved since its last?
         bankOpenHold(walk);
         if (data[0] & 0x80) phoneRate.selecting(banks.fcRate); else phonePid.selecting(banks.fcPid);
         return;
@@ -1242,6 +1255,10 @@ inline void bankBeforeClientRequest(uint8_t fn, const uint8_t* data, uint8_t len
     const bool pidSide  = bankFnPidSide(fn)  || fn == MSP_EEPROM_WRITE;
     const bool rateSide = bankFnRateSide(fn) || fn == MSP_EEPROM_WRITE;
     if (!pidSide && !rateSide) return;
+    if (dongleEnabled && walk) {
+        if (!bankFnWrites(fn)) return;                      // (0.9.932) a walk's read: the app looks itself which bank it read (MSP 101 behind each) - a bank put under it here would hide that the switch has moved
+        if (bankReadSync()) bankWalkHome();                 // its write: never into another bank, not even a moment after the switch has moved
+    }
     // The transparent re-select: the FC is not where this phone last put it
     // (a put-back, an FC restart) — put it there before the request lands.
     const bool needPid  = pidSide  && banks.clientPid  != 0xFF && banks.fcPid  != banks.clientPid;
@@ -1279,6 +1296,7 @@ inline void bankAfterClientRequest(uint8_t fn, const uint8_t* data, uint8_t len,
     // (Malcolm 2026-09-07 11:50; the first abort was a Mac script reading
     // the banks while the app auto-backed up at connection - my fault).
     else if (fn == MSP_STATUS) {
+        bankWalkHome();                                     // (0.9.932)
         banks.clientPid  = banks.fcPid;
         banks.clientRate = banks.fcRate;
     }
@@ -1324,9 +1342,8 @@ inline void bankPutBackTick() {
         return;
     }
     if (banks.walk) {   // (0.9.932) a dongle
-        if (fcInfo.armed) return;                                                                  // it takes no select now: after the flight
-        if (banks.clientPid  != 0xFF && banks.fcPid  != banks.clientPid)  banks.switchPid  = banks.fcPid;    // not where the walk left it: the switch has moved it since
-        if (banks.clientRate != 0xFF && banks.fcRate != banks.clientRate) banks.switchRate = banks.fcRate;
+        if (fcInfo.armed) return;                           // it takes no select now: after the flight
+        bankWalkHome();                                     // not where the walk left it: the switch has moved it since
     }
     const uint8_t wasPid = banks.fcPid, wasRate = banks.fcRate;
     bool ok = true;
@@ -1373,6 +1390,7 @@ inline void bankPutBackTick() {
         events.add(m);
     }
     if (bootWrong) { banks.savedPid = banks.switchPid; banks.savedRate = banks.switchRate; }
+    if (banks.walk && ok) phonePid.at = phoneRate.at = 0xFF;    // (0.9.932) the walk is over and the flight controller stands where it belongs: the pages are told again at once
     bankRelease();
 }
 // BANKHOLD-END

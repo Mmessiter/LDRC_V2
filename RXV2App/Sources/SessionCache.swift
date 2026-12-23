@@ -1449,6 +1449,7 @@ final class SessionPrefetcher {
                     return false
                 }
                 var curPid = orig.pid, curRate = orig.rate
+                var seenPid = orig.pid, seenRate = orig.rate   // where the FC last said it was
                 var aborted = false, yielded = false
                 func stop() -> Bool {
                     if !yielded && DispatchQueue.main.sync(execute: { BankLease.wanted }) { yielded = true }
@@ -1489,6 +1490,7 @@ final class SessionPrefetcher {
                     }
                     if stop() { return }
                     guard let now = fcBanks(), (rates ? now.rate : now.pid) == b else { aborted = true; return }
+                    if rates { seenRate = b } else { seenPid = b }
                     DispatchQueue.main.sync {
                         for g in got { SessionCache.shared.recordBanked(fn: g.fn, bank: b, type: g.type, body: g.body) }
                     }
@@ -1497,12 +1499,20 @@ final class SessionPrefetcher {
                 for r in 0..<nRate { bank(r, rates: true, [111]) }
                 // Put the FC back exactly — always, and LOOK that it is — unless
                 // a live TX now owns the bank switch (our select would fight it).
-                if curPid != orig.pid || curRate != orig.rate {
+                // Where it belongs: where it was. But if it is neither where this
+                // walk put it nor where it last was, the model's own switch has
+                // moved it meanwhile (a dongle cannot see that transmitter): there.
+                var home = orig
+                if let now = fcBanks() {
+                    if now.pid != curPid { if now.pid != seenPid { home.pid = now.pid }; curPid = now.pid }
+                    if now.rate != curRate { if now.rate != seenRate { home.rate = now.rate }; curRate = now.rate }
+                }
+                if curPid != home.pid || curRate != home.rate {
                     for _ in 1...3 {
                         if !dongle && txAppeared() { break }
-                        if curPid != orig.pid { select(orig.pid) }
-                        if curRate != orig.rate { select(0x80 | orig.rate) }
-                        if let now = fcBanks(), now == orig { break }
+                        if curPid != home.pid { select(home.pid) }
+                        if curRate != home.rate { select(0x80 | home.rate) }
+                        if let now = fcBanks(), now == home { break }
                     }
                 }
                 if updating {

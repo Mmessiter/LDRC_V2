@@ -99,9 +99,14 @@ int main() {
     // a restore that goes on after a break in the link longer than the put-back
     fresh(); ask(101, -1, -1, true); ask(210, 3, -1, true); run(9000); OK(fc.pid == 0, "a restore, bank 4 selected, then 9 s without the phone: put back");
     ask(202, 55, 0, true); OK(fc.P[3] == 55 && fc.P[0] == 1000, "... it goes on and writes: into bank 4, not into bank 1"); run(9000); OK(fc.pid == 0, "... and is put back again");
+    // the pilot's own switch moves in the middle of a walk he asked for: at its end the flight controller stands where the switch says, not where it was before
+    fresh(); fc.moveSwitch(1); run(300); walkTo(3); fc.moveSwitch(5); { const int got = ask(112, -1, -1, true); OK(got == 1005 && fc.pid == 5, "the switch moves in the middle of a walk: its next read is let through as it is - the app sees at its own look that this is another bank"); }
+    ask(101, -1, -1, true); ask(210, 1, -1, true); OK(fc.pid == 1, "... an app that then puts back the bank from before ..."); run(8000); OK(fc.pid == 5 && !bankHeld() && told() == 5, "... is put right: the switch's bank stands");
+    fresh(); fc.moveSwitch(1); run(300); walkTo(3); fc.moveSwitch(0); ask(210, 4, -1, true); run(500); ask(210, 5, -1, true); run(500); ask(210, 1, -1, true); run(8000); OK(fc.pid == 0 && !bankHeld(), "the switch moves and the walk goes on over it, to its end: the switch's bank all the same");
+    fresh(); fc.moveSwitch(1); run(300); ask(101, -1, -1, true); ask(210, 3, -1, true); fc.moveSwitch(2); ask(202, 55, 0, true); OK(fc.P[3] == 55 && fc.P[2] == 1002, "a restore's write a moment after the switch has moved: into the bank it is meant for"); ask(210, 1, -1, true); ask(250, -1, -1, true); run(8000); OK(fc.pid == 2 && !bankHeld(), "... and at its end the switch's bank");
     fresh(); ask(210, 3); run(300); fc.moveSwitch(1); run(300); selects.clear(); ask(112); OK(selects.empty() && fc.pid == 1, "a PAGE's read after the switch has moved: no bank is selected behind the pilot's back (as before)");
     // ================= 4. at random, with a page that looks every 0.4 s and follows what it is told (app.js followSwitch): it may be moved by the pilot's switch alone
-    { std::mt19937 r(932); long followed = 0, wrong = 0, notTold = 0, left = 0, walks = 0, cut = 0, plays = 0;
+    { std::mt19937 r(932); long followed = 0, wrong = 0, notTold = 0, left = 0, walks = 0, cut = 0, plays = 0, moved = 0;
       for (int g = 0; g < 500; ++g) {
         fresh(); fc.moveSwitch(r() % 6); run(300); int page = told();
         auto look = [&](uint32_t ms) { for (uint32_t t = 0; t < ms; t += 400) { run(400); const int b = told(); if (b >= 0 && b != page) { if (fc.by == 'S') ++followed; else ++wrong; page = b; } } };
@@ -112,14 +117,15 @@ int main() {
             else if (what == 2) { const int b = r() % 6; const bool seen = b != fc.pid && b != fc.swLast; fc.moveSwitch(b); look(800); if (seen && page != b) ++notTold; }   // ... moves his switch
             else if (what == 3) { const int was = fc.pid; for (int b = 0; b < 6; ++b) { ask(210, b); look(1200); } ask(210, was); look(400); }   // an old app's walk, the page open and looking
             else if (what == 4) {                                                                                          // the newer app's: the page waits meanwhile; sometimes cut short
-                run(9000); const int was = fc.pid; ++walks; ask(101, -1, -1, true); const int n = r() % 6; const bool whole = r() % 2;
-                for (int b = 0; b <= n; ++b) { ask(210, b, -1, true); run(500); } if (whole) ask(210, was, -1, true); else ++cut;
-                run(9000); if (fc.pid != was) ++left; look(400); }
+                run(9000); const int was = fc.pid; int home = was; ++walks; ask(101, -1, -1, true); const int n = r() % 6, moves = r() % 3 ? -1 : r() % (n + 1); const bool whole = r() % 2;
+                for (int b = 0; b <= n; ++b) { ask(210, b, -1, true); run(r() % 300); if (b == moves) { int s = r() % 6; if (s == fc.swLast || s == fc.pid) s = -1; if (s >= 0) { fc.moveSwitch(s); home = s; ++moved; } } run(r() % 300); if (r() % 2) ask(101, -1, -1, true); if (r() % 2) ask(112, -1, -1, true); }
+                if (whole) ask(210, was, -1, true); else ++cut;
+                run(9000); if (fc.pid != home) ++left; if (home != was) { if (told() != home) ++notTold; page = home; } look(400); }   // (the switch has moved: the page is told of ITS bank, and follows)
             else look(r() % 3000);
         }
         ++plays; }
-      char m[260]; snprintf(m, sizeof m, "%ld plays at random: the page followed the switch %ld times (%ld not told), was moved by a walk or a page %ld times; %ld walks, %ld cut short, %ld left the flight controller on another bank", plays, followed, notTold, wrong, walks, cut, left);
-      OK(followed > 800 && wrong == 0 && notTold == 0 && walks > 500 && cut > 200 && left == 0, m); }
+      char m[320]; snprintf(m, sizeof m, "%ld plays at random: the page followed the switch %ld times (%ld not told), was moved by a walk or a page %ld times; %ld walks, %ld cut short, the switch moved in %ld of them: %ld left the flight controller on another bank", plays, followed, notTold, wrong, walks, cut, moved, left);
+      OK(followed > 800 && wrong == 0 && notTold == 0 && walks > 500 && cut > 200 && moved > 100 && left == 0, m); }
     // ================= 5. a receiver: as before (a phone's banks are put back while its transmitter is off, never touched under a live one)
     fresh(false); ask(210, 3); run(300); OK(fc.pid == 3 && bankHeld() && !banks.walk, "a receiver, its transmitter off: a page's select opens the hold, as ever");
     run(8000); OK(fc.pid == 0 && !bankHeld(), "... put back when the phone is quiet"); OK(told() == 0, "... and the pages are told as ever");
