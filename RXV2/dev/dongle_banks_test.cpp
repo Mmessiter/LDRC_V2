@@ -66,10 +66,11 @@ static bool mspRequestAndWait(uint8_t fn, const uint8_t* req, uint8_t len, uint8
 // ---- the board: the four-a-second question and the put-back, then the door the phone comes through (handleMspApi)
 static uint32_t pollAt = 0;
 static void run(uint32_t ms) { const uint32_t end = nowMs + ms; while ((int32_t)(end - nowMs) > 0) { nowMs += 10; if (dongleEnabled && nowMs - pollAt >= 250) { pollAt = nowMs; if (!fc.deaf) mspRequestAndWait(MSP_STATUS, nullptr, 0, nullptr, nullptr, 0); } bankPutBackTick(); } }
+static uint8_t homeP = 0xFF, homeR = 0xFF;           // what the app's walk says of home (home=PPRR)
 static bool sent = true, answered = true;              // the last ask: it went to the flight controller; it was answered
 static int ask(uint8_t fn, int d0 = -1, int d1 = -1, bool walk = false) {   // -> the value read, or 0
     uint8_t d[2] = {(uint8_t)d0, (uint8_t)d1}; const uint8_t n = d0 < 0 ? 0 : d1 < 0 ? 1 : 2; uint8_t r[8] = {0}; uint16_t rn = 0;
-    sent = bankBeforeClientRequest(fn, d, n, walk); if (!sent) { answered = false; return 0; }
+    sent = bankBeforeClientRequest(fn, d, n, walk, homeP, homeR); if (!sent) { answered = false; return 0; }
     const bool ok = answered = mspRequestAndWait(fn, d, n, r, &rn, 1200); bankAfterClientRequest(fn, d, n, ok);
     return rn >= 2 ? r[0] | r[1] << 8 : 0;
 }
@@ -188,6 +189,13 @@ int main() {
         fresh(false); fc.moveSwitch(r() % 6); run(300); ask(101, -1, -1, true); const int b = r() % 6; ask(210, b, -1, true); if (r() % 2) run(8000); if (r() % 2) rx.lastMillis = nowMs; if (r() % 3 == 0) { banks = BankState(); run(10); }
         ask(202, 5, 5, true); if (!sent) ++refused; for (int k = 0; k < 6; ++k) if (fc.P[k] == (5 | 5 << 8) && k != b) ++wrongBank; }
       char m[240]; snprintf(m, sizeof m, "a receiver, %ld requests with and without the mark walk=1: %ld of 1500 lives differ; a marked write refused %ld times, in another bank %ld times", asks, differ, refused, wrongBank); OK(differ == 0 && refused > 200 && wrongBank == 0, m); }
+    // the transmitter on for a moment in the middle of a walk, and off again
+    auto txFor = [](uint32_t ms) { const uint32_t end = nowMs + ms; while ((int32_t)(end - nowMs) > 0) { rx.lastMillis = nowMs; run(20); } run(2300); };
+    for (int says = 0; says < 2; ++says) { fresh(false); fc.moveSwitch(1); fc.moveRates(2); run(300); ask(101, -1, -1, true); if (says) { homeP = 1; homeR = 2; } for (int b = 2; b < 5; ++b) { ask(210, b, -1, true); run(300); } ask(210, 0x84, -1, true); txFor(600); ask(210, 5, -1, true); run(300); ask(210, 1, -1, true); ask(210, 0x82, -1, true); run(9000);
+      OK(says ? fc.pid == 1 && fc.rate == 2 && !bankHeld() : fc.pid == 4 || fc.rate == 4, says ? "a receiver, its transmitter on for a moment in the middle of a walk that says where home is: home at the end" : "(a walk that does not say it: taken to the walk's own bank, as ever until now)"); homeP = homeR = 0xFF; }
+    fresh(false); fc.moveSwitch(1); run(300); ask(101, -1, -1, true); homeP = 1; homeR = 0; ask(210, 3, -1, true); run(300); txFor(300); fc.moveSwitch(4); rx.lastMillis = nowMs; run(60); run(2300); ask(210, 5, -1, true); run(9000); OK(fc.pid == 4, "... but the switch moved while it was on: the switch's bank, whatever the walk believes"); homeP = homeR = 0xFF;
+    fresh(false); fc.moveSwitch(1); run(300); homeP = 0; homeR = 0; ask(101); ask(210, 3); run(9000); OK(fc.pid == 1, "a PAGE's select says nothing of home, whatever stands behind it"); homeP = 9; homeR = 9; ask(101, -1, -1, true); ask(210, 3, -1, true); run(9000); OK(fc.pid == 1, "... and a bank that does not exist is no home"); homeP = homeR = 0xFF;
+    fresh(); fc.moveSwitch(1); run(300); ask(101, -1, -1, true); homeP = 1; homeR = 0; ask(210, 3, -1, true); run(300); fc.moveSwitch(5); run(300); ask(210, 4, -1, true); ask(210, 1, -1, true); run(9000); OK(fc.pid == 5, "a dongle: the switch it has seen moving counts more than what the walk believes"); homeP = homeR = 0xFF;
     { OldAppWalk w; w.listAsked(8000, 100000); OK(w.sayNo(100900), "an older app: its walk refused ..."); w.listAsked(10500, 102500); OK(!w.sayNo(110000), "... it asks for the list once more as it ends: the pilot's restore a moment later is not refused"); w.listAsked(8000, 200000); OK(w.sayNo(201000), "... the next connection: refused again"); }
     printf("%d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

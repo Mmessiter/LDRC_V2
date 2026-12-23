@@ -1518,7 +1518,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 Thread.sleep(300)
             }
-            fun select(b: Int) = "/api/msp?fn=210&data=%02X&walk=1".format(b)
+            fun select(b: Int) = BankWalk.path(b, orig ?: Pair(0, 0))
             // Each edit lands in the bank it was made in: select first (fn=210,
             // 0x80|idx = rate bank), then write; gov global goes bankless.
             val queue = ArrayDeque<String>()
@@ -1594,6 +1594,9 @@ class MainActivity : AppCompatActivity() {
      *  he has one (set from /app/restore/start?which=…). */
     @Volatile private var restoreUseMine: Boolean? = null
 
+    /** How long ago the board last heard the transmitter, out of its state.json: an AGE in ms, -1 = never. */
+    private fun txAge(st: JSONObject): Long = st.optJSONObject("rf")?.optLong("last_pkt_ms", -1) ?: -1
+
     private fun runRestore() {
         if (restRunning) return
         restRunning = true
@@ -1618,22 +1621,32 @@ class MainActivity : AppCompatActivity() {
                 if (ble.breaks != conn) lost = true
                 if (lost) return Pair(false, "")
                 BankLease.stamp(System.currentTimeMillis())   // (the next backup waits a moment behind it)
-                val body = bleOn(conn, if (p.startsWith("/api/msp?")) "$p&walk=1" else p).second?.body
+                val body = bleOn(conn, if (p.startsWith("/api/msp?") && !p.contains("&walk=1")) "$p&walk=1" else p).second?.body
                 Thread.sleep(250)
                 if (ble.breaks != conn) lost = true
                 return Pair(body != null, body?.let { String(it) } ?: "")
             }
             // The FC's banks right now (null = MSP_STATUS unreadable).
             fun fcBanks(): Pair<Int, Int>? = SessionCache.fcBanks(req("/api/msp?fn=101").second)
-            // Is a transmitter talking to the receiver? (last_pkt_ms = AGE, -1 = never)
-            fun txLive(): Boolean = runCatching {
-                org.json.JSONObject(req("/api/state.json").second).getJSONObject("rf").optLong("last_pkt_ms", -1) in 0..2999
-            }.getOrDefault(false)
+            // Has the transmitter been on, now or since the last look (TxWatch)?
+            // A dongle cannot see it: asked once, not again.
+            var isDongle = false; val watch = TxWatch(); var lookedAt = 0L
+            fun txHeard(): Boolean {
+                for (turn in 1..2) {
+                    if (isDongle || lost) return false
+                    val asked = System.currentTimeMillis(); val body = req("/api/state.json").second
+                    lookedAt = System.currentTimeMillis()
+                    val st = runCatching { JSONObject(body) }.getOrNull() ?: continue
+                    isDongle = st.optBoolean("dongle", false)
+                    return watch.heard(txAge(st), asked)
+                }
+                return false
+            }
             // Note the FC's own banks first — the walk ends on bank 3, and
             // the EEPROM save would persist that as the boot profile.
             // Unreadable → nothing is written: without them we could neither
             // put the FC back nor tell which bank a write landed in.
-            val banks = BankWalk.begin(::fcBanks) { b -> req("/api/msp?fn=210&data=%02X".format(b)).first }
+            val banks = BankWalk.begin(::fcBanks) { b, home -> req(BankWalk.path(b, home)).first }
             if (banks == null) {
                 restError = "could not read the flight controller's bank (MSP 101) — nothing was written"
                 BankLease.giveBack()
@@ -1641,13 +1654,24 @@ class MainActivity : AppCompatActivity() {
                 return@Thread
             }
             var wroteGov = false; var wroteMotor = false; var wroteAny = false
-            var stopped = false; var txCame = false
+            var stopped = false; var txCame = false; var bankNow = -1
+            fun txStops() {
+                restError = "the transmitter came on — restore stopped (switch it off and run the restore again)"
+                stopped = true; txCame = true
+            }
             // The modes' second image (238), read once and again after any
             // mode write; absent = not read yet.
             val extraImages = HashMap<Int, String>()
             for (it0 in items) {
                 var it = it0
                 if (lost && !stopped) { stopped = true; restError = "the link was lost — connect again and run the restore again" }
+                // Never write under a live transmitter: looked at before every
+                // bank, and every five seconds.
+                val next = it.selectByte ?: bankNow
+                if (!stopped && (next != bankNow || System.currentTimeMillis() - lookedAt > 5000)) {
+                    bankNow = next
+                    if (txHeard()) txStops()
+                }
                 if (stopped) { restFailures++; restFailed.add(it.label); restDone++; continue }
                 // TWO attempts — one radio hiccup among ~50 sequential MSP
                 // ops must not fail the parachute.
@@ -1702,10 +1726,7 @@ class MainActivity : AppCompatActivity() {
                         val now = banks.look()
                         ok = now != null && (if ((sel and 0x80) != 0) now.second else now.first) == (sel and 0x7f)
                     }
-                    if (!ok && sel != null && txLive()) {
-                        restError = "the transmitter came on — restore stopped (switch it off and run the restore again)"
-                        stopped = true; txCame = true
-                    }
+                    if (!ok && sel != null && txHeard()) txStops()
                     if (lost) break
                     if (ok) { itemOk = true; break }
                     if (stopped || attempt == 2) break
@@ -1723,7 +1744,10 @@ class MainActivity : AppCompatActivity() {
                 restDone++
             }
             // Put the FC back on its own banks BEFORE the EEPROM save.
-            val isHome = banks.goHome(if (txCame) 1500 else 0)
+            // Then one last look for the transmitter: heard on the way there
+            // too, the banks go home once more, after its switch.
+            var isHome = banks.goHome(if (txCame) 1500 else 0)
+            if (!txCame && !lost && txHeard()) { txCame = true; isHome = banks.goHome(1500) }
             // Save to EEPROM — verified: an unsaved restore evaporates at the
             // next power-up while the page said "restored". Nothing written
             // (the FC already held it all) → nothing to save, no flash stall.
@@ -1740,7 +1764,10 @@ class MainActivity : AppCompatActivity() {
             // FC restart — reboot only after a CONFIRMED save (an unsaved
             // reboot would throw the whole restore away).
             if ((wroteGov || wroteMotor) && saved) req("/api/msp?fn=68")
-            if (!isHome || txCame) restError += (if (restError.isEmpty()) "" else ". ") + BankWalk.WARNING
+            if (!isHome || txCame) {
+                if (restError.isEmpty() && restFailures == 0) restError = "everything is restored" + (if (txCame) ", but the transmitter came on meanwhile" else "")
+                restError += (if (restError.isEmpty()) "" else ". ") + BankWalk.WARNING
+            }
             BankLease.giveBack()
             restDone++
             restPhase = "done"
@@ -1866,15 +1893,22 @@ class MainActivity : AppCompatActivity() {
             // The pilot's own "Back up": this run, or a tap that came while it was on its way.
             fun asked() = explicit || synchronized(snapLock) { pendingExplicit }
             fun state(): JSONObject? = req("/api/state.json")?.let { b -> runCatching { JSONObject(String(b)) }.getOrNull() }
-            // last_pkt_ms is an AGE in ms (-1 = no TX heard yet), not a
-            // timestamp — the sweep must NEVER run when this is small.
-            fun txOn(st: JSONObject): Boolean = (st.optJSONObject("rf")?.optLong("last_pkt_ms", -1) ?: -1) in 0..2999
+            // Never a sweep under a live transmitter. While the banks are
+            // walked: heard at any moment since the last look (TxWatch).
+            var watch = TxWatch()
+            fun txHeard(): Boolean? {                    // null = no answer
+                for (turn in 1..2) {
+                    val asked = System.currentTimeMillis()
+                    state()?.let { return watch.heard(txAge(it), asked) }
+                }
+                return null
+            }
             // Asked up to three times: without an answer nobody knows whether
             // the transmitter is on, nor whether this is a dongle - then
             // nothing is walked (23 Dec 2026: no answer counted as "a
             // receiver, its transmitter off").
             val first = state() ?: state() ?: state()
-            val txLive = first?.let { txOn(it) } ?: false
+            val txLive = first?.let { watch.heard(txAge(it), System.currentTimeMillis()) } ?: false
             val dongle = first?.optBoolean("dongle", false) ?: false
             // A board that puts the banks back by itself when a walk is cut
             // short: every receiver (its transmitter is off then), a dongle
@@ -1928,10 +1962,10 @@ class MainActivity : AppCompatActivity() {
             val noAnswer = "the flight controller gave no answer — is it powered and connected, and are you close enough?"
             fun txOff(): Boolean {
                 if (dongle) return true
-                val st = state() ?: state()
-                if (st == null) { if (trouble.isEmpty()) trouble = noAnswer; return false }
-                if (txOn(st)) { trouble = "the transmitter came on — switch it off and back up again"; txCame = true; return false }
-                return true
+                val heard = txHeard()
+                if (heard == null) { if (trouble.isEmpty()) trouble = noAnswer; return false }
+                if (heard) { trouble = "the transmitter came on — switch it off and back up again"; txCame = true }
+                return !heard
             }
 
             // Something was changed since the reads began (or, for the
@@ -1972,7 +2006,8 @@ class MainActivity : AppCompatActivity() {
             var yielded = false; var notHome = false
             fun walk(nPid: Int, nRate: Int) {
                 // Where the FC is NOW: a page may have chosen a bank since the start.
-                val banks = BankWalk.begin(::fcBanks) { b -> ask("/api/msp?fn=210&data=%02X&walk=1".format(b), record = false).first == 200 }
+                watch = TxWatch()                              // (what was before this walk does not matter to it)
+                val banks = BankWalk.begin(::fcBanks) { b, home -> ask(BankWalk.path(b, home), record = false).first == 200 }
                 if (banks == null) { trouble = noAnswer; return }
                 fun stop(): Boolean {
                     if (otaBusy()) updating = true               // never switch a bank under an install
@@ -2021,6 +2056,12 @@ class MainActivity : AppCompatActivity() {
                 for (b in 0 until nPid) if (b !in havePid) bank(b, false, 112, 94, 148, 146)   // 146 = Rescue (per bank)
                 for (r in 0 until nRate) if (r !in haveRate) bank(r, true, 111)
                 notHome = !banks.goHome(if (txCame) 1500 else 0)
+                // The transmitter heard since the last look, on the way home
+                // too? Then once more, after its switch. (What was read is
+                // good; the pilot must know.)
+                if (!dongle && !txCame && !lost && !tooFar && !updating && trouble != noAnswer && txHeard() == true) {
+                    txCame = true; notHome = !banks.goHome(1500)
+                }
             }
 
             var sweepOK = false

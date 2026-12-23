@@ -74,17 +74,24 @@ enum BankLease {
 final class BankWalk {
     typealias Banks = (pid: Int, rate: Int)
     private let ask: () -> Banks?         // MSP 101: where the flight controller is
-    private let choose: (Int) -> Bool     // MSP 210: true = answered
+    private let choose: (Int, Banks) -> Bool     // MSP 210 (the bank, and where home is: the board is told with every step): true = answered
     private var cur: Banks                // where this walk has put it
     private var seen: Banks               // where it last said it was
     private var surePid = true, sureRate = true   // the last choice was answered
     private(set) var home: Banks          // where it belongs: where it was - or where the model's own switch has moved it since
 
     /// nil = the flight controller does not say where it is: not one step without knowing the way back.
-    init?(ask: @escaping () -> Banks?, choose: @escaping (Int) -> Bool) {
+    init?(ask: @escaping () -> Banks?, choose: @escaping (Int, Banks) -> Bool) {
         guard let now = ask() ?? ask() else { return nil }
         self.ask = ask; self.choose = choose
         cur = now; seen = now; home = now
+    }
+
+    /// The request for a bank: &walk=1 = the app's own walk, &home= where it
+    /// belongs (PID bank, rates bank). Receivers and dongles from 0.9.932 on
+    /// put it back there when the walk is cut short; older ones ignore both.
+    static func path(_ b: Int, home: Banks) -> String {
+        "/api/msp?fn=210&data=" + String(format: "%02X", b) + "&walk=1&home=" + String(format: "%02X%02X", home.pid, home.rate)
     }
 
     /// Choose a bank. Nothing is sent when the flight controller is on it
@@ -92,12 +99,12 @@ final class BankWalk {
     /// swash. false = no answer: nobody knows where it is.
     func go(pid b: Int) -> Bool {
         if cur.pid == b && surePid { return true }
-        cur.pid = b; surePid = choose(b)
+        cur.pid = b; surePid = choose(b, home)
         return surePid
     }
     func go(rate b: Int) -> Bool {
         if cur.rate == b && sureRate { return true }
-        cur.rate = b; sureRate = choose(0x80 | b)
+        cur.rate = b; sureRate = choose(0x80 | b, home)
         return sureRate
     }
 
@@ -134,4 +141,22 @@ final class BankWalk {
     /// but a switch that had been moved to the very bank the walk stood on
     /// cannot be told from the walk itself.
     static let warningTx = "The transmitter came on during a backup. Before you fly, move your bank switch once"
+}
+
+/// HAS THE TRANSMITTER BEEN ON since this walk last looked? "Is it on now" is
+/// not enough: one that was on for a second between two looks has taken the
+/// banks out of the board's care, and may have moved the bank switch. The
+/// board tells an AGE: how long ago it last heard the transmitter (-1 = never).
+struct TxWatch {
+    private var lookedAt: Date? = nil     // when the last answer came
+    /// asked = when this question was sent. true = heard in the last three seconds, or since the last look.
+    mutating func heard(ageMs: Int64, asked: Date, answered: Date = Date()) -> Bool {
+        let since = lookedAt.map { max(0, asked.timeIntervalSince($0)) * 1000 } ?? 0
+        lookedAt = answered
+        return ageMs >= 0 && Double(ageMs) < 3000 + since
+    }
+    /// The age out of the board's state.json.
+    static func age(_ state: [String: Any]) -> Int64 {
+        ((state["rf"] as? [String: Any])?["last_pkt_ms"] as? NSNumber)?.int64Value ?? -1
+    }
 }

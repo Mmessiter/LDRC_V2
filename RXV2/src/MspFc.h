@@ -1219,7 +1219,8 @@ inline bool bankWalkLook() {
 }
 // Open a hold if none: note the switch's banks before the phone moves them.
 // walk (0.9.932): the select belongs to the app's own walk through the banks (a backup, a restore), not to a page.
-inline void bankOpenHold(bool walk = false) {
+// homePid / homeRate: where that walk knows the switch to have the flight controller (0xFF = it does not say).
+inline void bankOpenHold(bool walk = false, uint8_t homePid = 0xFF, uint8_t homeRate = 0xFF) {
     if (bankHeld()) return;
     if (dongleEnabled && !walk) {
         // The dongle cannot see the model's own transmitter, so it never
@@ -1241,6 +1242,13 @@ inline void bankOpenHold(bool walk = false) {
     }
     banks.switchPid = banks.fcPid;
     banks.switchRate = banks.fcRate;
+    // (0.9.932) A transmitter switched on for a moment in the middle of a walk ends the hold; the next bank opens another
+    // one - and the bank the walk stands on was then taken for the switch's, and "put back" at the end. The walk itself
+    // says where it belongs: that counts, where the flight controller still stands where the phone left it.
+    if (walk && homePid < banks.pidCount && homeRate < banks.rateCount) {
+        if (banks.fcPid  == banks.clientPid)  banks.switchPid  = homePid;
+        if (banks.fcRate == banks.clientRate) banks.switchRate = homeRate;
+    }
     banks.holdSinceMs = millis();
     banks.savedPid = banks.savedRate = 0xFF;
     banks.tries = 0;
@@ -1261,7 +1269,7 @@ inline void bankOpenHold(bool walk = false) {
 // since (the battery off and on in the middle of a restore put bank 3's head speed into bank 1), its select got no
 // answer, the transmitter is on; and on a dongle a select when the flight controller does not say where it is (it could
 // not be put back there). The app asks again, or ends.
-inline bool bankBeforeClientRequest(uint8_t fn, const uint8_t* data, uint8_t len, bool walk = false) {
+inline bool bankBeforeClientRequest(uint8_t fn, const uint8_t* data, uint8_t len, bool walk = false, uint8_t homePid = 0xFF, uint8_t homeRate = 0xFF) {
     const uint32_t now = millis();
     if (banks.lastClientMs && (uint32_t)(now - banks.lastClientMs) > BANK_CLIENT_TTL_MS)
         banks.clientPid = banks.clientRate = 0xFF;          // yesterday's page is not today's
@@ -1272,7 +1280,7 @@ inline bool bankBeforeClientRequest(uint8_t fn, const uint8_t* data, uint8_t len
         if (banks.walk && !walk) bankRelease();             // (0.9.932) a dongle: a page takes over from the walk - its bank stays, as ever
         const bool own = dongleEnabled && walk;
         if (own && bankHeld() && !bankWalkLook()) return false;   // ... the walk's next bank: has the switch moved since its last?
-        bankOpenHold(walk);
+        bankOpenHold(walk, homePid, homeRate);
         if (own && !bankHeld()) return false;               // its first: no step without knowing the way back
         if (data[0] & 0x80) phoneRate.selecting(banks.fcRate); else phonePid.selecting(banks.fcPid);
         return true;
@@ -1297,7 +1305,7 @@ inline bool bankBeforeClientRequest(uint8_t fn, const uint8_t* data, uint8_t len
         if ((uint32_t)(now - lastSaid) > 10000) { lastSaid = now; events.add("Bank re-select for the phone skipped: the transmitter is on, its switch owns the banks"); }
         return !sure;
     }
-    bankOpenHold(walk);
+    bankOpenHold(walk, homePid, homeRate);
     char m[EventLog::MSG_LEN];
     snprintf(m, sizeof(m), "Bank re-selected for the phone before MSP %u:%s%s", fn,
              needPid ? " PID" : "", needRate ? " rates" : "");

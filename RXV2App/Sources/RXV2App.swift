@@ -265,8 +265,9 @@ extension RootView {
     func sendPendingEdits() {
         let edits = pendingEdits
         let banked = edits.contains(where: { $0.bank != nil })
-        // (&walk=1: the app's own walk through the banks - a dongle puts them back if it is cut short, 0.9.932)
-        func select(_ b: Int) -> String { "/api/msp?fn=210&data=" + String(format: "%02X", b) + "&walk=1" }
+        // (The app's own walk through the banks: BankWalk.path.)
+        var home: BankWalk.Banks = (pid: 0, rate: 0)
+        func select(_ b: Int) -> String { BankWalk.path(b, home: home) }
         // Each edit lands in the bank it was made in: select first (fn=210,
         // 0x80|idx for rates), then write. Bankless edits (gov global) go bare.
         // `orig` = the FC's own banks (MSP 101) noted before the first select:
@@ -278,6 +279,7 @@ extension RootView {
         var putBack: [String] = []   // the FC back on its own banks, when a step has failed
         let restart = "/api/msp?fn=68"
         func buildQueue(orig: (pid: Int, rate: Int)?) {
+            if let o = orig { home = o }
             var curPid = orig?.pid, curRate = orig?.rate
             for e in edits {
                 if let b = e.bank {

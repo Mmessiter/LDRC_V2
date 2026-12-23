@@ -1179,7 +1179,12 @@ inline void handleMspApi() {
 
     // Bank bookkeeping (0.9.567): note the switch's banks before a page's
     // first select, re-select the page's bank after a put-back. MspFc.h.
-    if (!bankBeforeClientRequest(fn, reqBuf, reqLen, walk)) {   // (0.9.932) only ever a write of the app's own walk
+    uint8_t home[2] = {0xFF, 0xFF};               // home=PPRR: the PID bank and the rates bank that walk will put back
+    if (walk && server.arg("home").length() == 4) {
+        const String h = server.arg("home");
+        for (uint8_t i = 0; i < 2; ++i) { const uint8_t hi = hexNibble(h[2 * i]), lo = hexNibble(h[2 * i + 1]); if (hi != 0xFF && lo != 0xFF) home[i] = (uint8_t)((hi << 4) | lo); }
+    }
+    if (!bankBeforeClientRequest(fn, reqBuf, reqLen, walk, home[0], home[1])) {   // (0.9.932) only ever a write of the app's own walk
         server.sendHeader("Cache-Control", "no-store");
         server.send(503, "text/plain", "not written: the flight controller is not on the chosen bank");
         return;

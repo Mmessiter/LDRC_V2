@@ -113,7 +113,7 @@ object BankLease {
  *  in BankLease.swift, the same.) */
 class BankWalk private constructor(
     private val ask: () -> Pair<Int, Int>?,      // MSP 101: where the flight controller is (PID bank, rates bank)
-    private val choose: (Int) -> Boolean,        // MSP 210: true = answered
+    private val choose: (Int, Pair<Int, Int>) -> Boolean,   // MSP 210 (the bank, and where home is: the board is told with every step): true = answered
     now: Pair<Int, Int>) {
     private var cur = now                        // where this walk has put it
     private var seen = now                       // where it last said it was
@@ -122,8 +122,13 @@ class BankWalk private constructor(
 
     companion object {
         /** null = the flight controller does not say where it is: not one step without knowing the way back. */
-        fun begin(ask: () -> Pair<Int, Int>?, choose: (Int) -> Boolean): BankWalk? =
+        fun begin(ask: () -> Pair<Int, Int>?, choose: (Int, Pair<Int, Int>) -> Boolean): BankWalk? =
             (ask() ?: ask())?.let { BankWalk(ask, choose, it) }
+        /** The request for a bank: &walk=1 = the app's own walk, &home= where it
+         *  belongs (PID bank, rates bank). Receivers and dongles from 0.9.932
+         *  on put it back there when the walk is cut short; older ones ignore
+         *  both. */
+        fun path(b: Int, home: Pair<Int, Int>): String = "/api/msp?fn=210&data=%02X&walk=1&home=%02X%02X".format(b, home.first, home.second)
         /** What the pilot must know when goHome() did not succeed. */
         const val WARNING = "Before you fly, move your bank switch once, or switch the model off and on"
         /** ... and when the transmitter came on in the middle: the banks went
@@ -137,12 +142,12 @@ class BankWalk private constructor(
      *  swash. false = no answer: nobody knows where it is. */
     fun goPid(b: Int): Boolean {
         if (cur.first == b && surePid) return true
-        cur = Pair(b, cur.second); surePid = choose(b)
+        cur = Pair(b, cur.second); surePid = choose(b, home)
         return surePid
     }
     fun goRate(b: Int): Boolean {
         if (cur.second == b && sureRate) return true
-        cur = Pair(cur.first, b); sureRate = choose(0x80 or b)
+        cur = Pair(cur.first, b); sureRate = choose(0x80 or b, home)
         return sureRate
     }
 
@@ -171,5 +176,20 @@ class BankWalk private constructor(
             if (now.second != home.second) goRate(home.second)
         }
         return look() == home
+    }
+}
+
+/** HAS THE TRANSMITTER BEEN ON since this walk last looked? "Is it on now" is
+ *  not enough: one that was on for a second between two looks has taken the
+ *  banks out of the board's care, and may have moved the bank switch. The board
+ *  tells an AGE: how long ago it last heard the transmitter (-1 = never).
+ *  (iPhone: TxWatch in BankLease.swift, the same.) */
+class TxWatch {
+    private var lookedAt = 0L                    // when the last answer came (0 = not yet)
+    /** asked = when this question was sent. true = heard in the last three seconds, or since the last look. */
+    fun heard(ageMs: Long, asked: Long, answered: Long = System.currentTimeMillis()): Boolean {
+        val since = if (lookedAt == 0L) 0L else maxOf(0L, asked - lookedAt)
+        lookedAt = answered
+        return ageMs in 0 until 3000 + since
     }
 }
