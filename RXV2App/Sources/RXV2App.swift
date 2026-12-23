@@ -275,6 +275,7 @@ extension RootView {
         // would fly on that bank with the switch still saying another.
         var queue: [String] = []
         var putBack: [String] = []   // the FC back on its own banks, when a step has failed
+        let restart = "/api/msp?fn=68"
         func buildQueue(orig: (pid: Int, rate: Int)?) {
             var curPid = orig?.pid, curRate = orig?.rate
             for e in edits {
@@ -294,7 +295,7 @@ extension RootView {
             }
             queue.append("/api/msp?fn=250&walk=1")                // save to EEPROM
             if edits.contains(where: { $0.fn == 143 }) {
-                queue.append("/api/msp?fn=68")                    // gov config needs an FC reboot
+                queue.append(restart)                             // gov config needs an FC reboot
             }
         }
         sendTotal = edits.count + 1
@@ -336,6 +337,8 @@ extension RootView {
             link.request(method: "GET", path: p, headers: [:], body: nil) { result in
                 if case .success(let resp) = result, resp.code == 0 || resp.code == 200 {
                     triedAgain = false                   // step landed
+                } else if p == restart {
+                    // everything is saved by now; the flight controller restarts, and its answer may go with it
                 } else if failures == 0 && !triedAgain {
                     triedAgain = true                    // a hiccup: the same step once more
                     queue.insert(p, at: 0)

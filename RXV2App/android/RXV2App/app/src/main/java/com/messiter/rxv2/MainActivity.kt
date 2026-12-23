@@ -1540,11 +1540,13 @@ class MainActivity : AppCompatActivity() {
                 if (curRate != o.second) queue.add(select(0x80 or o.second))
             }
             queue.add("/api/msp?fn=250&walk=1")                      // save to EEPROM
-            if (edits.any { it.fn == 143 }) queue.add("/api/msp?fn=68")   // gov config needs an FC reboot
+            val restart = "/api/msp?fn=68"
+            if (edits.any { it.fn == 143 }) queue.add(restart)       // gov config needs an FC reboot
             while (queue.isNotEmpty()) {
                 val p = queue.removeFirst()
                 BankLease.stamp(System.currentTimeMillis())
                 var ok = send(p) != null
+                if (p == restart) { step(true); break }              // everything is saved by now; the flight controller restarts, and its answer may go with it
                 if (!ok && failures == 0) { Thread.sleep(500); ok = send(p) != null }   // a hiccup: the same step once more
                 val first = !ok && failures == 0
                 step(ok || failures > 0)                             // (counted once: the way back is no further failure)
