@@ -74,45 +74,59 @@ enum BankLease {
 final class BankWalk {
     typealias Banks = (pid: Int, rate: Int)
     private let ask: () -> Banks?         // MSP 101: where the flight controller is
-    private let choose: (Int, Banks) -> Bool     // MSP 210 (the bank, and where home is: the board is told with every step): true = answered
+    private let choose: (Int, Banks) -> Int      // MSP 210 (the bank, and where home is: the board is told with every step) -> the board's answer, 200 = done
     private var cur: Banks                // where this walk has put it
     private var seen: Banks               // where it last said it was
     private var surePid = true, sureRate = true   // the last choice was answered
     private(set) var home: Banks          // where it belongs: where it was - or where the model's own switch has moved it since
+    private(set) var stepped = false      // a bank was chosen: before that nothing has been moved, and nothing need be said
 
     /// nil = the flight controller does not say where it is: not one step without knowing the way back.
-    init?(ask: @escaping () -> Banks?, choose: @escaping (Int, Banks) -> Bool) {
+    init?(ask: @escaping () -> Banks?, choose: @escaping (Int, Banks) -> Int) {
         guard let now = ask() ?? ask() else { return nil }
         self.ask = ask; self.choose = choose
         cur = now; seen = now; home = now
     }
 
-    /// The request for a bank: &walk=1 = the app's own walk, &home= where it
-    /// belongs (PID bank, rates bank). Receivers and dongles from 0.9.932 on
-    /// put it back there when the walk is cut short; older ones ignore both.
-    static func path(_ b: Int, home: Banks) -> String {
-        "/api/msp?fn=210&data=" + String(format: "%02X", b) + "&walk=1&home=" + String(format: "%02X%02X", home.pid, home.rate)
-    }
+    /// What every request of a walk carries: &walk=1 = the app's own walk,
+    /// &home= where the banks belong (PID bank, rates bank). A receiver from
+    /// 0.9.932 on puts them back there; older boards ignore both.
+    static func mark(_ home: Banks) -> String { "&walk=1&home=" + String(format: "%02X%02X", home.pid, home.rate) }
+    /// ... and the request for a bank.
+    static func path(_ b: Int, home: Banks) -> String { "/api/msp?fn=210&data=" + String(format: "%02X", b) + mark(home) }
 
     /// Choose a bank. Nothing is sent when the flight controller is on it
     /// already: every choice makes it write its flash, a brief twitch of the
-    /// swash. false = no answer: nobody knows where it is.
+    /// swash. false = it is not there, or nobody knows.
     func go(pid b: Int) -> Bool {
         if cur.pid == b && surePid { return true }
-        cur.pid = b; surePid = choose(b, home)
+        let code = choose(b, home)
+        if Self.notDone(code) { return false }
+        cur.pid = b; stepped = true; surePid = code == 200
         return surePid
     }
     func go(rate b: Int) -> Bool {
         if cur.rate == b && sureRate { return true }
-        cur.rate = b; sureRate = choose(0x80 | b, home)
+        let code = choose(0x80 | b, home)
+        if Self.notDone(code) { return false }
+        cur.rate = b; stepped = true; sureRate = code == 200
         return sureRate
     }
+    /// 400 to 503: the board did not send it (its transmitter has come on, the
+    /// model is armed), or the flight controller would not have it. It stands
+    /// where it stood, and the bank it is found on next is the switch's word,
+    /// even if it is this very one. Anything else (504, or silence): done or
+    /// not, nobody knows.
+    private static func notDone(_ code: Int) -> Bool { (400...503).contains(code) }
 
     /// Where is it now? Neither where this walk put it nor where it was before
     /// that: the model's own switch has moved it (a dongle cannot see that
-    /// transmitter) - there is where it belongs from now on.
+    /// transmitter) - there is where it belongs from now on. nil = no answer:
+    /// nobody knows where it is, the next bank is chosen afresh (the board puts
+    /// the banks back when it hears nothing for a while: a restore wrote a
+    /// block into the bank he flies, 23 Dec 2026).
     func look() -> Banks? {
-        guard let now = ask() ?? ask() else { return nil }
+        guard let now = ask() ?? ask() else { surePid = false; sureRate = false; return nil }
         if now.pid != cur.pid && now.pid != seen.pid { home.pid = now.pid }
         if now.rate != cur.rate && now.rate != seen.rate { home.rate = now.rate }
         cur = now; seen = now; surePid = true; sureRate = true
@@ -140,23 +154,23 @@ final class BankWalk {
     /// ... and when the transmitter came on in the middle: the banks went back,
     /// but a switch that had been moved to the very bank the walk stood on
     /// cannot be told from the walk itself.
-    static let warningTx = "The transmitter came on during a backup. Before you fly, move your bank switch once"
+    static func warningTx(_ what: String) -> String { "The transmitter came on during the \(what). " + warningOnce }
+    static let warningOnce = "Before you fly, move your bank switch once"
 }
 
 /// HAS THE TRANSMITTER BEEN ON since this walk last looked? "Is it on now" is
 /// not enough: one that was on for a second between two looks has taken the
-/// banks out of the board's care, and may have moved the bank switch. The
-/// board tells an AGE: how long ago it last heard the transmitter (-1 = never).
+/// banks out of the board's care, and may have moved the bank switch. The board
+/// counts every packet it hears: a count that has moved on says it, whatever a
+/// phone's clock does (a phone falls asleep in the middle of a backup).
 struct TxWatch {
-    private var lookedAt: Date? = nil     // when the last answer came
-    /// asked = when this question was sent. true = heard in the last three seconds, or since the last look.
-    mutating func heard(ageMs: Int64, asked: Date, answered: Date = Date()) -> Bool {
-        let since = lookedAt.map { max(0, asked.timeIntervalSince($0)) * 1000 } ?? 0
-        lookedAt = answered
-        return ageMs >= 0 && Double(ageMs) < 3000 + since
-    }
-    /// The age out of the board's state.json.
-    static func age(_ state: [String: Any]) -> Int64 {
-        ((state["rf"] as? [String: Any])?["last_pkt_ms"] as? NSNumber)?.int64Value ?? -1
+    private var count: Int64? = nil       // the board's count at the last look
+    /// state = the board's state.json. true = heard in the last three seconds, or since the last look.
+    mutating func heard(_ state: [String: Any]) -> Bool {
+        let rf = state["rf"] as? [String: Any]
+        let n = (rf?["packets"] as? NSNumber)?.int64Value ?? 0, age = (rf?["last_pkt_ms"] as? NSNumber)?.int64Value ?? -1   // (an AGE: -1 = never)
+        let before = count
+        count = n
+        return (age >= 0 && age < 3000) || (before != nil && before != n)
     }
 }

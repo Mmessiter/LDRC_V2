@@ -46,14 +46,18 @@ class BankLeaseTest {
         assertFalse(BankLease.changes("/api/msp", 210, true, indexed)); assertFalse(BankLease.changes("/api/msp", 174, true, indexed)); assertFalse(BankLease.changes("/api/msp", 112, false, indexed)); assertFalse(BankLease.changes("/api/name", -1, false, indexed))
     }
     // ---- BankWalk: where the banks are, and where they belong
-    private class Fc(var pid: Int, var rate: Int) { var sent = ArrayList<Int>(); var deaf = 0; var loseReply = false; var stuck = false
+    private class Fc(var pid: Int, var rate: Int) { var sent = ArrayList<Int>(); var deaf = 0; var loseReply = false; var stuck = false; var refuse = 0
         fun ask(): Pair<Int, Int>? = if (deaf > 0) { deaf--; null } else Pair(pid, rate)
         var told = Pair(-1, -1)
-        fun choose(b: Int, home: Pair<Int, Int>): Boolean { sent.add(b); told = home; if (!stuck) { if (b >= 0x80) rate = b and 0x7f else pid = b }; return !loseReply } }
+        fun choose(b: Int, home: Pair<Int, Int>): Int { sent.add(b); told = home; if (refuse != 0) return refuse; if (!stuck) { if (b >= 0x80) rate = b and 0x7f else pid = b }; return if (loseReply) 504 else 200 } }
+    @Test fun aStepTheBoardRefusesIsNoStep() { for (code in listOf(503, 409, 502)) { val f = Fc(2, 1); val w = BankWalk.begin(f::ask, f::choose)!!; w.goPid(3); w.look(); f.refuse = code; assertFalse(w.goPid(5)); assertFalse(w.goRate(4)); f.pid = 5; f.rate = 4; w.look(); f.refuse = 0
+        assertEquals("the switch moves to that very bank: its word", Pair(5, 4), w.home); assertTrue(w.goHome()); assertEquals(Pair(5, 4), Pair(f.pid, f.rate)) }
+        val f = Fc(2, 1); val w = BankWalk.begin(f::ask, f::choose)!!; f.refuse = 503; assertFalse(w.goPid(5)); assertFalse(w.stepped); assertTrue(w.goHome()); f.refuse = 0; f.loseReply = true; assertFalse(w.goPid(5)); assertTrue("silence: it may have been done", w.stepped) }
     @Test fun nothingIsSentWhenItIsThereAlready() { val f = Fc(2, 1); val w = BankWalk.begin(f::ask, f::choose)!!; assertTrue(w.goPid(2)); assertTrue(w.goRate(1)); assertTrue(f.sent.isEmpty()); assertTrue(w.goPid(4)); assertTrue(w.goPid(4)); assertEquals(listOf(4), f.sent); assertTrue(w.goRate(3)); assertEquals(listOf(4, 0x83), f.sent) }
     @Test fun noStepWithoutKnowingTheWayBack() { val f = Fc(2, 1); f.deaf = 1; assertTrue(BankWalk.begin(f::ask, f::choose) != null); f.deaf = 2; assertTrue(BankWalk.begin(f::ask, f::choose) == null); assertTrue(f.sent.isEmpty()) }
     @Test fun homeAgainWhateverWasWalked() { val f = Fc(2, 1); val w = BankWalk.begin(f::ask, f::choose)!!; for (b in 0..5) { w.goPid(b); w.look() }; for (r in 0..5) w.goRate(r); assertTrue(w.goHome()); assertEquals(Pair(2, 1), Pair(f.pid, f.rate)) }
     @Test fun theSwitchMovedMeanwhile() { val f = Fc(2, 1); val w = BankWalk.begin(f::ask, f::choose)!!; w.goPid(3); w.look(); w.goPid(4); f.pid = 0; assertEquals(Pair(0, 1), w.look()); w.goPid(5); w.look(); f.rate = 4; w.look(); assertTrue(w.goHome()); assertEquals(Pair(0, 4), Pair(f.pid, f.rate)); assertEquals("the board is told where home is now", Pair(0, 4), f.told) }
+    @Test fun onlyAWalkThatChoseABankHasSomethingToSay() { val f = Fc(2, 1); val w = BankWalk.begin(f::ask, f::choose)!!; assertTrue(w.goHome()); assertTrue(w.goPid(2)); assertFalse(w.stepped); w.goRate(3); assertTrue(w.stepped) }
     @Test fun theBoardIsToldWhereHomeIs() { assertEquals("/api/msp?fn=210&data=83&walk=1&home=0102", BankWalk.path(0x83, Pair(1, 2))); val f = Fc(2, 1); val w = BankWalk.begin(f::ask, f::choose)!!; w.goPid(4); assertEquals(Pair(2, 1), f.told) }
     @Test fun aChoiceWithoutAnAnswerIsNoWordOfTheSwitchs() { val f = Fc(2, 1); val w = BankWalk.begin(f::ask, f::choose)!!; w.goPid(3); w.look(); f.loseReply = true; assertFalse(w.goPid(4)); assertEquals(4, w.look()!!.first); f.stuck = true; assertFalse(w.goPid(5)); assertEquals(4, w.look()!!.first); f.loseReply = false; f.stuck = false; assertTrue(w.goPid(5)); assertTrue(w.goHome()); assertEquals(2, f.pid) }
     @Test fun askedAgainAfterAChoiceWithoutAnAnswer() { val f = Fc(2, 1); val w = BankWalk.begin(f::ask, f::choose)!!; f.loseReply = true; assertFalse(w.goPid(4)); assertFalse(w.goPid(4)); assertEquals(listOf(4, 4), f.sent) }
@@ -78,29 +82,32 @@ class BankLeaseTest {
         assertEquals(listOf("first", "second", "third"), order); assertFalse(BankLease.isTaken); assertFalse(BankLease.wanted)
         assertTrue(BankLease.take("backup")); BankLease.giveBack()
     }
-    /** Has the transmitter been on (TxWatch): by hand, then at random against the truth - looks at any moment, question and answer up to 1.4 s on their way. */
+    /** Has the transmitter been on (TxWatch), by the board's own count of packets: by hand, then at random against the truth - looks at any moment, a phone asleep between them. */
     @Test fun theTransmitterBetweenTwoLooks() {
         val w = TxWatch()
-        assertFalse("never heard", w.heard(-1, 1000, 1200) || w.heard(-1, 10_000, 10_200)); assertTrue("it is on now", w.heard(0, 13_000, 13_200))
-        assertTrue("on for a moment between two looks, off for four seconds", w.heard(3900, 18_000, 18_200)); assertFalse("... said once", w.heard(8900, 23_000, 23_200))
-        val r = java.util.Random(7); var missed = 0; var falseAlarm = 0; var heardN = 0; var quietN = 0; fun ms(n: Int) = r.nextInt(n).toLong()
+        assertFalse("never heard", w.heard(-1, 0) || w.heard(-1, 0)); assertTrue("it is on now", w.heard(40, 200)); assertTrue("on for a moment between two looks", w.heard(3900, 260))
+        assertFalse("... said once", w.heard(8900, 260)); assertTrue("one packet ten minutes ago, the phone asleep since", w.heard(600_000, 261))
+        val a = TxWatch(); assertTrue("on at the very first look", a.heard(40, 500)); val b = TxWatch(); assertTrue("three seconds ...", b.heard(2900, 500)); assertFalse("... no more", b.heard(3100, 500))
+        val v = TxWatch(); assertFalse("it was on before the walk", v.heard(5000, 777) || v.heard(9000, 777))
+        val r = java.util.Random(7); var missed = 0; var falseAlarm = 0; var heardN = 0; var quietN = 0
         repeat(3000) {
-            val x = TxWatch(); var t = 1_000_000L; var last = if (r.nextBoolean()) t - ms(20_000) else -1_000_000_000L; var on = false; var prev: Long? = null
+            val x = TxWatch(); var n = r.nextInt(100_000).toLong(); var t = 0L; var last = if (r.nextBoolean()) -r.nextInt(20_000).toLong() else Long.MIN_VALUE; var prev: Long? = null
             repeat(12) {
-                val asked = t; val seen = asked + ms(1400); val answered = seen + ms(1400)
-                if (r.nextInt(4) == 0) on = true
-                var heardIn = on
-                if (on) last = seen else if (r.nextInt(5) == 0 && prev != null) { last = maxOf(last, prev!! + 1 + ms((seen - prev!!).toInt().coerceAtLeast(1))); heardIn = last <= seen; if (last > seen) last = seen }
-                val h = x.heard(seen - last, asked, answered)
+                val seen = t; var heardIn = false
+                if (prev != null && r.nextInt(4) == 0) { val a = prev!! + r.nextInt((seen - prev!!).toInt().coerceAtLeast(1)); val long = 5L + r.nextInt(3000); n += maxOf(1L, long / 5); last = minOf(seen, a + long); heardIn = true }
+                val h = x.heard(if (last == Long.MIN_VALUE) -1 else seen - last, n)
                 if (heardIn && !h) missed++
-                if (h && !heardIn && seen - last >= 3000 && (prev == null || last < prev!! - 3000)) falseAlarm++
+                if (h && !heardIn && seen - last >= 3000) falseAlarm++
                 if (h) heardN++ else quietN++
-                prev = seen; if (on && r.nextBoolean()) on = false
-                t = answered + ms(9000)
+                prev = seen; t = seen + if (r.nextInt(20) == 0) r.nextInt(900_000) else r.nextInt(9000)
             }
         }
         assertEquals("missed", 0, missed); assertEquals("false alarms", 0, falseAlarm); assertTrue("$heardN heard, $quietN not", heardN > 3000 && quietN > 3000)
     }
+    /** No answer to the look behind a block, twice (28 s): the board has put the banks back meanwhile. The next block's bank is chosen again, though it is "the same one". */
+    @Test fun aLookWithoutAnAnswerAndTheBankIsChosenAfresh() { val f = Fc(0, 0); val w = BankWalk.begin(f::ask, f::choose)!!; w.goPid(1); w.look(); f.deaf = 2; assertTrue(w.look() == null); f.pid = 0; f.sent.clear(); assertTrue(w.goPid(1)); assertEquals(listOf(1), f.sent); assertEquals(1, f.pid)
+        w.goRate(3); w.look(); f.deaf = 2; w.look(); f.rate = 0; f.sent.clear(); assertTrue(w.goRate(3)); assertEquals(listOf(0x83), f.sent); assertEquals(3, f.rate) }
+    @Test fun aRatesBankSaysWhereHomeIsToo() { val f = Fc(2, 1); val w = BankWalk.begin(f::ask, f::choose)!!; w.goPid(4); w.look(); w.goRate(5); assertEquals("home, not where it stands", Pair(2, 1), f.told); assertEquals(listOf(4, 0x85), f.sent); assertEquals("&walk=1&home=0500", BankWalk.mark(Pair(5, 0))) }
     /** Threads as in the app: a page on its own, a backup, a restore. Never two holders; nothing sent while the banks are away; nothing lost. */
     @Test fun atRandomWithThreads() {
         val holders = AtomicInteger(); val bad = AtomicInteger(); val sent = AtomicInteger(); val asked = AtomicInteger(); val walks = AtomicInteger()

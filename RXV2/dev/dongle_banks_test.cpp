@@ -19,7 +19,7 @@ static bool dongleEnabled = true, fcTelemetryEnabled = true, mspBridgeActive = f
 struct { bool detected = true, armed = false; uint32_t armedMs = 1; } fcInfo;
 struct { uint32_t lastMillis = 0; } rx;
 enum { PROTO_CRSF = 1, PROTO_SBUS = 2 }; static int currentProtocol = PROTO_CRSF;
-constexpr uint32_t LINK_QUIET_MS = 2000;
+constexpr uint32_t LINK_QUIET_MS = 3500;
 namespace UsbHostMsp { static bool on = false; static bool active() { return on; } }
 static volatile uint8_t mspWaitFunction = 0xFF; static bool mspProbeOutstanding() { return false; }
 static uint8_t telemGuardBeforeSave(const char*) { return 0; }
@@ -43,7 +43,8 @@ struct Fc {
 } fc;
 static std::mt19937 wire(7);
 static std::vector<int> selects;                       // every select that reached it
-static bool mspRequestAndWait(uint8_t fn, const uint8_t* req, uint8_t len, uint8_t* out, uint16_t* outLen, uint32_t) {
+static long asks101 = 0;                                // how often the flight controller was asked where it is
+static bool mspRequestAndWait(uint8_t fn, const uint8_t* req, uint8_t len, uint8_t* out, uint16_t* outLen, uint32_t) { if (fn == 101) ++asks101;
     nowMs += 12; if (fc.deaf) { nowMs += 1200; return false; }
     if (outLen) *outLen = 0;
     const bool may = !fc.only || fc.only == fn;
@@ -190,12 +191,37 @@ int main() {
         ask(202, 5, 5, true); if (!sent) ++refused; for (int k = 0; k < 6; ++k) if (fc.P[k] == (5 | 5 << 8) && k != b) ++wrongBank; }
       char m[240]; snprintf(m, sizeof m, "a receiver, %ld requests with and without the mark walk=1: %ld of 1500 lives differ; a marked write refused %ld times, in another bank %ld times", asks, differ, refused, wrongBank); OK(differ == 0 && refused > 200 && wrongBank == 0, m); }
     // the transmitter on for a moment in the middle of a walk, and off again
-    auto txFor = [](uint32_t ms) { const uint32_t end = nowMs + ms; while ((int32_t)(end - nowMs) > 0) { rx.lastMillis = nowMs; run(20); } run(2300); };
+    auto txFor = [](uint32_t ms) { const uint32_t end = nowMs + ms; while ((int32_t)(end - nowMs) > 0) { rx.lastMillis = nowMs; run(20); } run(3700); };
     for (int says = 0; says < 2; ++says) { fresh(false); fc.moveSwitch(1); fc.moveRates(2); run(300); ask(101, -1, -1, true); if (says) { homeP = 1; homeR = 2; } for (int b = 2; b < 5; ++b) { ask(210, b, -1, true); run(300); } ask(210, 0x84, -1, true); txFor(600); ask(210, 5, -1, true); run(300); ask(210, 1, -1, true); ask(210, 0x82, -1, true); run(9000);
       OK(says ? fc.pid == 1 && fc.rate == 2 && !bankHeld() : fc.pid == 4 || fc.rate == 4, says ? "a receiver, its transmitter on for a moment in the middle of a walk that says where home is: home at the end" : "(a walk that does not say it: taken to the walk's own bank, as ever until now)"); homeP = homeR = 0xFF; }
-    fresh(false); fc.moveSwitch(1); run(300); ask(101, -1, -1, true); homeP = 1; homeR = 0; ask(210, 3, -1, true); run(300); txFor(300); fc.moveSwitch(4); rx.lastMillis = nowMs; run(60); run(2300); ask(210, 5, -1, true); run(9000); OK(fc.pid == 4, "... but the switch moved while it was on: the switch's bank, whatever the walk believes"); homeP = homeR = 0xFF;
+    fresh(false); fc.moveSwitch(1); run(300); ask(101, -1, -1, true); homeP = 1; homeR = 0; ask(210, 3, -1, true); run(300); txFor(300); fc.moveSwitch(4); rx.lastMillis = nowMs; run(60); run(3700); ask(210, 5, -1, true); run(9000); OK(fc.pid == 4, "... but the switch moved while it was on: the switch's bank, whatever the walk believes"); homeP = homeR = 0xFF;
     fresh(false); fc.moveSwitch(1); run(300); homeP = 0; homeR = 0; ask(101); ask(210, 3); run(9000); OK(fc.pid == 1, "a PAGE's select says nothing of home, whatever stands behind it"); homeP = 9; homeR = 9; ask(101, -1, -1, true); ask(210, 3, -1, true); run(9000); OK(fc.pid == 1, "... and a bank that does not exist is no home"); homeP = homeR = 0xFF;
     fresh(); fc.moveSwitch(1); run(300); ask(101, -1, -1, true); homeP = 1; homeR = 0; ask(210, 3, -1, true); run(300); fc.moveSwitch(5); run(300); ask(210, 4, -1, true); ask(210, 1, -1, true); run(9000); OK(fc.pid == 5, "a dongle: the switch it has seen moving counts more than what the walk believes"); homeP = homeR = 0xFF;
+    { auto h = [](const char* s) { uint8_t p = 9, r = 9; bankHomeOf(s, p, r); return p << 8 | r; }; OK(h("0102") == 0x0102 && h("0500") == 0x0500 && h("1a2B") == 0x1A2B, "home=PPRR: the PID bank first, then the rates bank"); OK(h("") == 0xFFFF && h("01") == 0xFFFF && h("010") == 0xFFFF && h("01020") == 0xFFFF && h("0x02") == 0xFFFF, "... anything else is no home"); }
+    // the board has put the banks back itself (an answer lost, the phone asleep), then the switch moves to the very bank the walk stood on: what the board sees is newer than the app's old home (third review, 1)
+    for (int dongle = 0; dongle < 2; ++dongle) { fresh(dongle); fc.moveSwitch(3); run(300); ask(101, -1, -1, true); homeP = 3; homeR = 0; ask(210, 1, -1, true); run(9000); const bool back = fc.pid == 3; if (dongle) fc.moveSwitch(1); else { rx.lastMillis = nowMs; run(20); fc.moveSwitch(1); } txFor(300);
+      ask(210, 2, -1, true); run(300); ask(210, 3, -1, true); run(9000); OK(back && fc.pid == 1, dongle ? "... the same on a dongle" : "a receiver has put the banks back itself, then the switch moves to the bank the walk stood on: the switch's bank at the end"); homeP = homeR = 0xFF; }
+    // ... and once more on the same walk: put back by the board, then the transmitter on for a moment: home is home again
+    fresh(false); fc.moveSwitch(3); run(300); ask(101, -1, -1, true); homeP = 3; homeR = 0; ask(210, 1, -1, true); run(9000); ask(210, 2, -1, true); txFor(300); ask(210, 4, -1, true); run(9000); OK(fc.pid == 3, "... put back by the board once, then the transmitter on for a moment: still home at the end"); homeP = homeR = 0xFF;
+    fresh(); fc.moveSwitch(1); run(300); ask(101, -1, -1, true); homeP = 1; homeR = 0; ask(210, 2, -1, true); ask(210, 4); ask(210, 3, -1, true); run(9000); OK(fc.pid == 4, "a dongle never asks a walk where home is: a page's own bank, chosen in the middle, stays as ever"); homeP = homeR = 0xFF;
+    { fresh(false); ask(210, 2); const long n = asks101; ask(202, 1, 1); ask(204, 1, 1); ask(112); ask(250); OK(asks101 == n, "a receiver: a PAGE's reads, writes and saves ask the flight controller nothing more than before"); }
+    // a WRITE of the walk: its transmitter was on for a moment, the switch moved - into its own bank, never the switch's (third review, 3)
+    { const int fn[] = {202, 95, 147, 149, 204}; bool good = true, ends = true, live2 = true; for (int f : fn) { const bool r = f == 204; const int* a = f == 202 ? fc.P : fc.V[f == 95 ? 0 : f == 147 ? 1 : f == 149 ? 2 : 3];
+        fresh(false); fc.moveSwitch(1); run(300); ask(101, -1, -1, true); homeP = 1; homeR = 0; ask(210, r ? 0x82 : 2, -1, true); rx.lastMillis = nowMs; run(20); if (r) fc.moveRates(4); else fc.moveSwitch(4); rx.lastMillis = nowMs; ask(f, 0x34, 0x12, true); if (sent) live2 = false; txFor(100); ask(f, 0x34, 0x12, true); if (!sent) good = false;
+        for (int b = 0; b < 6; ++b) if ((a[b] == 0x1234) != (b == 2)) good = false; run(9000); if (r ? fc.rate != 4 || fc.pid != 1 : fc.pid != 4) ends = false; homeP = homeR = 0xFF; }
+      OK(good, "a receiver, its transmitter on for a moment in a restore, the switch moved: every kind of block goes into its own bank"); OK(live2, "... and while it is on: not sent"); OK(ends, "... the switch's bank at the end"); }
+    // the rates part of a walk: the PID bank stands on the walk's last one; a write brings its rates bank back - and knows where the PID bank belongs
+    fresh(false); fc.moveSwitch(1); run(300); ask(101, -1, -1, true); homeP = 1; homeR = 0; ask(210, 5, -1, true); ask(210, 0x83, -1, true); rx.lastMillis = nowMs; run(20); fc.moveRates(4); txFor(200); ask(204, 9, 0, true); run(9000); OK(fc.pid == 1 && fc.rate == 4, "... a rates block after such a moment: the PID bank goes home, the rates bank to its switch"); homeP = homeR = 0xFF;
+    // the rates side of home, and a home that is none
+    fresh(false); fc.moveRates(1); run(300); ask(101, -1, -1, true); homeP = 0; homeR = 1; ask(210, 0x83, -1, true); rx.lastMillis = nowMs; run(20); fc.moveRates(5); txFor(200); ask(210, 0x84, -1, true); ask(210, 0x81, -1, true); run(9000); OK(fc.rate == 5, "RATES: the switch moved while it was on: its bank, whatever the walk believes"); homeP = homeR = 0xFF;
+    for (int bad = 0; bad < 2; ++bad) { fresh(false); fc.moveSwitch(1); fc.moveRates(1); run(300); ask(101, -1, -1, true); homeP = bad ? 1 : 6; homeR = bad ? 6 : 1; ask(210, 3, -1, true); txFor(200); homeP = bad ? 1 : 6; ask(210, 4, -1, true); run(9000); OK(fc.pid == 3 && fc.rate == 1, bad ? "... nor with a rates bank that does not exist" : "half a home is none: a PID bank that does not exist"); homeP = homeR = 0xFF; }
+    // the transmitter on: the app's walk goes home and nowhere else (a receiver hears it before the app can ask)
+    auto live = []() { rx.lastMillis = nowMs; run(20); rx.lastMillis = nowMs; };
+    fresh(false); fc.moveSwitch(1); fc.moveRates(2); run(300); ask(101, -1, -1, true); homeP = 1; homeR = 2; ask(210, 3, -1, true); ask(210, 0x84, -1, true); live(); fc.moveSwitch(5); live();
+    ask(210, 4, -1, true); OK(!sent && fc.pid == 5, "a receiver, its transmitter on: the walk's next bank is not chosen, the switch's word stands"); ask(210, 0x85, -1, true); OK(!sent && fc.rate == 4, "... nor its next rates bank");
+    ask(210, 0x82, -1, true); OK(sent && fc.rate == 2, "... the way home is free, the rates"); homeP = 5; ask(210, 5, -1, true); OK(sent && fc.pid == 5, "... and the PID bank"); ask(210, 2); OK(sent && fc.pid == 2, "... a PAGE chooses as ever");
+    homeP = homeR = 0xFF; live(); ask(210, 4, -1, true); OK(sent && fc.pid == 4, "... and so does a walk that does not say where home is"); rx.lastMillis = nowMs - LINK_QUIET_MS - 10; homeP = 5; homeR = 2; ask(210, 3, -1, true); OK(sent && fc.pid == 3, "... off again: the walk goes on");
+    fresh(); homeP = 0; homeR = 0; ask(101, -1, -1, true); ask(210, 3, -1, true); OK(sent && fc.pid == 3, "... a dongle hears no transmitter: nothing changes there"); homeP = homeR = 0xFF;
     { OldAppWalk w; w.listAsked(8000, 100000); OK(w.sayNo(100900), "an older app: its walk refused ..."); w.listAsked(10500, 102500); OK(!w.sayNo(110000), "... it asks for the list once more as it ends: the pilot's restore a moment later is not refused"); w.listAsked(8000, 200000); OK(w.sayNo(201000), "... the next connection: refused again"); }
     printf("%d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;

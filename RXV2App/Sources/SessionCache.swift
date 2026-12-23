@@ -1032,7 +1032,8 @@ final class RestoreRunner {
     static var total = 0
     static var failures = 0
     static var failedLabels: [String] = []
-    static var error = ""          // non-empty = the run stopped early; the page shows it
+    static var error = ""          // non-empty = the run stopped early, or nothing was saved; the page shows it
+    static var warn = ""           // what the pilot must do about the bank before he flies; the page shows it below
     // What the run actually did — the page's finishing line is built from
     // these (Malcolm 2026-09-04, back-up-then-restore: "I thought it was
     // going to skip them all" — it did, but the page said "restored").
@@ -1044,13 +1045,13 @@ final class RestoreRunner {
         let names = failedLabels.map { "\"\($0)\"" }.joined(separator: ",")
         let wnames = writtenLabels.map { "\"\($0.replacingOccurrences(of: "\"", with: "'"))\"" }.joined(separator: ",")
         let err = error.replacingOccurrences(of: "\"", with: "'")
-        return Data("{\"phase\":\"\(phase)\",\"done\":\(done),\"total\":\(total),\"failures\":\(failures),\"failed\":[\(names)],\"error\":\"\(err)\",\"written\":\(written),\"same\":\(same),\"blind\":\(blind),\"writtenNames\":[\(wnames)]}".utf8)
+        return Data("{\"phase\":\"\(phase)\",\"done\":\(done),\"total\":\(total),\"failures\":\(failures),\"failed\":[\(names)],\"error\":\"\(err)\",\"written\":\(written),\"same\":\(same),\"blind\":\(blind),\"writtenNames\":[\(wnames)],\"warn\":\"\(warn)\"}".utf8)
     }
 
     static func run(link: BleLink) {
         guard !running else { return }
         running = true
-        phase = "running"; done = 0; failures = 0; failedLabels = []; error = ""
+        phase = "running"; done = 0; failures = 0; failedLabels = []; error = ""; warn = ""
         written = 0; same = 0; blind = 0; writtenLabels = []
         let items = SessionCache.shared.restoreItems(mine: useMine)
         total = items.count + 1   // + EEPROM save
@@ -1062,39 +1063,39 @@ final class RestoreRunner {
 
         let breaks = link.breaks   // this connection: nothing of this restore is ever sent on another one (it went on into the NEXT MODEL, 23 Dec 2026)
         var lost = false
-        // &walk=1: the app's own walk through the banks (receiver 0.9.932: a
-        // dongle puts the banks back if it is cut short; older ones ignore it).
-        func req(_ p: String) -> (ok: Bool, body: String) {
+        // Every request says that it is the app's own walk, and where the banks
+        // belong (BankWalk.mark).
+        var walkHome: (() -> BankWalk.Banks)? = nil
+        func req(_ p: String) -> (ok: Bool, body: String, code: Int) {
             let sem = DispatchSemaphore(value: 0)
-            var ok = false, body = ""
-            let path = p.hasPrefix("/api/msp?") && !p.contains("&walk=1") ? p + "&walk=1" : p
+            var ok = false, body = "", code = -1            // (-1 = no answer)
+            let path = p.hasPrefix("/api/msp?") && !p.contains("&walk=1") ? p + (walkHome.map { BankWalk.mark($0()) } ?? "&walk=1") : p
             DispatchQueue.main.async {
                 guard link.isReady, link.breaks == breaks else { lost = true; sem.signal(); return }
                 SessionPrefetcher.lastPageMspMs = Date().timeIntervalSince1970 * 1000   // (the next backup waits a moment behind it)
                 link.request(method: "GET", path: path, headers: [:], body: nil) { result in
-                    if case .success(let resp) = result, resp.code == 0 || resp.code == 200 {
-                        ok = true
-                        body = String(data: resp.body, encoding: .utf8) ?? ""
+                    if case .success(let resp) = result {
+                        code = resp.code == 0 ? 200 : resp.code
+                        if code == 200 { ok = true; body = String(data: resp.body, encoding: .utf8) ?? "" }
                     }
                     sem.signal()
                 }
             }
             _ = sem.wait(timeout: .now() + 20)
             Thread.sleep(forTimeInterval: 0.25)
-            return (ok, body)
+            return (ok, body, code)
         }
         // The FC's banks right now (nil = MSP_STATUS unreadable).
         func fcBanks() -> (pid: Int, rate: Int)? { SessionCache.fcBanks(statusHex: req("/api/msp?fn=101").body) }
         // Has the transmitter been on, now or since the last look (TxWatch)?
-        // A dongle cannot see it: asked once, not again.
+        // A dongle cannot see it: asked once, not again. No answer: asked
+        // again before the next item.
         var isDongle = false, watch = TxWatch(), lookedAt = Date.distantPast
         func txHeard() -> Bool {
             for _ in 1...2 where !isDongle && !lost {
-                let asked = Date(), st = req("/api/state.json").body
-                lookedAt = Date()
-                guard let obj = try? JSONSerialization.jsonObject(with: Data(st.utf8)) as? [String: Any] else { continue }
-                isDongle = obj["dongle"] as? Bool ?? false
-                return watch.heard(ageMs: TxWatch.age(obj), asked: asked)
+                guard let obj = try? JSONSerialization.jsonObject(with: Data(req("/api/state.json").body.utf8)) as? [String: Any] else { continue }
+                lookedAt = Date(); isDongle = obj["dongle"] as? Bool ?? false
+                return watch.heard(obj)
             }
             return false
         }
@@ -1111,11 +1112,13 @@ final class RestoreRunner {
             // (Malcolm's re-test: everything identical except 'profile 3').
             // Unreadable → nothing is written: without them we could neither
             // put the FC back nor tell which bank a write landed in.
-            guard let banks = BankWalk(ask: fcBanks, choose: { b, home in req(BankWalk.path(b, home: home)).ok }) else {
+            _ = txHeard()                          // (from here on every packet of the transmitter's counts)
+            guard let banks = BankWalk(ask: fcBanks, choose: { b, home in req(BankWalk.path(b, home: home)).code }) else {
                 error = "could not read the flight controller's bank (MSP 101) — nothing was written"
                 done = total; phase = "done"; running = false
                 return
             }
+            walkHome = { banks.home }
             var wroteGov = false, wroteMotor = false, wroteAny = false
             var stopped = false, txCame = false, bankNow = -1
             func txStops() {
@@ -1224,15 +1227,19 @@ final class RestoreRunner {
             if wroteAny && lost { saved = false } else if wroteAny {
                 saved = req("/api/msp?fn=250").ok
                 if !saved { Thread.sleep(forTimeInterval: 0.6); saved = req("/api/msp?fn=250").ok }
-                if !saved { failures += 1; failedLabels.append("save to flight controller memory (EEPROM) — run the restore again") }
             }
             // Governor config and the motor block only take effect after an
             // FC restart — reboot only after a CONFIRMED save (an unsaved
             // reboot would throw the whole restore away).
             if (wroteGov || wroteMotor) && saved { _ = req("/api/msp?fn=68") }
-            if !isHome || txCame {
-                if error.isEmpty && failures == 0 { error = "everything is restored" + (txCame ? ", but the transmitter came on meanwhile" : "") }
-                error += (error.isEmpty ? "" : ". ") + BankWalk.warning
+            // The last line. Not saved: that first, and never the advice to
+            // switch the model off (what was written would be gone).
+            if !saved && !lost {
+                error = (txCame ? "the transmitter came on, and " : "") + "NOTHING IS SAVED in the flight controller — leave the model on, "
+                    + (txCame ? "switch the transmitter off, " : "") + "and run the restore again"
+            }
+            if banks.stepped && (!isHome || txCame) {
+                warn = txCame ? BankWalk.warningTx("restore") : !saved && !lost ? BankWalk.warningOnce : BankWalk.warning
             }
             done += 1
             phase = "done"
@@ -1430,18 +1437,14 @@ final class SessionPrefetcher {
             // walked: heard at any moment since the last look (TxWatch).
             var watch = TxWatch()
             func txHeard() -> Bool? {                    // nil = no answer
-                for _ in 1...2 {
-                    let asked = Date()
-                    if let st = state() { return watch.heard(ageMs: TxWatch.age(st), asked: asked) }
-                }
-                return nil
+                (state() ?? state()).map { watch.heard($0) }
             }
             // Asked up to three times: without an answer nobody knows whether
             // the transmitter is on, nor whether this is a dongle - then
             // nothing is walked (23 Dec 2026: no answer counted as "a
             // receiver, its transmitter off").
             let first = state() ?? state() ?? state()
-            let txLive = first.map { watch.heard(ageMs: TxWatch.age($0), asked: Date()) } ?? false
+            let txLive = first.map { watch.heard($0) } ?? false
             let dongle = first?["dongle"] as? Bool ?? false
             // A board that puts the banks back by itself when a walk is cut
             // short: every receiver (its transmitter is off then), a dongle
@@ -1540,12 +1543,13 @@ final class SessionPrefetcher {
             // nothing is changed, and it goes on from there when all is quiet.
             var havePid = Set<Int>(), haveRate = Set<Int>()   // banks read and confirmed
             var missed: [Int: Int] = [:]                       // reads without an answer, by bank (rates: 100 + bank); read again later, they count no more
-            var yielded = false, notHome = false
+            var yielded = false, notHome = false, stepped = false
             func walk(nPid: Int, nRate: Int) {
                 // Where the FC is NOW: a page may have chosen a bank since the start.
-                watch = TxWatch()                              // (what was before this walk does not matter to it)
+                watch = TxWatch()                              // (what was before this walk does not matter to it ...
+                if !dongle { _ = txHeard() }                   //  ... from here on every packet of the transmitter's counts)
                 guard let banks = BankWalk(ask: fcBanks, choose: { b, home in
-                    ask(BankWalk.path(b, home: home), record: false).code == 200
+                    ask(BankWalk.path(b, home: home), record: false).code
                 }) else { trouble = noAnswer; return }
                 func stop() -> Bool {
                     if BleOta.busy { updating = true }           // never switch a bank under an install
@@ -1559,14 +1563,15 @@ final class SessionPrefetcher {
                     var missing = 0
                     for turn in 1...2 {
                         if stop() || !txOff() { return }
-                        _ = rates ? banks.go(rate: b) : banks.go(pid: b)
+                        // (No answer, or a receiver that refuses: its transmitter has come on.)
+                        if !(rates ? banks.go(rate: b) : banks.go(pid: b)) && !txOff() { return }
                         var got: [(fn: Int, type: String, body: Data)] = []
                         missing = 0
                         for fn in fns {
                             for attempt in 1...2 {
                                 if stop() { return }
                                 if attempt == 2 { Thread.sleep(forTimeInterval: 0.5) }
-                                let r = ask("/api/msp?fn=\(fn)&walk=1", record: false)
+                                let r = ask("/api/msp?fn=\(fn)" + BankWalk.mark(banks.home), record: false)
                                 if let body = r.body {
                                     got.append((fn, r.type, body)); straightFails = 0
                                     if attempt == 2 { retries += 1 }
@@ -1601,6 +1606,7 @@ final class SessionPrefetcher {
                 if !dongle && !txCame && !lost && !tooFar && !updating && trouble != noAnswer && txHeard() == true {
                     txCame = true; notHome = !banks.goHome(settle: 1.5)
                 }
+                if banks.stepped { stepped = true }
             }
 
             var sweepOK = false
@@ -1677,10 +1683,13 @@ final class SessionPrefetcher {
             } else {
                 error = noAnswer
             }
-            if lost { error = "the link was lost — back up again" }
+            // (A walk cut off with its link: the board puts the banks back - but
+            // not when its transmitter came on in that very moment. He who
+            // tapped is looking at this page: he is told; nobody else is asked.)
+            if lost { error = "the link was lost — back up again" + (stepped && notHome && asked() ? ". " + BankWalk.warningOnce : "") }
             // Not home, or nobody could look.
-            if (notHome && !(lost && putsBack)) || txCame {
-                warn = notHome ? BankWalk.warning : BankWalk.warningTx
+            if stepped && ((notHome && !(lost && putsBack)) || txCame) {
+                warn = notHome ? BankWalk.warning : BankWalk.warningTx("backup")
                 let say = warn
                 DispatchQueue.main.async { NotificationCenter.default.post(name: .rxv2CheckBank, object: say) }
             }

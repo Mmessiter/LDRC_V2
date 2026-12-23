@@ -113,49 +113,66 @@ object BankLease {
  *  in BankLease.swift, the same.) */
 class BankWalk private constructor(
     private val ask: () -> Pair<Int, Int>?,      // MSP 101: where the flight controller is (PID bank, rates bank)
-    private val choose: (Int, Pair<Int, Int>) -> Boolean,   // MSP 210 (the bank, and where home is: the board is told with every step): true = answered
+    private val choose: (Int, Pair<Int, Int>) -> Int,   // MSP 210 (the bank, and where home is: the board is told with every step) -> the board's answer, 200 = done
     now: Pair<Int, Int>) {
     private var cur = now                        // where this walk has put it
     private var seen = now                       // where it last said it was
     private var surePid = true; private var sureRate = true   // the last choice was answered
     var home = now; private set                  // where it belongs: where it was - or where the model's own switch has moved it since
+    var stepped = false; private set             // a bank was chosen: before that nothing has been moved, and nothing need be said
 
     companion object {
         /** null = the flight controller does not say where it is: not one step without knowing the way back. */
-        fun begin(ask: () -> Pair<Int, Int>?, choose: (Int, Pair<Int, Int>) -> Boolean): BankWalk? =
+        fun begin(ask: () -> Pair<Int, Int>?, choose: (Int, Pair<Int, Int>) -> Int): BankWalk? =
             (ask() ?: ask())?.let { BankWalk(ask, choose, it) }
-        /** The request for a bank: &walk=1 = the app's own walk, &home= where it
-         *  belongs (PID bank, rates bank). Receivers and dongles from 0.9.932
-         *  on put it back there when the walk is cut short; older ones ignore
-         *  both. */
-        fun path(b: Int, home: Pair<Int, Int>): String = "/api/msp?fn=210&data=%02X&walk=1&home=%02X%02X".format(b, home.first, home.second)
+        /** What every request of a walk carries: &walk=1 = the app's own walk,
+         *  &home= where the banks belong (PID bank, rates bank). A receiver
+         *  from 0.9.932 on puts them back there; older boards ignore both. */
+        fun mark(home: Pair<Int, Int>): String = "&walk=1&home=%02X%02X".format(home.first, home.second)
+        /** ... and the request for a bank. */
+        fun path(b: Int, home: Pair<Int, Int>): String = "/api/msp?fn=210&data=%02X".format(b) + mark(home)
         /** What the pilot must know when goHome() did not succeed. */
         const val WARNING = "Before you fly, move your bank switch once, or switch the model off and on"
         /** ... and when the transmitter came on in the middle: the banks went
          *  back, but a switch that had been moved to the very bank the walk
          *  stood on cannot be told from the walk itself. */
-        const val WARNING_TX = "The transmitter came on during a backup. Before you fly, move your bank switch once"
+        fun warningTx(what: String) = "The transmitter came on during the $what. $WARNING_ONCE"
+        const val WARNING_ONCE = "Before you fly, move your bank switch once"
     }
 
     /** Choose a bank. Nothing is sent when the flight controller is on it
      *  already: every choice makes it write its flash, a brief twitch of the
-     *  swash. false = no answer: nobody knows where it is. */
+     *  swash. false = it is not there, or nobody knows. */
     fun goPid(b: Int): Boolean {
         if (cur.first == b && surePid) return true
-        cur = Pair(b, cur.second); surePid = choose(b, home)
+        val code = choose(b, home)
+        if (notDone(code)) return false
+        cur = Pair(b, cur.second); stepped = true; surePid = code == 200
         return surePid
     }
     fun goRate(b: Int): Boolean {
         if (cur.second == b && sureRate) return true
-        cur = Pair(cur.first, b); sureRate = choose(0x80 or b, home)
+        val code = choose(0x80 or b, home)
+        if (notDone(code)) return false
+        cur = Pair(cur.first, b); stepped = true; sureRate = code == 200
         return sureRate
     }
+    /** 400 to 503: the board did not send it (its transmitter has come on, the
+     *  model is armed), or the flight controller would not have it. It stands
+     *  where it stood, and the bank it is found on next is the switch's word,
+     *  even if it is this very one. Anything else (504, or silence): done or
+     *  not, nobody knows. */
+    private fun notDone(code: Int) = code in 400..503
 
     /** Where is it now? Neither where this walk put it nor where it was before
      *  that: the model's own switch has moved it (a dongle cannot see that
-     *  transmitter) - there is where it belongs from now on. */
+     *  transmitter) - there is where it belongs from now on. null = no answer:
+     *  nobody knows where it is, the next bank is chosen afresh (the board puts
+     *  the banks back when it hears nothing for a while: a restore wrote a
+     *  block into the bank he flies, 23 Dec 2026). */
     fun look(): Pair<Int, Int>? {
-        val now = ask() ?: ask() ?: return null
+        val now = ask() ?: ask()
+        if (now == null) { surePid = false; sureRate = false; return null }
         if (now.first != cur.first && now.first != seen.first) home = Pair(now.first, home.second)
         if (now.second != cur.second && now.second != seen.second) home = Pair(home.first, now.second)
         cur = now; seen = now; surePid = true; sureRate = true
@@ -182,14 +199,16 @@ class BankWalk private constructor(
 /** HAS THE TRANSMITTER BEEN ON since this walk last looked? "Is it on now" is
  *  not enough: one that was on for a second between two looks has taken the
  *  banks out of the board's care, and may have moved the bank switch. The board
- *  tells an AGE: how long ago it last heard the transmitter (-1 = never).
+ *  counts every packet it hears: a count that has moved on says it, whatever a
+ *  phone's clock does (a phone falls asleep in the middle of a backup).
  *  (iPhone: TxWatch in BankLease.swift, the same.) */
 class TxWatch {
-    private var lookedAt = 0L                    // when the last answer came (0 = not yet)
-    /** asked = when this question was sent. true = heard in the last three seconds, or since the last look. */
-    fun heard(ageMs: Long, asked: Long, answered: Long = System.currentTimeMillis()): Boolean {
-        val since = if (lookedAt == 0L) 0L else maxOf(0L, asked - lookedAt)
-        lookedAt = answered
-        return ageMs in 0 until 3000 + since
+    private var count = -1L                      // the board's count at the last look (-1 = none yet)
+    /** Out of the board's state.json: rf.last_pkt_ms (an AGE, -1 = never) and rf.packets.
+     *  true = heard in the last three seconds, or since the last look. */
+    fun heard(ageMs: Long, packets: Long): Boolean {
+        val before = count
+        count = packets
+        return ageMs in 0 until 3000 || (before >= 0 && before != packets)
     }
 }

@@ -19,17 +19,19 @@ do {
 }
 // ---- the walk
 final class Fc {
-    var pid: Int, rate: Int, sent: [Int] = [], deaf = 0, loseReply = false, stuck = false
+    var pid: Int, rate: Int, sent: [Int] = [], deaf = 0, loseReply = false, stuck = false, refuse = 0
     init(_ p: Int, _ r: Int) { pid = p; rate = r }
     func ask() -> BankWalk.Banks? { if deaf > 0 { deaf -= 1; return nil }; return (pid: pid, rate: rate) }
     var told: BankWalk.Banks = (pid: -1, rate: -1)
-    func choose(_ b: Int, _ home: BankWalk.Banks) -> Bool { sent.append(b); told = home; if !stuck { if b >= 0x80 { rate = b & 0x7f } else { pid = b } }; return !loseReply }
+    func choose(_ b: Int, _ home: BankWalk.Banks) -> Int { sent.append(b); told = home; if refuse != 0 { return refuse }; if !stuck { if b >= 0x80 { rate = b & 0x7f } else { pid = b } }; return loseReply ? 504 : 200 }
     func walk() -> BankWalk? { BankWalk(ask: ask, choose: choose) }
 }
 do { let f = Fc(2, 1), w = f.walk()!; ok(w.go(pid: 2) && w.go(rate: 1) && f.sent.isEmpty, "nothing is sent when it is there already"); ok(w.go(pid: 4) && w.go(pid: 4) && f.sent == [4], "... and nothing twice"); ok(w.go(rate: 3) && f.sent == [4, 0x83], "a rates bank is 0x80 + its number") }
-do { let f = Fc(2, 1); f.deaf = 1; ok(f.walk() != nil, "asked twice where it is"); f.deaf = 2; ok(f.walk() == nil && f.sent.isEmpty, "no step without knowing the way back") }
+do { let f = Fc(2, 1); f.deaf = 1; ok(f.walk() != nil, "asked twice where it is"); do { let g = Fc(2, 1), w = g.walk()!; ok(w.goHome() && !w.stepped && w.go(pid: 2) && !w.stepped && w.go(rate: 3) && w.stepped, "has a bank been chosen at all: only then is there anything to say") }; f.deaf = 2; ok(f.walk() == nil && f.sent.isEmpty, "no step without knowing the way back") }
 do { let f = Fc(2, 1), w = f.walk()!; for b in 0...5 { _ = w.go(pid: b); _ = w.look() }; for r in 0...5 { _ = w.go(rate: r) }; ok(w.goHome() && f.pid == 2 && f.rate == 1, "home again, whatever was walked") }
 do { let f = Fc(2, 1), w = f.walk()!; _ = w.go(pid: 3); _ = w.look(); _ = w.go(pid: 4); f.pid = 0; ok(w.look()!.pid == 0, "the model's switch moves in the middle"); _ = w.go(pid: 5); _ = w.look(); f.rate = 4; _ = w.look(); ok(w.goHome() && f.pid == 0 && f.rate == 4 && f.told == (pid: 0, rate: 4), "... both switches: that is home from then on, and the board is told so") }
+for code in [503, 409, 502] { let f = Fc(2, 1), w = f.walk()!; _ = w.go(pid: 3); _ = w.look(); f.refuse = code; ok(!w.go(pid: 5) && !w.go(rate: 4), "a step the board refuses (\(code)) is no step"); f.pid = 5; f.rate = 4; _ = w.look(); f.refuse = 0; ok(w.home == (pid: 5, rate: 4) && w.goHome() && f.pid == 5 && f.rate == 4, "... the switch moves to that very bank: its word") }
+do { let f = Fc(2, 1), w = f.walk()!; f.refuse = 503; ok(!w.go(pid: 5) && !w.stepped && w.goHome(), "... and if every step was refused nothing has been moved"); f.refuse = 0; f.loseReply = true; ok(!w.go(pid: 5) && w.stepped, "... silence is another matter: it may have been done") }
 ok(BankWalk.path(0x83, home: (pid: 1, rate: 2)) == "/api/msp?fn=210&data=83&walk=1&home=0102", "what the board is asked for a bank")
 do { let f = Fc(2, 1), w = f.walk()!; _ = w.go(pid: 3); _ = w.look(); f.loseReply = true; ok(!w.go(pid: 4) && w.look()!.pid == 4, "a choice without an answer, done all the same"); f.stuck = true; ok(!w.go(pid: 5) && w.look()!.pid == 4, "... or not done"); f.loseReply = false; f.stuck = false; ok(w.go(pid: 5) && w.goHome() && f.pid == 2, "... is no word of the switch's: home is where it was") }
 do { let f = Fc(2, 1), w = f.walk()!; f.loseReply = true; ok(!w.go(pid: 4) && !w.go(pid: 4) && f.sent == [4, 4], "after a choice without an answer it is chosen again") }
@@ -50,24 +52,29 @@ do {
     }
     ok(astray == 0 && moved > 1000, "3000 walks at random, the switches moved \(moved) times: \(astray) ended elsewhere")
 }
-// ---- HAS THE TRANSMITTER BEEN ON (TxWatch): at random - on and off, looks at any moment, the question and the answer up to 1.4 s on their way - against the truth
+// ---- HAS THE TRANSMITTER BEEN ON (TxWatch): by the board's own count of packets - at random, on and off, looks at any moment, a phone asleep between them - against the truth
+func said(_ age: Int, _ n: Int) -> [String: Any] { ["rf": ["last_pkt_ms": age, "packets": n]] }
 do {
-    var w = TxWatch(); let t0 = Date(timeIntervalSince1970: 5000); func at(_ s: Double) -> Date { t0.addingTimeInterval(s) }
-    ok(!w.heard(ageMs: -1, asked: at(0), answered: at(0.2)) && !w.heard(ageMs: -1, asked: at(9), answered: at(9.2)), "never heard")
-    ok(w.heard(ageMs: 0, asked: at(12), answered: at(12.2)), "it is on now"); ok(w.heard(ageMs: 3900, asked: at(17), answered: at(17.2)), "on for a moment between two looks, off for four seconds")
-    ok(!w.heard(ageMs: 8900, asked: at(22), answered: at(22.2)), "... and that is said once: not heard since the last look")
+    var w = TxWatch()
+    ok(!w.heard(said(-1, 0)) && !w.heard(said(-1, 0)), "never heard"); ok(w.heard(said(40, 200)), "it is on now"); ok(w.heard(said(3900, 260)), "on for a moment between two looks, off for four seconds")
+    ok(!w.heard(said(8900, 260)), "... and that is said once: not heard since the last look"); ok(w.heard(said(600000, 261)), "one packet, ten minutes ago, the phone asleep since: heard"); var u = TxWatch(); ok(!u.heard([:]) && !u.heard([:]), "a board that says nothing of it: not heard")
+    var a = TxWatch(); ok(a.heard(said(40, 500)), "it is on at the very first look"); var b = TxWatch(); ok(b.heard(said(2900, 500)) && !b.heard(said(3100, 500)), "... three seconds, no more")
+    var v = TxWatch(); ok(!v.heard(said(5000, 777)) && !v.heard(said(9000, 777)), "it was on before the walk: no reason to stop")
     var missed = 0, falseAlarm = 0, heardN = 0, quietN = 0
     for _ in 0..<3000 {
-        var w = TxWatch(), last = -1.0e9, on = false, t = 0.0, prev: Double? = nil; let before = Double.random(in: 0..<20); if Bool.random() { last = -before }
+        var w = TxWatch(), n = Int.random(in: 0..<100000), last = -1.0e9, t = 0.0, prev: Double? = nil; if Bool.random() { last = -Double.random(in: 0..<20) }
         for _ in 0..<12 {
-            let asked = t, seen = asked + Double.random(in: 0..<1.4), answered = seen + Double.random(in: 0..<1.4), start = prev ?? -1.0e9
-            if Int.random(in: 0..<4) == 0 { on = true }; var heardIn = on
-            if on { last = seen } ; if Int.random(in: 0..<5) == 0 && !on { let p = max(start + 0.001, 0), q = seen; if q > p { last = max(last, Double.random(in: p..<q)); heardIn = true } }
-            let h = w.heard(ageMs: Int64((seen - last) * 1000), asked: at(asked), answered: at(answered))
-            if heardIn && !h && prev != nil { missed += 1 }; if h && !heardIn && (seen - last) >= 3 && (prev == nil || last < prev! - 3) { falseAlarm += 1 }
-            if h { heardN += 1 } else { quietN += 1 }; prev = seen; if on && Bool.random() { on = false }; t = answered + Double.random(in: 0..<9)
+            let seen = t; var heardIn = false
+            if let p = prev, Int.random(in: 0..<4) == 0 { let a = Double.random(in: p..<max(seen, p + 0.001)), long = Double.random(in: 0.005..<3); n += max(1, Int(long / 0.005)); last = min(seen, a + long); heardIn = true }
+            let h = w.heard(said(last < -1.0e8 ? -1 : Int((seen - last) * 1000), n))
+            if heardIn && !h { missed += 1 }; if h && !heardIn && seen - last >= 3 { falseAlarm += 1 }
+            if h { heardN += 1 } else { quietN += 1 }; prev = seen; t = seen + (Int.random(in: 0..<20) == 0 ? Double.random(in: 0..<900) : Double.random(in: 0..<9))
         }
     }
     ok(missed == 0 && falseAlarm == 0 && heardN > 3000 && quietN > 3000, "36000 looks at random (\(heardN) heard, \(quietN) not): \(missed) missed, \(falseAlarm) false alarms")
 }
+// ---- no answer to the look behind a block, twice (28 s): the board has put the banks back meanwhile. The next block's bank is chosen again, though it is "the same one"
+do { let f = Fc(0, 0), w = f.walk()!; _ = w.go(pid: 1); _ = w.look(); f.deaf = 2; ok(w.look() == nil, "a look without an answer"); f.pid = 0; f.sent = []; ok(w.go(pid: 1) && f.sent == [1] && f.pid == 1, "... the bank is chosen afresh (a restore wrote bank 2's block into the bank he flies)")
+     _ = w.go(rate: 3); _ = w.look(); f.deaf = 2; _ = w.look(); f.rate = 0; f.sent = []; ok(w.go(rate: 3) && f.sent == [0x83] && f.rate == 3, "... the rates bank too") }
+do { let f = Fc(2, 1), w = f.walk()!; _ = w.go(pid: 4); _ = w.look(); _ = w.go(rate: 5); ok(f.told == (pid: 2, rate: 1), "a rates bank says where home is as well, not where it stands"); ok(BankWalk.mark((pid: 5, rate: 0)) == "&walk=1&home=0500", "what every request of a walk carries") }
 print("\(checks) checks, \(fails) failures"); print(fails == 0 ? "ALL PASS" : "FAILED"); exit(fails == 0 ? 0 : 1)

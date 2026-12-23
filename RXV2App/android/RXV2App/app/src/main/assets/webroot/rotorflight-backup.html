@@ -30,7 +30,7 @@
     </div>
     <button id=phoneRestoreBtn class="btn" style="display:none;background:#ab6c8e" onclick="phoneRestore()"><span class=ico>&#128225;</span>Restore settings from phone<br><span id=phoneRestoreSub style="font-size:.68em;font-weight:400;opacity:.85"></span></button>
     <div id=restProg style="display:none;background:#f2f6f8;border-radius:14px;padding:1em 1.2em;margin:.7em 0;box-shadow:0 2px 6px rgba(0,0,0,.12)">
-        <div id=restLab style="font-weight:600;color:#2c3e50;margin-bottom:.6em">Restoring&hellip;</div>
+        <div id=restLab style="font-weight:600;color:#2c3e50;margin-bottom:.6em;white-space:pre-line">Restoring&hellip;</div>
         <div style="background:#d5dde4;border-radius:8px;height:14px;overflow:hidden">
             <div id=restFill style="background:#ab6c8e;height:100%;width:0%;border-radius:8px;transition:width .4s"></div>
         </div>
@@ -225,13 +225,14 @@ async function phoneRestore(which) {
             // blind = the bank/rates switch assignments, written every time
             // because Rotorflight cannot send that table over the link.
             // writtenNames (app 4.18+/4.10+) = the items that were written, by name.
-            lab.textContent = p.error
-                ? '⚠️ ' + p.error + (p.failures > 0 ? ' — not written: ' + p.failures + ' item(s)' : '')
+            const names = p.failed && p.failed.length && p.failed.length <= 4 ? p.failed.join(', ') : p.failures + ' item(s)';
+            lab.textContent = (p.error
+                ? '⚠️ ' + p.error + (p.failures > 0 ? ' — not written: ' + names : '')
                 : p.failures > 0
                 ? '⚠️ Could not verify: ' + ((p.failed && p.failed.length)
                     ? p.failed.join(', ') : p.failures + ' item(s)')
                   + ' — open that page and check (or run the restore again)'
-                : restoreDoneText(p);
+                : restoreDoneText(p)) + (p.warn ? '\n\n⚠️ ' + p.warn + '.' : '');   // (warn, 23 Dec 2026: what to do about the bank before flying - it never hides the line above)
             if (!p.error && !(p.failures > 0) && LDRC.baseClear) LDRC.baseClear();   // restored numbers = the new slider centres
         }
     }, 700);
