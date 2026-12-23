@@ -465,6 +465,18 @@
                 const n = Math.round((Date.now() - this._busyT0) / 1000);
                 const sec = document.getElementById('ldrcBusySecs');
                 if (sec) sec.textContent = n + 's';
+                // In the app: while a backup or a restore has the flight controller's banks, a page's question waits
+                // (23 Dec 2026). Say so - a restore takes a minute, and "Reading..." all that time looks like a fault.
+                if (this.viaBle && n >= 2 && n % 2 === 0 && this._busyAsked !== n) {
+                    this._busyAsked = n;
+                    fetch('/app/banks/holder', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(o => {
+                        const b = document.querySelector('#ldrcBusy b'), w = (o && o.holder) || '';
+                        if (b) b.textContent = w === 'restore' ? 'A restore is running: this page opens when it has finished\u2026'
+                                             : w === 'edits'   ? 'Your offline edits are being sent: this page opens afterwards\u2026'
+                                             : w === 'backup'  ? 'One moment: the backup makes way\u2026'
+                                             : 'Reading from the flight controller\u2026';
+                    }).catch(() => {});
+                }
             };
             tick();
             clearInterval(this._busyTimer);

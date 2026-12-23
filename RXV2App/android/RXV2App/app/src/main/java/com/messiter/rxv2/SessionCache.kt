@@ -235,8 +235,28 @@ object SessionCache {
     fun stateName(body: ByteArray): String? =
         runCatching { JSONObject(String(body)).getJSONObject("info").getString("name") }.getOrNull()?.takeIf { it.isNotEmpty() }
 
+    /** "RXV2-0.9.931-look-help" against (0, 9, 932). */
+    fun versionAtLeast(v: String, vararg want: Int): Boolean {
+        val have = Regex("""\d+\.\d+\.\d+""").find(v)?.value?.split(".")?.map { it.toInt() } ?: return false
+        for ((h, w) in have.zip(want.toList())) if (h != w) return h > w
+        return true
+    }
+
+    /** A page that follows the model's bank switch reads without choosing a
+     *  bank: what it reads next belongs to the bank it was just told
+     *  (banks.json). It was filed under the last bank a page had CHOSEN - an
+     *  offline edit then carried one bank's numbers into another (23 Dec 2026).
+     *  Only while a switch is in command (tx) and the bank is known. */
+    private fun noteBanks(body: ByteArray) {
+        val b = runCatching { JSONObject(String(body)) }.getOrNull() ?: return
+        if (!b.optBoolean("tx", false)) return
+        b.optInt("fc_pid", -1).let { if (it >= 0) pidBank = it }
+        b.optInt("fc_rate", -1).let { if (it >= 0) rateBank = it }
+    }
+
     @Synchronized
     fun record(pathAndQuery: String, path: String, type: String, body: ByteArray) {
+        if (path == "/api/banks.json") noteBanks(body)
         val name = if (path == "/api/state.json") stateName(body) else null
         if (name != null) {
             if (name != modelName) {

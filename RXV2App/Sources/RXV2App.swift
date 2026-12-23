@@ -41,6 +41,7 @@ struct RootView: View {
     // A backup file opened from Messages, Mail or Files (Malcolm 2026-09-10:
     // "I sent a backup to myself over iMessage - how do I get it in?").
     @State private var importNotice: String? = nil
+    @State private var checkBank = false   // the backup could not put the flight controller back (23 Dec 2026)
 
     var body: some View {
         Group {
@@ -118,6 +119,12 @@ struct RootView: View {
         // a live link → drop it and land on the model list. Quick app-switches
         // keep the connection; demo and armchair review are left alone.
         .onOpenURL { url in importBackupFile(url) }
+        .onReceive(NotificationCenter.default.publisher(for: .rxv2CheckBank)) { _ in checkBank = true }
+        .alert("Check your bank", isPresented: $checkBank) {
+            Button("OK") { }
+        } message: {
+            Text("A backup could not put the flight controller back on its bank. " + BankWalk.warning + ".")
+        }
         .alert("Backup file", isPresented: Binding(get: { importNotice != nil }, set: { if !$0 { importNotice = nil } })) {
             Button("OK") { }
         } message: { Text(importNotice ?? "") }
@@ -215,6 +222,8 @@ extension RootView {
                     // uptime-minus-age made the TX always look off.
                     txLive = lastPkt >= 0 && lastPkt < 3000
                 }
+                // A dongle has no radio: the pilot must know himself (23 Dec 2026).
+                let blind = (try? result.get()).flatMap { (try? JSONSerialization.jsonObject(with: $0.body)) as? [String: Any] }?["dongle"] as? Bool == true
                 DispatchQueue.main.async {
                     let what = edits.map(\.label).joined(separator: ", ")
                     // Malcolm 2026-08-04: TX on → never offered; edits are
@@ -241,8 +250,10 @@ extension RootView {
                     pendingSummary = "While offline you edited: \(what).\n\n"
                         + "Send the edits to the model now, or discard them and "
                         + "keep what the model already has?\n\n"
-                        + "While sending, keep the transmitter OFF and the "
-                        + "model powered."
+                        + (blind ? "A dongle cannot see your transmitter: switch it OFF "
+                                 + "first, and keep it off and the model powered while they are sent."
+                                 : "While sending, keep the transmitter OFF and the "
+                                 + "model powered.")
                     showPendingOffer = true
                 }
             }
@@ -290,6 +301,8 @@ extension RootView {
         sendDone = 0
         sendResult = nil
         sendShowing = true
+        let breaks = link.breaks              // this connection, and no other
+        SessionPrefetcher.writes += 1         // (no automatic copy with the edits in it)
         var failures = 0, triedAgain = false
         func finish(_ msg: String, keepEdits: Bool) {   // every way out comes here, once
             BankLease.giveBack()                         // the pages go on
@@ -310,6 +323,11 @@ extension RootView {
                          + "edits are kept. Switch the model off and on, then "
                          + "try again (transmitter off).", keepEdits: true)
                 }
+                return
+            }
+            guard link.isReady, link.breaks == breaks else {
+                finish("⚠️ The link was lost and nothing was saved. The edits are kept. "
+                     + "Switch the model off and on, connect, and send them again (transmitter off).", keepEdits: true)
                 return
             }
             let p = queue.removeFirst()
@@ -339,7 +357,7 @@ extension RootView {
         // re-check the transmitter at PRESS time, not just at connect time.
         // The banks for itself first (BankLease): a backup that is walking them
         // gives them back, and the pages wait until the edits are in.
-        BankLease.takeWhenFree {
+        BankLease.takeWhenFree("edits") {
         link.request(method: "GET", path: "/api/state.json", headers: [:], body: nil) { result in
             var txLive = false
             if case .success(let resp) = result,
@@ -1129,7 +1147,9 @@ struct ScannerHelpView: View {
             .init(icon: "checkmark.seal", title: "Two kinds, both kept",
                   body: "“Your backup” is one you asked for, and nothing ever overwrites "
                       + "it — only another Back up replaces it. “Automatic” is the copy the "
-                      + "app takes by itself each time you connect with the transmitter off. "
+                      + "app takes by itself when you connect to a receiver with the "
+                      + "transmitter off. Not on a dongle: it cannot see your "
+                      + "transmitter, so there you press Back up yourself. "
                       + "Both are kept side by side, and Backup & restore offers each by "
                       + "name and date."),
             .init(icon: "arrow.uturn.backward.circle", title: "What the automatic copy is for",
@@ -1142,9 +1162,10 @@ struct ScannerHelpView: View {
                       + "belongs in your own backup."),
             .init(icon: "airplane.circle", title: "Never while you fly",
                   body: "Arming takes the receiver's Bluetooth down, so nothing can be read "
-                      + "in the air at all. A backup also refuses to start if the "
-                      + "transmitter is on, and stops at once if it comes on part way "
-                      + "through — a half-read sweep is never kept."),
+                      + "in the air at all. On a receiver a backup also refuses to start "
+                      + "if the transmitter is on, and stops if it comes on part way "
+                      + "through — a half-read sweep is never kept. A dongle cannot see "
+                      + "your transmitter: switch it off yourself first."),
         ]
         case .demos: return [
             .init(icon: "cpu", title: "One board, three jobs",

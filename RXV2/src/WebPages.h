@@ -1179,7 +1179,11 @@ inline void handleMspApi() {
 
     // Bank bookkeeping (0.9.567): note the switch's banks before a page's
     // first select, re-select the page's bank after a put-back. MspFc.h.
-    bankBeforeClientRequest(fn, reqBuf, reqLen, walk);
+    if (!bankBeforeClientRequest(fn, reqBuf, reqLen, walk)) {   // (0.9.932) only ever a write of the app's own walk
+        server.sendHeader("Cache-Control", "no-store");
+        server.send(503, "text/plain", "not written: the flight controller is not on the chosen bank");
+        return;
+    }
 
     // 0.9.912: Rotorflight reads a fixed number of bytes for these and fills the rest from whatever its buffer held, so a
     // short block (an older backup replayed, a page that read nothing) is refused before it goes. The pages and the

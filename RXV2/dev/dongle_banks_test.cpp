@@ -30,35 +30,50 @@ constexpr uint8_t MSP_PID = 112, MSP_SET_PID = 202, MSP_PID_PROFILE = 94, MSP_SE
 // ---- the pretend flight controller
 struct Fc {
     int pid = 0, rate = 0, sw = -1, swLast = 0;        // sw: its bank switch says (-1: it has none, or no signal), swLast: what the switch last applied
-    bool armed = false, deaf = false; int P[6], boot = 0;
+    int swR = -1, swRLast = 0;                         // ... and a rates switch of its own
+    bool armed = false, deaf = false; int P[6], boot = 0, bootR = 0; int V[4][6];   // V: advanced PIDs (95), rescue (147), governor (149), rates (204), one number a bank
+    int loseReply = 0, loseReq = 0, saves = 0;          // in 1000: done but the answer lost; lost on the way there
+    int only = 0;                                       // ... for this function alone (0: all)
     char by = 'S';                                      // who moved the bank last: S its switch (or its start), P the phone or the dongle
-    void reset() { pid = rate = 0; sw = -1; swLast = 0; armed = deaf = false; boot = 0; by = 'S'; for (int i = 0; i < 6; ++i) P[i] = 1000 + i; }
-    void look() { if (sw >= 0 && sw != swLast) { pid = sw; swLast = sw; by = 'S'; } }
+    void reset() { pid = rate = 0; sw = swR = -1; swLast = swRLast = 0; armed = deaf = false; boot = bootR = 0; by = 'S'; loseReply = loseReq = saves = only = 0; for (int i = 0; i < 6; ++i) { P[i] = 1000 + i; for (auto& v : V) v[i] = 2000 + i; } }
+    void look() { if (sw >= 0 && sw != swLast) { pid = sw; swLast = sw; by = 'S'; } if (swR >= 0 && swR != swRLast) { rate = swR; swRLast = swR; } }
     void moveSwitch(int b) { sw = b; look(); }
+    void moveRates(int b) { swR = b; look(); }
+    void restart() { pid = boot; rate = bootR; swLast = pid; swRLast = rate; look(); }                 // the battery off and on
 } fc;
+static std::mt19937 wire(7);
 static std::vector<int> selects;                       // every select that reached it
 static bool mspRequestAndWait(uint8_t fn, const uint8_t* req, uint8_t len, uint8_t* out, uint16_t* outLen, uint32_t) {
     nowMs += 12; if (fc.deaf) { nowMs += 1200; return false; }
     if (outLen) *outLen = 0;
+    const bool may = !fc.only || fc.only == fn;
+    if (may && fc.loseReq && (int)(wire() % 1000) < fc.loseReq) { nowMs += 1200; return false; }
+    const bool lost = may && fc.loseReply && (int)(wire() % 1000) < fc.loseReply;
     if (fn == MSP_SELECT_SETTING && len) { selects.push_back(req[0]); if (!fc.armed) { int v = req[0] & 0x7F; if (v >= 6) v = 0; (req[0] & 0x80 ? fc.rate : fc.pid) = v; if (!(req[0] & 0x80)) fc.by = 'P'; } }
     else if (fn == MSP_SET_PID && len >= 2) fc.P[fc.pid] = req[0] | req[1] << 8;
     else if (fn == MSP_PID && out) { out[0] = fc.P[fc.pid] & 255; out[1] = fc.P[fc.pid] >> 8; if (outLen) *outLen = 2; }
-    else if (fn == MSP_EEPROM_WRITE) { fc.boot = fc.pid; fc.swLast = fc.pid; fc.look(); }
-    else if (fn == MSP_STATUS) {                       // the digest, as mspDeliverResponse has it
+    else if ((fn == 95 || fn == 147 || fn == 149) && len >= 2) fc.V[fn == 95 ? 0 : fn == 147 ? 1 : 2][fc.pid] = req[0] | req[1] << 8;
+    else if (fn == 204 && len >= 2) fc.V[3][fc.rate] = req[0] | req[1] << 8;
+    else if (fn == MSP_EEPROM_WRITE) { ++fc.saves; fc.boot = fc.pid; fc.bootR = fc.rate; fc.swLast = fc.pid; fc.swRLast = fc.rate; fc.look(); }
+    else if (fn == MSP_STATUS && !lost) {              // the digest, as mspDeliverResponse has it
         fcInfo.armed = fc.armed; fcInfo.armedMs = nowMs; banks.fcPid = fc.pid; banks.fcRate = fc.rate; banks.pidCount = banks.rateCount = 6;
         phonePid.heard(banks.fcPid, nowMs); phoneRate.heard(banks.fcRate, nowMs);
     }
+    if (lost) { nowMs += 1200; return false; }
     return true;
 }
 #include HOLD_BLOCK
 // ---- the board: the four-a-second question and the put-back, then the door the phone comes through (handleMspApi)
 static uint32_t pollAt = 0;
 static void run(uint32_t ms) { const uint32_t end = nowMs + ms; while ((int32_t)(end - nowMs) > 0) { nowMs += 10; if (dongleEnabled && nowMs - pollAt >= 250) { pollAt = nowMs; if (!fc.deaf) mspRequestAndWait(MSP_STATUS, nullptr, 0, nullptr, nullptr, 0); } bankPutBackTick(); } }
+static bool sent = true, answered = true;              // the last ask: it went to the flight controller; it was answered
 static int ask(uint8_t fn, int d0 = -1, int d1 = -1, bool walk = false) {   // -> the value read, or 0
     uint8_t d[2] = {(uint8_t)d0, (uint8_t)d1}; const uint8_t n = d0 < 0 ? 0 : d1 < 0 ? 1 : 2; uint8_t r[8] = {0}; uint16_t rn = 0;
-    bankBeforeClientRequest(fn, d, n, walk); const bool ok = mspRequestAndWait(fn, d, n, r, &rn, 1200); bankAfterClientRequest(fn, d, n, ok);
+    sent = bankBeforeClientRequest(fn, d, n, walk); if (!sent) { answered = false; return 0; }
+    const bool ok = answered = mspRequestAndWait(fn, d, n, r, &rn, 1200); bankAfterClientRequest(fn, d, n, ok);
     return rn >= 2 ? r[0] | r[1] << 8 : 0;
 }
+static int toldRate() { return banks.fcRate == 0xFF || (dongleEnabled && phoneRate.holds(banks.fcRate)) ? -1 : banks.fcRate; }   // banks.json's fc_rate
 static int told() { return banks.fcPid == 0xFF || (dongleEnabled && phonePid.holds(banks.fcPid)) ? -1 : banks.fcPid; }   // banks.json's fc_pid
 static void fresh(bool dongle = true) { banks = BankState(); phonePid = phoneRate = PhoneBank(); oldAppWalk = OldAppWalk(); fc.reset(); fcInfo.armed = false; dongleEnabled = dongle; rx.lastMillis = 0; events.said.clear(); selects.clear(); run(600); }
 
@@ -107,7 +122,7 @@ int main() {
     fresh(); ask(210, 3); run(300); fc.moveSwitch(1); run(300); selects.clear(); ask(112); OK(selects.empty() && fc.pid == 1, "a PAGE's read after the switch has moved: no bank is selected behind the pilot's back (as before)");
     // ================= 4. at random, with a page that looks every 0.4 s and follows what it is told (app.js followSwitch): it may be moved by the pilot's switch alone
     { std::mt19937 r(932); long followed = 0, wrong = 0, notTold = 0, left = 0, walks = 0, cut = 0, plays = 0, moved = 0;
-      for (int g = 0; g < 500; ++g) {
+      for (int g = 0; g < 2000; ++g) {
         fresh(); fc.moveSwitch(r() % 6); run(300); int page = told();
         auto look = [&](uint32_t ms) { for (uint32_t t = 0; t < ms; t += 400) { run(400); const int b = told(); if (b >= 0 && b != page) { if (fc.by == 'S') ++followed; else ++wrong; page = b; } } };
         for (int k = 0; k < 14; ++k) {
@@ -131,6 +146,49 @@ int main() {
     run(8000); OK(fc.pid == 0 && !bankHeld(), "... put back when the phone is quiet"); OK(told() == 0, "... and the pages are told as ever");
     ask(112); OK(fc.pid == 3, "... a read of the page's gets its bank back first, as ever"); run(8000);
     rx.lastMillis = nowMs; fresh(false); rx.lastMillis = nowMs; ask(210, 3); OK(!bankHeld(), "its transmitter on: no hold, as ever"); QUIET(told() == 3, "a receiver tells a phone's own bank as ever");
+    // ================= 6. the rates side and the other blocks, as the PIDs (the independent reader, 23 Dec)
+    fresh(); ask(210, 0x82); run(5000); OK(toldRate() == -1 && fc.rate == 2, "RATES: a page's own choice is not told, and stays"); fc.moveRates(4); run(300); OK(toldRate() == 4, "... the rates switch moves: told");
+    fresh(); fc.moveRates(1); run(300); ask(101, -1, -1, true); ask(210, 0x83, -1, true); run(400); ask(210, 0x85, -1, true); run(9000); OK(fc.rate == 1 && toldRate() == 1, "RATES: a walk cut short: put back, and told");
+    fresh(); fc.moveRates(1); run(300); ask(101, -1, -1, true); ask(210, 0x83, -1, true); fc.moveRates(4); run(400); ask(210, 0x85, -1, true); ask(210, 0x81, -1, true); run(9000); OK(fc.rate == 4 && toldRate() == 4, "RATES: the rates switch moves in the middle: its bank stands");
+    { const int fn[] = {202, 95, 147, 149, 204}; bool good = true, held = true; for (int f : fn) { fresh(); const bool r = f == 204; ask(101, -1, -1, true); ask(210, r ? 0x83 : 3, -1, true); if (r) fc.moveRates(1); else fc.moveSwitch(1); ask(f, 0x34, 0x12, true); const int* a = f == 202 ? fc.P : fc.V[f == 95 ? 0 : f == 147 ? 1 : f == 149 ? 2 : 3];
+        for (int b = 0; b < 6; ++b) if ((a[b] == 0x1234) != (b == 3)) good = false; run(9000); if ((r ? fc.rate : fc.pid) != 1) held = false; }
+      OK(good, "every write of a walk (PIDs, advanced, rescue, governor, rates), the switch moved a moment before: into its own bank"); OK(held, "... and the switch's bank at the end"); }
+    // a page that opens behind a walk is told at once where the switch has the flight controller (else it opens on the bank the phone remembers, and takes it there)
+    fresh(); fc.moveSwitch(2); fc.moveRates(1); run(11000); ask(101, -1, -1, true); for (int b = 0; b < 6; ++b) { ask(210, b, -1, true); run(300); } for (int b = 0; b < 6; ++b) { ask(210, 0x80 | b, -1, true); run(300); } ask(210, 2, -1, true); ask(210, 0x81, -1, true); ask(101, -1, -1, true);
+    OK(told() == 2 && toldRate() == 1, "a walk come home: the pages are told both banks at once, not ten seconds later");
+    // ================= 7. a write whose bank nobody knows is not sent (a restore, and the battery off and on in the middle)
+    fresh(); ask(101, -1, -1, true); ask(210, 3, -1, true); ask(202, 55, 0, true); banks = BankState(); phonePid = phoneRate = PhoneBank(); fc.restart(); run(600); ask(202, 66, 0, true);
+    OK(!sent && fc.P[0] == 1000, "a restore goes on after the board has restarted: its write is not sent (it went into bank 1)"); ask(210, 3, -1, true); ask(202, 66, 0, true); OK(sent && fc.P[3] == 66 && fc.P[0] == 1000, "... its bank chosen again: sent, into that bank");
+    fresh(); ask(204, 5, 0, true); OK(!sent && fc.V[3][0] == 2000, "... the same for the rates"); ask(43, 1, 1, true); OK(sent, "... a block that belongs to no bank goes through"); ask(250, -1, -1, true); OK(sent, "... and so does the save"); ask(202, 9, 9); OK(sent, "... a PAGE's write goes as ever");
+    fresh(); ask(101, -1, -1, true); ask(210, 3, -1, true); run(9000); fc.loseReq = 1000; ask(202, 66, 0, true); fc.loseReq = 0; OK(!sent && fc.P[0] == 1000, "a walk's write after a put-back, and nobody says where the flight controller is: not sent");
+    fresh(); ask(101, -1, -1, true); ask(210, 3, -1, true); run(9000); fc.loseReq = 1000; fc.only = 210; ask(202, 66, 0, true); fc.loseReq = 0; OK(!sent && fc.P[0] == 1000, "... it says so, but its bank cannot be chosen again: not sent");
+    for (int way = 0; way < 2; ++way) { fresh(); ask(101, -1, -1, true); ask(210, 2, -1, true); (way ? fc.loseReq : fc.loseReply) = 1000; fc.only = 210; ask(210, 3, -1, true); fc.loseReq = fc.loseReply = 0; ask(202, 66, 0, true);
+      OK(!sent && fc.P[2] == 1002 && fc.P[3] == 1003, way ? "... nor when the select never arrived" : "a select without an answer, and a write straight behind it: not sent"); run(9000); OK(fc.pid == 0 && told() == 0, "... and put back at the end, told"); }
+    // ================= 8. answers lost on the wire: walks and restores at random, one in a hundred lost on each way
+    { std::mt19937 r(4711); long walks = 0, astray = 0, stray = 0, boots = 0, lostAny = 0;
+      for (int g = 0; g < 4000; ++g) { fresh(); fc.moveSwitch(r() % 6); fc.moveRates(r() % 6); run(600); int home = fc.pid, homeR = fc.rate; fc.loseReply = 10; fc.loseReq = 10; const bool writes = r() % 2; ++walks;
+        const int was = home, wasR = homeR; int lost = 0; const uint32_t t0 = nowMs; ask(101, -1, -1, true); if (!answered) ++lost;
+        for (int side = 0; side < 2; ++side) for (int b = 0; b < 6; ++b) { bool on = false; for (int k = 0; k < 2 && !on; ++k) { ask(210, side ? 0x80 | b : b, -1, true); on = answered; if (!on) ++lost; }
+            if (on && writes && r() % 3 == 0) { const int f = side ? 204 : (const int[]){202, 95, 147, 149}[r() % 4]; ask(f, 7 + b, 77, true); }
+            run(r() % 300); if (r() % 2) ask(101, -1, -1, true); if (r() % 40 == 0) { int s = r() % 6; if (s != fc.pid && s != fc.swLast) { fc.moveSwitch(s); home = s; } } }
+        for (int k = 0; k < 2; ++k) { ask(210, was, -1, true); if (answered) break; } for (int k = 0; k < 2; ++k) { ask(210, 0x80 | wasR, -1, true); if (answered) break; }
+        if (writes) { ask(250, -1, -1, true); } fc.loseReply = fc.loseReq = 0; run(16000); (void)t0; if (lost) ++lostAny;
+        if (fc.pid != home || fc.rate != homeR) ++astray; if (fc.saves && (fc.boot != home || fc.bootR != homeR) && fc.boot != was) ++boots;
+        for (int b = 0; b < 6; ++b) { if (fc.P[b] != 1000 + b && fc.P[b] != ((7 + b) | 77 << 8)) ++stray; for (auto& v : fc.V) if (v[b] != 2000 + b && v[b] != ((7 + b) | 77 << 8)) ++stray; } }
+      char m[260]; snprintf(m, sizeof m, "%ld walks and restores, an answer lost in %ld: %ld ended on another bank, %ld blocks in another bank, %ld wrong boot banks", walks, lostAny, astray, stray, boots); OK(lostAny > 300 && astray == 0 && stray == 0 && boots == 0, m); }
+    // ================= 9. a receiver and the newer apps' marks: as without them - but a write goes into its bank or not at all
+    { std::mt19937 r(99); long differ = 0, refused = 0, wrongBank = 0, asks = 0;
+      for (int g = 0; g < 1500; ++g) { std::string log[2]; const uint32_t seed = r();
+        for (int marked = 0; marked < 2; ++marked) { std::mt19937 q(seed); fresh(false); fc.moveSwitch(q() % 6); run(300); selects.clear(); events.said.clear(); int chosen = -1; const bool txFrom = q() % 3 == 0; const int txAt = q() % 14;
+          for (int k = 0; k < 16; ++k) { if (txFrom && k >= txAt) rx.lastMillis = nowMs; const int w = q() % 5, b = q() % 6; ++asks;
+            if (w == 0) { ask(210, b, -1, marked); chosen = b; } else if (w == 1) ask(112, -1, -1, marked); else if (w == 2) ask(101, -1, -1, marked); else if (w == 3) ask(94, -1, -1, marked); else run(q() % 7000);
+            if (txFrom && k >= txAt) rx.lastMillis = nowMs; log[marked] += std::to_string(fc.pid) + "/" + std::to_string(selects.size()) + "/" + std::to_string(told()) + " "; }
+          for (auto& e : events.said) log[marked] += e + "|"; (void)chosen; }
+        if (log[0] != log[1]) ++differ;
+        fresh(false); fc.moveSwitch(r() % 6); run(300); ask(101, -1, -1, true); const int b = r() % 6; ask(210, b, -1, true); if (r() % 2) run(8000); if (r() % 2) rx.lastMillis = nowMs; if (r() % 3 == 0) { banks = BankState(); run(10); }
+        ask(202, 5, 5, true); if (!sent) ++refused; for (int k = 0; k < 6; ++k) if (fc.P[k] == (5 | 5 << 8) && k != b) ++wrongBank; }
+      char m[240]; snprintf(m, sizeof m, "a receiver, %ld requests with and without the mark walk=1: %ld of 1500 lives differ; a marked write refused %ld times, in another bank %ld times", asks, differ, refused, wrongBank); OK(differ == 0 && refused > 200 && wrongBank == 0, m); }
+    { OldAppWalk w; w.listAsked(8000, 100000); OK(w.sayNo(100900), "an older app: its walk refused ..."); w.listAsked(10500, 102500); OK(!w.sayNo(110000), "... it asks for the list once more as it ends: the pilot's restore a moment later is not refused"); w.listAsked(8000, 200000); OK(w.sayNo(201000), "... the next connection: refused again"); }
     printf("%d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

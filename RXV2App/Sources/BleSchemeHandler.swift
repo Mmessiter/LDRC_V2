@@ -104,6 +104,11 @@ final class BleSchemeHandler: NSObject, WKURLSchemeHandler {
                     body: Data("{\"ok\":\(ok)\(ok ? "" : ",\"error\":\"this is the demo \u{2014} nothing here is really connected\"")}".utf8))
             return
         }
+        // Who has the flight controller's banks: a page that waits for them says so.
+        if path == "/app/banks/holder" {
+            deliver(task, url: url, code: 200, type: "application/json", body: Data("{\"holder\":\"\(BankLease.holder)\"}".utf8))
+            return
+        }
         if path == "/app/snapshot/progress" {
             // In review the phone IS the store — the page hides its save
             // button when it sees phase:"replay".
@@ -463,7 +468,7 @@ final class BleSchemeHandler: NSObject, WKURLSchemeHandler {
         // it is not sent at all - until the flight controller is on its own
         // banks again (BankLease.swift, 23 Dec 2026: saves landed in whichever
         // bank the backup had reached).
-        if path == "/api/msp" || path == "/api/banks.json" {
+        if SessionPrefetcher.aboutTheBanks(path: path, method: method) {
             SessionPrefetcher.pageAsked(path: path, query: url.query)
             if BankLease.pageWaits({ [weak self] in self?.overBluetooth(task, url: url, path: path, method: method) }) { return }
         }
@@ -785,6 +790,15 @@ final class BleOta {
                     Thread.sleep(forTimeInterval: 2)
                     try streamImage(type: type, bytes: bytes, base: base)
                 }
+            }
+            // A backup that was walking the banks puts them back first (it has
+            // stopped: busy), a restore finishes: a board that restarts under
+            // them leaves the flight controller on the walk's bank.
+            let patience = Date().addingTimeInterval(300)
+            while DispatchQueue.main.sync(execute: { BankLease.taken }) {
+                if Date() > patience { throw NSError(domain: "BleOta", code: 409, userInfo: [NSLocalizedDescriptionKey: "a restore is still running — try again when it has finished"]) }
+                set("download", "Waiting for the \(DispatchQueue.main.sync(execute: { BankLease.holder })) to finish…")
+                Thread.sleep(forTimeInterval: 0.3)
             }
             set("fw", "Sending firmware over Bluetooth…")
             try sendImage("fw", fw, 0, "firmware")

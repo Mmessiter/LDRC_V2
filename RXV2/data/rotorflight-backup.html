@@ -20,7 +20,7 @@
     <p class=subtitle id=burSub>The whole Rotorflight setup &mdash; safe on the phone.</p>
 <button id=phoneSaveBtn class="btn" style="display:none;background:#d4944a" onclick="phoneSave()"><span class=ico>&#128190;</span>Back up settings to phone</button>
     <div id=savProg style="display:none;background:#f2f6f8;border-radius:14px;padding:1em 1.2em;margin:.7em 0;box-shadow:0 2px 6px rgba(0,0,0,.12)">
-        <div id=savLab style="font-weight:600;color:#2c3e50;margin-bottom:.6em">Backing up&hellip;</div>
+        <div id=savLab style="font-weight:600;color:#2c3e50;margin-bottom:.6em;white-space:pre-line">Backing up&hellip;</div>
         <div style="background:#d5dde4;border-radius:8px;height:14px;overflow:hidden">
             <div id=savFill style="background:#d4944a;height:100%;width:0%;border-radius:8px;transition:width .4s"></div>
         </div>
@@ -115,10 +115,10 @@ async function phoneSave() {
             // ok:false (app 4.12+/4.04+) = the sweep did not complete, so the
             // phone kept its PREVIOUS backup — say so instead of a false ✅.
             if (p.ok === false) {
-                lab.textContent = '⚠️ Not backed up — ' + (p.error || 'the sweep did not finish') + '. The earlier backup on the phone is unchanged.';
+                lab.textContent = '⚠️ Not backed up — ' + (p.error || 'the sweep did not finish') + '. The earlier backup on the phone is unchanged.' + (p.warn ? '\n\n⚠️ ' + p.warn + '.' : '');
                 return;
             }
-            lab.textContent = '✅ Backed up to the phone!';
+            lab.textContent = '✅ Backed up to the phone!' + (p.warn ? '\n\n⚠️ ' + p.warn + '.' : '');
             // The backup is the new reference point: every slider's centre
             // becomes today's numbers (Malcolm 2026-09-07). Values untouched.
             if (LDRC.baseClear && LDRC.baseClear() > 0) lab.textContent += ' The sliders are re-centred on these numbers.';
@@ -349,7 +349,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 <p><b>Not in the backup</b> (left untouched by Restore): ESC parameters (Scorpion programming), serial ports, LED / OSD / GPS and the receiver's own settings.</p>
 <p><b>Two backups are kept for every model.</b> <b>Yours</b> is the one you asked for by pressing Back&nbsp;up (or by importing a file), and nothing ever overwrites it &mdash; only another Back&nbsp;up replaces it. The <b>automatic</b> copy is taken by itself each time you connect to a receiver with the transmitter off, so even a pilot who never presses Back&nbsp;up has something to fall back on. When both exist, Restore offers each of them by name and date; the confirmation says which one it is about to write.</p>
 <p><b>On a dongle nothing is backed up by itself.</b> A backup walks the flight controller through all its banks, and a dongle cannot see whether your transmitter is on. So press Back&nbsp;up yourself, with the transmitter off, whenever you are happy with the settings.</p>
-<p><b>While a backup runs, leave it alone.</b> If you open another Rotorflight page meanwhile, the backup gives way: the flight controller goes back to its own bank, the page opens, and nothing is kept of the unfinished backup. Press Back&nbsp;up again when you have finished there.</p>
+<p><b>If you open another Rotorflight page while a backup runs,</b> the backup makes way: the flight controller goes back to its own bank and the page opens. The backup goes on by itself when you have been quiet for ten seconds &mdash; unless you changed something: then it stops and says so, and you press Back&nbsp;up again.</p>
 <p><b>What the automatic copy is good for.</b> It holds the settings as they were <b>when you connected, before anything you changed in this session</b> &mdash; so it undoes an afternoon&rsquo;s experimenting. It is not an archive: the next time you connect it is taken again, and from then on it holds your changes too. If a change restarts the receiver (protocol, name, WiFi) the app reconnects and the copy is refreshed there and then, so that undo is gone. Anything you want to keep beyond today belongs in your own Back&nbsp;up. Always back up a known-good setup before experimenting.</p>
 </template>
 </body>

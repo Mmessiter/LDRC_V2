@@ -66,7 +66,12 @@ class Rxv2Ble(private val context: Context) {
     var onStreamFrame: ((String) -> Unit)? = null
 
     var state: State = State.Idle
-        private set(v) { field = v; ui.post { onState?.invoke(v) } }
+        private set(v) { if (field is State.Ready && v !is State.Ready) broken.incrementAndGet(); field = v; ui.post { onState?.invoke(v) } }
+    /** How often the link has been lost or given up. Behind a break the board
+     *  may have restarted, or it is ANOTHER MODEL: what a backup, a restore or
+     *  offline edits began before it is never sent on. */
+    private val broken = java.util.concurrent.atomic.AtomicInteger(0)
+    val breaks: Int get() = broken.get()
     private val found = LinkedHashMap<String, Discovered>()
 
     // The whole BLE pipeline runs on its OWN thread, NOT the main/UI thread.
@@ -369,8 +374,9 @@ class Rxv2Ble(private val context: Context) {
     }
 
     // ── Public request API ──────────────────────────────────────────
+    /** conn >= 0: only on the connection that began behind that many breaks. */
     fun request(method: String, path: String, headers: Map<String, String>,
-                body: ByteArray?, cb: (kotlin.Result<Response>) -> Unit) {
+                body: ByteArray?, conn: Int = -1, cb: (kotlin.Result<Response>) -> Unit) {
         val id = nextReqId.getAndUpdate { if (it >= 999_999) 1 else it + 1 }
         val sb = StringBuilder("$method $path\n")
         sb.append("X-Req: $id\n")
@@ -379,7 +385,7 @@ class Rxv2Ble(private val context: Context) {
         val head = sb.toString().toByteArray(Charsets.UTF_8)
         val payload = if (body != null) head + body else head
         bg.post {
-            if (state !is State.Ready) {
+            if (state !is State.Ready || (conn >= 0 && conn != breaks)) {
                 // Fail fast (notably while quietly reconnecting after a
                 // firmware-install reboot) so page polls keep their cadence.
                 cb(kotlin.Result.failure(Exception("Not connected")))

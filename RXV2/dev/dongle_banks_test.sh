@@ -16,7 +16,10 @@ has MspFc.h 'phonePid.heard(banks.fcPid, millis()); phoneRate.heard(banks.fcRate
 has WebPages.h 'const bool ownPid = dongleEnabled && phonePid.holds(banks.fcPid), ownRate = dongleEnabled && phoneRate.holds(banks.fcRate);' "the pages are not told a bank the phone itself chose - on a dongle only"
 has WebPages.h 'if (dongleEnabled && fn == MSP_STATUS && bleActive && !walk && oldAppWalk.sayNo(millis())) {' "the 'no' to an old app's walk: a dongle, Bluetooth, MSP 101, not marked - nothing else"
 has WebPages.h 'if (dongleEnabled && bleActive) oldAppWalk.listAsked((uint32_t)(millis() - bleConnectedAtMs), millis());' "... armed by the list of flights, over Bluetooth, on a dongle"
-has WebPages.h 'bankBeforeClientRequest(fn, reqBuf, reqLen, walk);' "the walk's mark reaches the bank code"
+has WebPages.h 'const bool walk = server.hasArg("walk");' "a walk is what the app has marked, and nothing else"
+has WebPages.h 'if (!bankBeforeClientRequest(fn, reqBuf, reqLen, walk)) {' "the walk's mark reaches the bank code, and its no is heard"
+has WebPages.h 'j += (banks.fcPid  == 0xFF || ownPid  ? -1 : (int)banks.fcPid);' "banks.json: the PID bank, unless the phone itself chose it"
+has WebPages.h 'j += (banks.fcRate == 0xFF || ownRate ? -1 : (int)banks.fcRate);' "banks.json: the rates bank, unless the phone itself chose it"
 [[ $(grep -c '/api/flights.json' "$HERE/../data/flight.html") -ge 1 && $(grep -l '/api/flights.json' "$HERE"/../data/*.html "$HERE"/../data/*.js | wc -l | tr -d ' ') == 1 ]] && echo "PASS data: only the flight page (hidden on a dongle) asks for the list of flights" || { echo "FAIL data: another page asks for the list of flights - it would be taken for the old app's backup"; bad=1; }
 [[ $bad -eq 0 ]] || { echo; echo "FAILED"; exit 1; }
 echo; echo "ALL PASS"

@@ -165,4 +165,5 @@ extension WebScreen.Coordinator: WKUIDelegate {
 extension Notification.Name {
     /// A page asked to leave ("Load another model"): closes the demo or recording cover.
     static let rxv2LeaveWeb = Notification.Name("rxv2.leaveWeb")
+    static let rxv2CheckBank = Notification.Name("rxv2.checkBank")   // a backup could not put the flight controller back on its bank
 }

@@ -38,9 +38,15 @@ final class BleLink: NSObject, ObservableObject {
         case reconnecting(String)
     }
 
-    @Published var state: State = .idle
+    @Published var state: State = .idle {
+        didSet { if case .ready = oldValue, !isReady { breaks += 1 } }
+    }
     /// A receiver or dongle is connected and answers (main thread).
     var isReady: Bool { if case .ready = state { return true }; return false }
+    /// How often the link has been lost or given up. Behind a break the board
+    /// may have restarted, or it is ANOTHER MODEL: what a backup, a restore or
+    /// offline edits began before it is never sent on (main thread).
+    private(set) var breaks = 0
     @Published var found: [Discovered] = []
 
     /// Out-of-band "S|us0,..,us15|age" channel frames pushed by the receiver

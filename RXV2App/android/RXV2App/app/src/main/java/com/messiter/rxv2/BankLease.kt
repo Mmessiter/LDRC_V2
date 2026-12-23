@@ -26,17 +26,24 @@ package com.messiter.rxv2
 object BankLease {
     private val lock = Any()
     private var taken = false
+    /** Who has them ("backup", "restore", "edits"; "" = nobody): a page that waits says so. */
+    @Volatile var holder = ""; private set
     private var giving = false                       // giveBack is handing on: nobody new slips in front of those who waited
     private val waiting = ArrayDeque<() -> Unit>()
 
     /** When a page last asked anything about the banks (ms; 0 = not yet). */
     private var lastPageMs = 0L
 
-    /** A page has changed a setting since this connection began. The automatic
-     *  copy holds the settings as they were BEFORE the session's changes: it
-     *  can no longer be taken, and the one from the last connection stays. */
-    private var wrote = false
-    val pageWrote: Boolean get() = synchronized(lock) { wrote }
+    /** How many settings have been changed since this connection began, by a
+     *  page or by the app itself (a restore, offline edits). The automatic copy
+     *  holds the settings as they were BEFORE the session's changes: after the
+     *  first it can no longer be taken, and the one from the last connection
+     *  stays. A backup the pilot asked for ends when something is changed
+     *  under it. */
+    private var changes = 0
+    val writes: Int get() = synchronized(lock) { changes }
+    /** The app itself changes something. */
+    fun appWrites() = synchronized(lock) { changes++; Unit }
 
     val isTaken: Boolean get() = synchronized(lock) { taken }
 
@@ -44,7 +51,19 @@ object BankLease {
     val wanted: Boolean get() = synchronized(lock) { waiting.isNotEmpty() }
 
     /** A new connection: nothing has been changed in it yet. */
-    fun connected() = synchronized(lock) { wrote = false }
+    fun connected() = synchronized(lock) { changes = 0 }
+
+    /** Which requests must not meet a walk through the banks: all that ask or
+     *  say anything about the flight controller's settings, and every change
+     *  (some restart the flight controller or the receiver: with the walk's bank
+     *  as the boot bank, or with nobody left to put it back). */
+    fun concerns(path: String, method: String): Boolean =
+        path == "/api/msp" || path == "/api/banks.json" || path.startsWith("/api/cli") ||
+        (method.uppercase() != "GET" && path != "/api/time")
+    /** ... and which of them change a setting (a bank select, 210, does not; nor do the reads whose index rides in data=). */
+    fun changes(path: String, fn: Int, hasData: Boolean, indexedReads: Set<Int>): Boolean =
+        path.startsWith("/api/cli") || path.startsWith("/api/fc/telemetry") ||
+        (path == "/api/msp" && hasData && fn != 210 && fn !in indexedReads)
 
     /** The pages (and the app's own writes) have asked nothing about the banks for ten seconds. */
     fun quiet(now: Long): Boolean = synchronized(lock) { now - lastPageMs > 10_000 }
@@ -53,40 +72,100 @@ object BankLease {
     fun stamp(now: Long) = synchronized(lock) { lastPageMs = now }
 
     /** Take the banks now, if they are free. */
-    fun take(): Boolean = synchronized(lock) { if (taken || giving) false else { taken = true; true } }
+    fun take(who: String): Boolean = synchronized(lock) { if (taken || giving) false else { taken = true; holder = who; true } }
 
     /** The backup's way in, the look at the pages and the step in one: only
-     *  after ten quiet seconds. ownWord = the pilot tapped "Back up"; without
-     *  it nothing is taken once a page has changed a setting. */
-    fun takeIfQuiet(now: Long, ownWord: Boolean): Boolean = synchronized(lock) {
-        if ((wrote && !ownWord) || now - lastPageMs <= 10_000) false else take()
+     *  after ten quiet seconds. */
+    fun takeIfQuiet(now: Long, who: String): Boolean = synchronized(lock) {
+        if (now - lastPageMs <= 10_000) false else take(who)
     }
 
     /** Take the banks as soon as they are free, then go on. */
-    fun takeWhenFree(go: () -> Unit) {
-        val now = synchronized(lock) { if (take()) true else { waiting.addLast { synchronized(lock) { taken = true }; go() }; false } }
+    fun takeWhenFree(who: String, go: () -> Unit) {
+        val now = synchronized(lock) { if (take(who)) true else { waiting.addLast { synchronized(lock) { taken = true; holder = who }; go() }; false } }
         if (now) go()
     }
 
-    /** A page asks something about the banks (/api/msp, /api/banks.json).
-     *  false = they are free: send it. true = they are away: `go` runs when
-     *  they are back. fn / write: which MSP call, and whether it changes a
-     *  setting (a bank select, 210, does not). */
+    /** A page's request that concerns the banks (above). false = they are free:
+     *  send it. true = they are away: `go` runs when they are back.
+     *  write = it changes a setting. */
     fun pageWaits(now: Long, write: Boolean, go: () -> Unit): Boolean = synchronized(lock) {
         lastPageMs = now
-        if (write) wrote = true
+        if (write) changes++
         if (!taken && !giving) false else { waiting.addLast(go); true }
     }
 
     /** The flight controller is on its own banks again. Those who waited go
      *  on in their order; if one of them takes the banks, the rest wait on. */
     fun giveBack() {
-        synchronized(lock) { taken = false; giving = true }
+        synchronized(lock) { taken = false; holder = ""; giving = true }
         while (true) {
             val next = synchronized(lock) {
                 if (taken || waiting.isEmpty()) { giving = false; null } else waiting.removeFirst()
             } ?: return
             next()
         }
+    }
+}
+
+/** WHERE the banks are while the app itself walks them, and where they BELONG.
+ *  Every step of a backup and of a restore goes through here. (iPhone: BankWalk
+ *  in BankLease.swift, the same.) */
+class BankWalk private constructor(
+    private val ask: () -> Pair<Int, Int>?,      // MSP 101: where the flight controller is (PID bank, rates bank)
+    private val choose: (Int) -> Boolean,        // MSP 210: true = answered
+    now: Pair<Int, Int>) {
+    private var cur = now                        // where this walk has put it
+    private var seen = now                       // where it last said it was
+    private var surePid = true; private var sureRate = true   // the last choice was answered
+    var home = now; private set                  // where it belongs: where it was - or where the model's own switch has moved it since
+
+    companion object {
+        /** null = the flight controller does not say where it is: not one step without knowing the way back. */
+        fun begin(ask: () -> Pair<Int, Int>?, choose: (Int) -> Boolean): BankWalk? =
+            (ask() ?: ask())?.let { BankWalk(ask, choose, it) }
+        /** What the pilot must know when goHome() did not succeed. */
+        const val WARNING = "Before you fly, move your bank switch once, or switch the model off and on"
+    }
+
+    /** Choose a bank. Nothing is sent when the flight controller is on it
+     *  already: every choice makes it write its flash, a brief twitch of the
+     *  swash. false = no answer: nobody knows where it is. */
+    fun goPid(b: Int): Boolean {
+        if (cur.first == b && surePid) return true
+        cur = Pair(b, cur.second); surePid = choose(b)
+        return surePid
+    }
+    fun goRate(b: Int): Boolean {
+        if (cur.second == b && sureRate) return true
+        cur = Pair(cur.first, b); sureRate = choose(0x80 or b)
+        return sureRate
+    }
+
+    /** Where is it now? Neither where this walk put it nor where it was before
+     *  that: the model's own switch has moved it (a dongle cannot see that
+     *  transmitter) - there is where it belongs from now on. */
+    fun look(): Pair<Int, Int>? {
+        val now = ask() ?: ask() ?: return null
+        if (now.first != cur.first && now.first != seen.first) home = Pair(now.first, home.second)
+        if (now.second != cur.second && now.second != seen.second) home = Pair(home.first, now.second)
+        cur = now; seen = now; surePid = true; sureRate = true
+        return now
+    }
+
+    /** Back where it belongs - always, and LOOKED at. settleMs: the transmitter
+     *  has just come on. Rotorflight applies its bank switch only when it MOVES:
+     *  with the switch where it was, the flight controller would stay on the
+     *  walk's bank, into the air. So the switch may speak first, then the banks
+     *  are put back all the same. false = it could not be done, or not be seen. */
+    fun goHome(settleMs: Long = 0): Boolean {
+        if (settleMs > 0) Thread.sleep(settleMs)
+        for (turn in 1..3) {
+            val now = look() ?: return false
+            if (now == home) return true
+            if (now.first != home.first) goPid(home.first)
+            if (now.second != home.second) goRate(home.second)
+        }
+        return look() == home
     }
 }

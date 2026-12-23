@@ -262,7 +262,7 @@ final class SessionCache {
     // saved the old model's file with it inside.
     private var awaitingIdentity = false
     private var held: [(pathAndQuery: String, path: String, type: String, body: Data)] = []
-    func connectionStarted() { awaitingIdentity = true; held.removeAll(); SessionPrefetcher.pageWrote = false }
+    func connectionStarted() { awaitingIdentity = true; held.removeAll(); SessionPrefetcher.writes = 0 }
 
     static func stateName(_ body: Data) -> String? {
         guard let obj = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
@@ -271,7 +271,27 @@ final class SessionCache {
         return name
     }
 
+    /// "RXV2-0.9.931-look-help" against [0, 9, 932].
+    static func version(_ v: String, isAtLeast want: [Int]) -> Bool {
+        guard let r = v.range(of: #"\d+\.\d+\.\d+"#, options: .regularExpression) else { return false }
+        let have = v[r].split(separator: ".").compactMap { Int($0) }
+        for (h, w) in zip(have, want) where h != w { return h > w }
+        return true
+    }
+
+    /// A page that follows the model's bank switch reads without choosing a
+    /// bank: what it reads next belongs to the bank it was just told
+    /// (banks.json). It was filed under the last bank a page had CHOSEN - an
+    /// offline edit then carried one bank's numbers into another (23 Dec 2026).
+    /// Only while a switch is in command (tx) and the bank is known.
+    private func noteBanks(_ body: Data) {
+        guard let b = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], b["tx"] as? Bool == true else { return }
+        if let p = (b["fc_pid"] as? NSNumber)?.intValue, p >= 0 { pidBank = p }
+        if let r = (b["fc_rate"] as? NSNumber)?.intValue, r >= 0 { rateBank = r }
+    }
+
     func record(pathAndQuery: String, path: String, type: String, body: Data) {
+        if path == "/api/banks.json" { noteBanks(body) }
         if path == "/api/state.json", let name = Self.stateName(body) {
             if name != modelName {
                 // Different receiver: park the old model's recording in its
@@ -1035,6 +1055,8 @@ final class RestoreRunner {
         let items = SessionCache.shared.restoreItems(mine: useMine)
         total = items.count + 1   // + EEPROM save
 
+        let breaks = link.breaks   // this connection: nothing of this restore is ever sent on another one (it went on into the NEXT MODEL, 23 Dec 2026)
+        var lost = false
         // &walk=1: the app's own walk through the banks (receiver 0.9.932: a
         // dongle puts the banks back if it is cut short; older ones ignore it).
         func req(_ p: String) -> (ok: Bool, body: String) {
@@ -1042,6 +1064,7 @@ final class RestoreRunner {
             var ok = false, body = ""
             let path = p.hasPrefix("/api/msp?") ? p + "&walk=1" : p
             DispatchQueue.main.async {
+                guard link.isReady, link.breaks == breaks else { lost = true; sem.signal(); return }
                 SessionPrefetcher.lastPageMspMs = Date().timeIntervalSince1970 * 1000   // (the next backup waits a moment behind it)
                 link.request(method: "GET", path: path, headers: [:], body: nil) { result in
                     if case .success(let resp) = result, resp.code == 0 || resp.code == 200 {
@@ -1069,7 +1092,7 @@ final class RestoreRunner {
             // The banks for itself (BankLease): a backup that is walking them
             // gives them back first, and the pages wait until this has ended.
             let mine = DispatchSemaphore(value: 0)
-            DispatchQueue.main.async { BankLease.takeWhenFree { mine.signal() } }
+            DispatchQueue.main.async { BankLease.takeWhenFree("restore") { mine.signal() } }
             mine.wait()
             defer { DispatchQueue.main.async { BankLease.giveBack() } }
             // Note the FC's own banks first — the walk ends on bank 3, and
@@ -1077,19 +1100,22 @@ final class RestoreRunner {
             // (Malcolm's re-test: everything identical except 'profile 3').
             // Unreadable → nothing is written: without them we could neither
             // put the FC back nor tell which bank a write landed in.
-            guard let orig = fcBanks() else {
+            guard let banks = BankWalk(ask: fcBanks, choose: { b in req("/api/msp?fn=210&data=" + String(format: "%02X", b)).ok }) else {
                 error = "could not read the flight controller's bank (MSP 101) — nothing was written"
                 done = total; phase = "done"; running = false
                 return
             }
             var wroteGov = false, wroteMotor = false, wroteAny = false
-            var curPid = orig.pid, curRate = orig.rate
-            var stopped = false
+            var stopped = false, txCame = false
             // The modes' second image (238), read once and again after any
             // mode write; nil = not read yet.
             var extraImages: [Int: String] = [:]
             for it0 in items {
                 var it = it0
+                if lost && !stopped {
+                    stopped = true
+                    error = "the link was lost — connect again and run the restore again"
+                }
                 if stopped { failures += 1; failedLabels.append(it.label); done += 1; continue }
                 // TWO attempts — a single radio hiccup among ~50 sequential
                 // MSP ops must not fail the parachute (Malcolm 2026-08-06:
@@ -1098,16 +1124,9 @@ final class RestoreRunner {
                 for attempt in 1...2 {
                     var ok = true
                     already = false
-                    // Skip selects that are already true — each one stalls
-                    // the FC on a flash write (the swash twitch).
-                    if let b = it.selectByte {
-                        let isRate = (b & 0x80) != 0
-                        let target = b & 0x7f
-                        if (isRate ? curRate : curPid) != target {
-                            ok = req("/api/msp?fn=210&data=" + String(format: "%02X", b)).ok
-                            if ok { if isRate { curRate = target } else { curPid = target } }
-                        }
-                    }
+                    // (A bank it is on already is not chosen again — each choice
+                    // stalls the FC on a flash write, the swash twitch: BankWalk.)
+                    if let b = it.selectByte { ok = (b & 0x80) != 0 ? banks.go(rate: b & 0x7f) : banks.go(pid: b) }
                     // Read first: an item the FC already holds is not
                     // written again (a restore of an unchanged setup is
                     // then reads only — no flash stalls, no needless
@@ -1131,6 +1150,7 @@ final class RestoreRunner {
                         if it.writeFn == 0 {
                             ok = false                       // verify-only item that does not match
                         } else {
+                            if !wroteAny { DispatchQueue.main.sync { SessionPrefetcher.writes += 1 } }   // (no automatic copy with this in it)
                             wroteAny = true
                             ok = req("/api/msp?fn=\(it.writeFn)&data=\(it.hex)").ok
                             // Verify: read back, compare (reply may be longer — prefix).
@@ -1148,16 +1168,13 @@ final class RestoreRunner {
                     // its own switch position — the write (and its read-back!)
                     // would then land in that bank and "verify" perfectly.
                     if ok, let b = it.selectByte {
-                        let isRate = (b & 0x80) != 0
-                        if let now = fcBanks() {
-                            curPid = now.pid; curRate = now.rate
-                            if (isRate ? now.rate : now.pid) != (b & 0x7f) { ok = false }
-                        } else { ok = false }
-                        if !ok && txLive() {
-                            error = "the transmitter came on — restore stopped (switch it off and run the restore again)"
-                            stopped = true
-                        }
+                        if let now = banks.look() { ok = ((b & 0x80) != 0 ? now.rate : now.pid) == (b & 0x7f) } else { ok = false }
                     }
+                    if !ok, it.selectByte != nil, txLive() {
+                        error = "the transmitter came on — restore stopped (switch it off and run the restore again)"
+                        stopped = true; txCame = true
+                    }
+                    if lost { break }
                     if ok { itemOk = true; break }
                     if stopped || attempt == 2 { break }
                     Thread.sleep(forTimeInterval: 0.6)
@@ -1173,17 +1190,16 @@ final class RestoreRunner {
                 }
                 done += 1
             }
-            // Put the FC back on its own banks BEFORE the EEPROM save — unless
-            // a live transmitter now owns the bank switch.
-            if !stopped {
-                if curPid != orig.pid { _ = req("/api/msp?fn=210&data=" + String(format: "%02X", orig.pid)) }
-                if curRate != orig.rate { _ = req("/api/msp?fn=210&data=" + String(format: "%02X", 0x80 | orig.rate)) }
-            }
+            // Put the FC back on its own banks BEFORE the EEPROM save.
+            let isHome = banks.goHome(settle: txCame ? 1.5 : 0)
             // Save to EEPROM — verified: an unsaved restore evaporates at the
             // next power-up while the page said "restored". Nothing written
             // (the FC already held it all) → nothing to save, no flash stall.
+            // (The link gone: nothing is saved - switching the model off and on
+            // gives back what it had.)
+            if lost && error.isEmpty { error = "the link was lost — connect again and run the restore again" }
             var saved = true
-            if wroteAny {
+            if wroteAny && lost { saved = false } else if wroteAny {
                 saved = req("/api/msp?fn=250").ok
                 if !saved { Thread.sleep(forTimeInterval: 0.6); saved = req("/api/msp?fn=250").ok }
                 if !saved { failures += 1; failedLabels.append("save to flight controller memory (EEPROM) — run the restore again") }
@@ -1192,6 +1208,7 @@ final class RestoreRunner {
             // FC restart — reboot only after a CONFIRMED save (an unsaved
             // reboot would throw the whole restore away).
             if (wroteGov || wroteMotor) && saved { _ = req("/api/msp?fn=68") }
+            if !isHome { error += (error.isEmpty ? "" : ". ") + BankWalk.warning }
             done += 1
             phase = "done"
             running = false
@@ -1215,17 +1232,29 @@ final class SessionPrefetcher {
     // request, and from then on a page's request WAITS, not sent, while the
     // walk gives the banks back (BankLease.swift).
     static var lastPageMspMs: Double = 0
-    /// A page has changed a setting since this connection began. The automatic
-    /// copy holds the settings as they were BEFORE the session's changes: it
-    /// can no longer be taken, and the one from the last connection stays.
-    static var pageWrote = false
-    /// A page's request about the flight controller's settings (main thread).
+    /// How many settings have been changed since this connection began, by a
+    /// page or by the app itself (a restore, offline edits). The automatic
+    /// copy holds the settings as they were BEFORE the session's changes:
+    /// after the first it can no longer be taken, and the one from the last
+    /// connection stays. A backup the pilot asked for ends when something is
+    /// changed under it.
+    static var writes = 0
+    /// Which requests must not meet a walk through the banks: all that ask or
+    /// say anything about the flight controller's settings, and every change
+    /// (some restart the flight controller or the receiver: with the walk's
+    /// bank as the boot bank, or with nobody left to put it back).
+    static func aboutTheBanks(path: String, method: String) -> Bool {
+        path == "/api/msp" || path == "/api/banks.json" || path.hasPrefix("/api/cli")
+            || (method != "GET" && path != "/api/time")
+    }
+    /// Such a request of a page's (main thread).
     static func pageAsked(path: String, query: String?) {
         lastPageMspMs = Date().timeIntervalSince1970 * 1000
+        if path.hasPrefix("/api/cli") || path.hasPrefix("/api/fc/telemetry") { writes += 1; return }
         guard path == "/api/msp", let q = query, q.contains("data="),
               let fn = q.split(separator: "&").first(where: { $0.hasPrefix("fn=") }).flatMap({ Int($0.dropFirst(3)) }),
               fn != 210, !SessionCache.indexedReadFns.contains(fn) else { return }
-        pageWrote = true
+        writes += 1
     }
     private static func pageMspQuiet() -> Bool {
         Date().timeIntervalSince1970 * 1000 - lastPageMspMs > 10_000
@@ -1243,7 +1272,7 @@ final class SessionPrefetcher {
     static var error = ""
     static var progressJSON: Data {
         let err = error.replacingOccurrences(of: "\"", with: "'")
-        return Data("{\"phase\":\"\(phase)\",\"done\":\(done),\"total\":\(total),\"ok\":\(ok),\"retries\":\(retries),\"error\":\"\(err)\"}".utf8)
+        return Data("{\"phase\":\"\(phase)\",\"done\":\(done),\"total\":\(total),\"ok\":\(ok),\"retries\":\(retries),\"error\":\"\(err)\",\"warn\":\"\(warn)\"}".utf8)
     }
 
     /// explicit = the pilot pressed "Back up" (or imported a file): the
@@ -1256,6 +1285,13 @@ final class SessionPrefetcher {
     /// screen still says it was automatic"). The sweep in flight adopts the
     /// intent; one that lands too late is honoured when the sweep ends.
     static var pendingExplicit = false
+    /// A new connection came while a sweep of the last one was still on its
+    /// way out: it gets its own.
+    private static var again = false
+
+    /// The flight controller could not be put back on its bank: said on the
+    /// page, and by the app itself (the automatic copy has no page).
+    static var warn = ""
 
     static func run(link: BleLink, fast: Bool = false, explicit: Bool = false) {
         // Never beside an update (0.9.834, Malcolm 2026-09-24): a Bluetooth
@@ -1273,14 +1309,16 @@ final class SessionPrefetcher {
         // the first attempt short (Malcolm 2026-08-04: "could not view this
         // morning's data"); recording is idempotent, so repeats are free.
         if explicit { pendingExplicit = true }
-        guard !running else { return }
+        guard !running else { if !explicit { again = true }; return }
         running = true
-        phase = "running"; done = 0; total = 4; ok = false; error = ""; retries = 0   // state, flights, events x2
+        phase = "running"; done = 0; total = 4; ok = false; error = ""; warn = ""; retries = 0   // state, flights, events x2
         let pace = fast ? 0.15 : 0.4
+        let breaks = link.breaks   // this connection: nothing of this run is ever sent on another one
         var failures = 0      // MSP reads that never answered (after one retry)
         var straightFails = 0 // ...in a row: five means the link is gone, not a hiccup
         var tooFar = false    // (Malcolm 2026-09-10: "it tried and tried" out of range)
         var updating = false  // an install started mid-sweep (0.9.834): stop, and freeze nothing
+        var lost = false      // the link broke: the board, the flight controller or the MODEL may be another one
         var walking = false   // this run has the flight controller's banks (BankLease)
 
         // Blocking GET on this background thread; tees into the recording
@@ -1295,6 +1333,7 @@ final class SessionPrefetcher {
             var body: Data?
             var code = 0, type = ""
             DispatchQueue.main.async {
+                guard link.isReady, link.breaks == breaks else { lost = true; code = -1; sem.signal(); return }
                 link.request(method: "GET", path: p, headers: [:], body: nil) { result in
                     switch result {
                     case .success(let resp):
@@ -1312,6 +1351,7 @@ final class SessionPrefetcher {
                         }
                     case .failure:
                         code = -1          // transport trouble, not the receiver's verdict
+                        if link.breaks != breaks { lost = true }
                     }
                     sem.signal()
                 }
@@ -1322,10 +1362,10 @@ final class SessionPrefetcher {
             // (Malcolm 2026-09-07: "97/90 is beyond 100%").
             // The pace leaves the link to the pages - no pause while one of
             // them waits for the banks.
-            if !(walking && DispatchQueue.main.sync(execute: { BankLease.wanted })) { Thread.sleep(forTimeInterval: pace) }
+            if !lost && !(walking && DispatchQueue.main.sync(execute: { BankLease.wanted })) { Thread.sleep(forTimeInterval: pace) }
             return (code, body, type)
         }
-        func req(_ p: String) -> Data? { ask(p).body }
+        func req(_ p: String) -> Data? { lost ? nil : ask(p).body }
         // A Rotorflight read the backup depends on: one retry, then it
         // counts as a failure — a missing answer must never let a stale
         // value from an earlier session pass as today's backup. An
@@ -1336,10 +1376,11 @@ final class SessionPrefetcher {
             defer { done += 1 }                  // one planned item, however many tries
             if BleOta.busy { updating = true }   // an install started: leave the FC alone
             while DispatchQueue.main.sync(execute: { BankLease.taken }) { Thread.sleep(forTimeInterval: 1) }   // a restore is writing: what it has not written yet is no backup
-            if tooFar || updating { return }     // the link is gone: skip the rest, finish fast
+            if tooFar || updating || lost { return }     // the link is gone: skip the rest, finish fast
             let first = ask(p)
             if first.body != nil { straightFails = 0; return }
             if optional && first.code == 502 { SessionCache.shared.forget(pathAndQuery: p); return }
+            if lost { return }
             Thread.sleep(forTimeInterval: 0.5)
             let second = ask(p)
             if second.body != nil { straightFails = 0; retries += 1; return }
@@ -1349,8 +1390,8 @@ final class SessionPrefetcher {
             if straightFails >= 5 { tooFar = true }
         }
         // MSP_STATUS: the FC's banks now (bytes 23/25), and how many it has.
-        func status() -> String? { ask("/api/msp?fn=101&walk=1").body.flatMap { String(data: $0, encoding: .utf8) } }
-        func fcBanks() -> (pid: Int, rate: Int)? { status().flatMap { SessionCache.fcBanks(statusHex: $0) } }
+        func status() -> String? { lost ? nil : ask("/api/msp?fn=101&walk=1").body.flatMap { String(data: $0, encoding: .utf8) } }
+        func fcBanks() -> (pid: Int, rate: Int)? { (status() ?? status()).flatMap { SessionCache.fcBanks(statusHex: $0) } }
         // The pilot's own "Back up": this run, or a tap that came while it was on its way.
         func asked() -> Bool { explicit || DispatchQueue.main.sync { pendingExplicit } }
 
@@ -1362,13 +1403,21 @@ final class SessionPrefetcher {
             }
             // last_pkt_ms is an AGE in ms (-1 = no TX heard yet), not a
             // timestamp — the sweep must NEVER run when this is small.
-            func txOn(_ st: [String: Any]?) -> Bool {
-                guard let last = ((st?["rf"] as? [String: Any])?["last_pkt_ms"] as? NSNumber)?.int64Value else { return false }
+            func txOn(_ st: [String: Any]) -> Bool {
+                guard let last = ((st["rf"] as? [String: Any])?["last_pkt_ms"] as? NSNumber)?.int64Value else { return false }
                 return last >= 0 && last < 3000
             }
-            let first = state()
-            let txLive = txOn(first)
+            // Asked up to three times: without an answer nobody knows whether
+            // the transmitter is on, nor whether this is a dongle - then
+            // nothing is walked (23 Dec 2026: no answer counted as "a
+            // receiver, its transmitter off").
+            let first = state() ?? state() ?? state()
+            let txLive = first.map(txOn) ?? false
             let dongle = first?["dongle"] as? Bool ?? false
+            // A board that puts the banks back by itself when a walk is cut
+            // short: every receiver (its transmitter is off then), a dongle
+            // from 0.9.932 on.
+            let putsBack = !dongle || SessionCache.version((first?["info"] as? [String: Any])?["fw_version"] as? String ?? "", isAtLeast: [0, 9, 932])
             done += 1
             // The newest saved flight's identity (saved_at-count-dur), to spot
             // a flight saved while this sweep runs.
@@ -1379,7 +1428,7 @@ final class SessionPrefetcher {
             }
             // (Not on a dongle: it has no flights - and from 0.9.932 on it
             // takes this question for an older app's automatic backup.)
-            let firstList = dongle ? nil : req("/api/flights.json")
+            let firstList = dongle || first == nil ? nil : req("/api/flights.json")
             if let fl = firstList,
                let arr = (try? JSONSerialization.jsonObject(with: fl)) as? [[String: Any]] {
                 for f in arr {
@@ -1407,141 +1456,129 @@ final class SessionPrefetcher {
             // A foolish-user guard (Malcolm 2026-08-04): if the transmitter
             // comes ON mid-sweep, stop switching banks IMMEDIATELY and put
             // the FC back on its own banks — never fly on a sweep leftover.
-            func txAppeared() -> Bool { txOn(state()) }
+            // (A dongle cannot see the transmitter: it is not asked there.)
+            var trouble = ""      // why the walk could not go on ("" = it can)
+            var txCame = false
+            let noAnswer = "the flight controller gave no answer — is it powered and connected, and are you close enough?"
+            func txOff() -> Bool {
+                if dongle { return true }
+                guard let st = state() ?? state() else { if trouble.isEmpty { trouble = noAnswer }; return false }
+                if txOn(st) { trouble = "the transmitter came on — switch it off and back up again"; txCame = true; return false }
+                return true
+            }
+
+            // Something was changed since the reads began (or, for the
+            // automatic copy, since the connection did).
+            var writes0 = 0
+            func changed() -> Bool {
+                let mine = asked()
+                return DispatchQueue.main.sync { writes != writes0 || (!mine && writes != 0) }
+            }
+            func changedWords() -> String {
+                asked() ? "a setting was changed while it ran — back up again"
+                        : "a setting was changed first — the automatic copy from the last connection stays"
+            }
 
             // THE BANKS ARE TAKEN IN ONE STEP with the look at the pages, on
             // the main thread, where every page request passes: nothing can
             // slip in between. A page that is open and follows the bank
             // switch asks every few seconds - it is "at work" too.
+            // The automatic copy has ten minutes for a quiet moment, the
+            // pilot's own backup two (he is waiting for it).
+            let began = Date()
+            func patience(_ waited: Int) -> Bool { asked() ? waited < 120 : Date().timeIntervalSince(began) < 600 }
             func takeTheBanks() -> Bool {
-                let patience = 600                     // the automatic copy waits for a quiet moment
-                for waited in 0...patience {
-                    let mine = asked()
-                    let got: Bool? = DispatchQueue.main.sync {
-                        if !link.isReady { return nil }
-                        if pageWrote && !mine { return nil }
-                        return pageMspQuiet() && BankLease.take()
-                    }
-                    guard let got else {
-                        if DispatchQueue.main.sync(execute: { pageWrote }) && !mine {
-                            error = "a setting was changed first — the automatic copy from the last connection stays"
-                        }
-                        return false
-                    }
-                    if got { return true }
+                var waited = 0
+                while true {
+                    if changed() { error = changedWords(); return false }
                     if BleOta.busy { updating = true; return false }
-                    if mine && waited >= 120 { break }
-                    Thread.sleep(forTimeInterval: 1)
+                    let got: Bool? = DispatchQueue.main.sync {
+                        guard link.isReady, link.breaks == breaks else { return nil }
+                        return pageMspQuiet() && BankLease.take("backup")
+                    }
+                    guard let got else { lost = true; return false }
+                    if got { return true }
+                    if !patience(waited) { error = "a Rotorflight page was in use — back up again when you have finished there"; return false }
+                    Thread.sleep(forTimeInterval: 1); waited += 1
                 }
-                error = "a Rotorflight page was in use — back up again when you have finished there"
-                return false
             }
 
             // THE WALK: every bank chosen, read, and believed only when the FC
             // says afterwards that it is STILL on it (a transmitter that came
             // on drags it onto its switch's bank: the reads would be another
             // bank's values under this one's name). It stops at once when a
-            // page waits for the banks. true = every bank was read.
-            func walk(nPid: Int, nRate: Int) -> Bool {
+            // page waits for the banks; what it has read stays good as long as
+            // nothing is changed, and it goes on from there when all is quiet.
+            var havePid = Set<Int>(), haveRate = Set<Int>()   // banks read and confirmed
+            var yielded = false, notHome = false
+            func walk(nPid: Int, nRate: Int) {
                 // Where the FC is NOW: a page may have chosen a bank since the start.
-                guard let orig = fcBanks() else {
-                    error = "could not read the flight controller's bank (MSP 101) — is it powered and connected, and are you close enough?"
-                    return false
-                }
-                var curPid = orig.pid, curRate = orig.rate
-                var seenPid = orig.pid, seenRate = orig.rate   // where the FC last said it was
-                var aborted = false, yielded = false
+                guard let banks = BankWalk(ask: fcBanks, choose: { b in
+                    ask("/api/msp?fn=210&data=" + String(format: "%02X", b) + "&walk=1", record: false).code == 200
+                }) else { trouble = noAnswer; return }
                 func stop() -> Bool {
+                    if BleOta.busy { updating = true }           // never switch a bank under an install
                     if !yielded && DispatchQueue.main.sync(execute: { BankLease.wanted }) { yielded = true }
-                    return tooFar || updating || aborted || yielded
-                }
-                func select(_ byte: Int) {
-                    if BleOta.busy { updating = true; return }   // never switch a bank under an install
-                    _ = ask("/api/msp?fn=210&data=" + String(format: "%02X", byte) + "&walk=1", record: false)
+                    return tooFar || updating || lost || yielded || !trouble.isEmpty
                 }
                 // One bank: its blocks read, the FC asked, then filed under it.
+                // Not on that bank afterwards (no answers for a while: the board
+                // has put it back; or the switch has moved): once more.
                 func bank(_ b: Int, rates: Bool, _ fns: [Int]) {
-                    if stop() { return }
-                    if txAppeared() { aborted = true; return }
-                    // Every bank select makes the FC write flash — a brief servo
-                    // stall (the swash twitch Malcolm noticed 2026-08-06). Skip
-                    // selects that are already true.
-                    if (rates ? curRate : curPid) != b {
-                        if rates { curRate = b } else { curPid = b }
-                        select(rates ? 0x80 | b : b)
-                    }
-                    var got: [(fn: Int, type: String, body: Data)] = []
-                    for fn in fns {
-                        defer { done += 1 }              // one planned item, however many tries
-                        for attempt in 1...2 {
-                            if stop() { break }
-                            if attempt == 2 { Thread.sleep(forTimeInterval: 0.5) }
-                            let r = ask("/api/msp?fn=\(fn)&walk=1", record: false)
-                            if let body = r.body {
-                                got.append((fn, r.type, body)); straightFails = 0
-                                if attempt == 2 { retries += 1 }
-                                break
-                            }
-                            if attempt == 2 {
-                                failures += 1; straightFails += 1
-                                if straightFails >= 5 { tooFar = true }
+                    var missing = 0
+                    for turn in 1...2 {
+                        if stop() || !txOff() { return }
+                        _ = rates ? banks.go(rate: b) : banks.go(pid: b)
+                        var got: [(fn: Int, type: String, body: Data)] = []
+                        missing = 0
+                        for fn in fns {
+                            for attempt in 1...2 {
+                                if stop() { return }
+                                if attempt == 2 { Thread.sleep(forTimeInterval: 0.5) }
+                                let r = ask("/api/msp?fn=\(fn)&walk=1", record: false)
+                                if let body = r.body {
+                                    got.append((fn, r.type, body)); straightFails = 0
+                                    if attempt == 2 { retries += 1 }
+                                    break
+                                }
+                                if attempt == 2 { missing += 1; straightFails += 1; if straightFails >= 5 { tooFar = true } }
                             }
                         }
+                        if stop() { return }
+                        guard let now = banks.look() else { trouble = noAnswer; return }
+                        if (rates ? now.rate : now.pid) == b && missing == 0 {
+                            DispatchQueue.main.sync {
+                                for g in got { SessionCache.shared.recordBanked(fn: g.fn, bank: b, type: g.type, body: g.body) }
+                            }
+                            if rates { haveRate.insert(b) } else { havePid.insert(b) }
+                            done += fns.count                       // planned items, however many tries
+                            return
+                        }
+                        if turn == 1 { retries += 1 }
                     }
-                    if stop() { return }
-                    guard let now = fcBanks(), (rates ? now.rate : now.pid) == b else { aborted = true; return }
-                    if rates { seenRate = b } else { seenPid = b }
-                    DispatchQueue.main.sync {
-                        for g in got { SessionCache.shared.recordBanked(fn: g.fn, bank: b, type: g.type, body: g.body) }
-                    }
+                    done += fns.count
+                    if missing > 0 { failures += missing; return }
+                    trouble = "the flight controller did not stay on bank \(b + 1) while it was read — leave the transmitter off and back up again"
                 }
-                for b in 0..<nPid  { bank(b, rates: false, [112, 94, 148, 146]) }   // 146 = Rescue (per bank)
-                for r in 0..<nRate { bank(r, rates: true, [111]) }
-                // Put the FC back exactly — always, and LOOK that it is — unless
-                // a live TX now owns the bank switch (our select would fight it).
-                // Where it belongs: where it was. But if it is neither where this
-                // walk put it nor where it last was, the model's own switch has
-                // moved it meanwhile (a dongle cannot see that transmitter): there.
-                var home = orig
-                if let now = fcBanks() {
-                    if now.pid != curPid { if now.pid != seenPid { home.pid = now.pid }; curPid = now.pid }
-                    if now.rate != curRate { if now.rate != seenRate { home.rate = now.rate }; curRate = now.rate }
-                }
-                if curPid != home.pid || curRate != home.rate {
-                    for _ in 1...3 {
-                        if !dongle && txAppeared() { break }
-                        if curPid != home.pid { select(home.pid) }
-                        if curRate != home.rate { select(0x80 | home.rate) }
-                        if let now = fcBanks(), now == home { break }
-                    }
-                }
-                if updating {
-                    error = "an update started — back up again once it has finished"
-                } else if tooFar {
-                    error = "too far from the receiver — the link kept dropping. Move within a metre and back up again"
-                } else if yielded {
-                    error = "it stopped because a Rotorflight page was opened — back up again when you have finished there"
-                } else if aborted {
-                    error = "the transmitter came on (or the flight controller changed bank) mid-backup — switch it off and back up again"
-                } else if failures > 0 {
-                    error = "\(failures) read\(failures == 1 ? "" : "s") got no answer — back up again"
-                }
-                return !(aborted || yielded || tooFar || updating) && failures == 0
+                for b in 0..<nPid where !havePid.contains(b) { bank(b, rates: false, [112, 94, 148, 146]) }   // 146 = Rescue (per bank)
+                for r in 0..<nRate where !haveRate.contains(r) { bank(r, rates: true, [111]) }
+                notHome = !banks.goHome(settle: txCame ? 1.5 : 0)
             }
 
             var sweepOK = false
-            // Yield to the user's tuning pages: wait (up to 2 min) for a
-            // 10 s gap in page MSP traffic before anything is read; if the
-            // user keeps reading, skip the MSP sweep entirely this run.
+            // Yield to the user's tuning pages: wait for a 10 s gap in page
+            // MSP traffic before anything is read.
             func quiet() -> Bool {
-                var waited = 0.0
+                var waited = 0
                 while !DispatchQueue.main.sync(execute: { pageMspQuiet() }) {
-                    if waited >= 120 { return false }
+                    if !patience(waited) || lost || BleOta.busy { return false }
                     Thread.sleep(forTimeInterval: 2); waited += 2
                 }
                 return true
             }
-            if txLive {
+            if first == nil {
+                error = lost ? "" : "no answer from the receiver or dongle — move closer and back up again"
+            } else if txLive {
                 error = "the transmitter is on — switch it off, then back up"
             } else if dongle && !asked() {
                 // NEVER BY ITSELF ON A DONGLE (23 Dec 2026). "Only with the
@@ -1551,7 +1588,8 @@ final class SessionPrefetcher {
                 error = "on a dongle nothing is backed up by itself — tap Back up"
             } else if !quiet() {
                 error = "a Rotorflight page was busy reading — back up again in a moment"
-            } else if let st = status(), SessionCache.fcBanks(statusHex: st) != nil {
+            } else if let st = status() ?? status(), SessionCache.fcBanks(statusHex: st) != nil {
+                writes0 = DispatchQueue.main.sync { writes }
                 // How many banks this flight controller HAS (0.9.742). It used
                 // to sweep four flat, so on a full-size board banks 5 and 6
                 // were never saved — and the progress bar still read 100 %.
@@ -1576,17 +1614,35 @@ final class SessionPrefetcher {
                 for i in 1...4 { mspRead(String(format: "/api/msp?fn=174&data=%02X", i)) }
                 // RPM filter notches, one read per axis (roll, pitch, yaw).
                 for a in 0...2 { mspRead(String(format: "/api/msp?fn=154&data=%02X", a), optional: true) }
-                if tooFar {
-                    error = "too far from the receiver — the link kept dropping. Move within a metre and back up again"
-                } else if !updating && takeTheBanks() {
+                // The banks: as often as a page makes it give way, on from
+                // where it was, while nothing is changed.
+                repeat {
+                    yielded = false
+                    guard !tooFar, !updating, !lost, takeTheBanks() else { break }
                     walking = true
-                    sweepOK = walk(nPid: nPid, nRate: nRate)
+                    walk(nPid: nPid, nRate: nRate)
                     walking = false
                     DispatchQueue.main.sync { BankLease.giveBack() }   // the FC is on its own banks: the pages go on
+                } while yielded && trouble.isEmpty && !notHome && !(havePid.count == nPid && haveRate.count == nRate)
+                sweepOK = havePid.count == nPid && haveRate.count == nRate && failures == 0 && !tooFar && !updating && !lost
+                if sweepOK && changed() { sweepOK = false; error = changedWords() }
+                if updating {
+                    error = "an update started — back up again once it has finished"
+                } else if tooFar {
+                    error = "too far from the receiver — the link kept dropping. Move within a metre and back up again"
+                } else if !trouble.isEmpty {
+                    error = trouble
+                } else if failures > 0 {
+                    error = "\(failures) read\(failures == 1 ? "" : "s") got no answer — back up again"
                 }
-                if updating { error = "an update started — back up again once it has finished" }
             } else {
-                error = "could not read the flight controller's bank (MSP 101) — is it powered and connected, and are you close enough?"
+                error = noAnswer
+            }
+            if lost { error = "the link was lost — back up again" }
+            // Not home, or nobody could look.
+            if notHome && !(lost && putsBack) {
+                warn = BankWalk.warning
+                DispatchQueue.main.async { NotificationCenter.default.post(name: .rxv2CheckBank, object: nil) }
             }
             // Full sweep completed → freeze the restore point (the rolling
             // cache keeps updating; this copy never follows the edits).
@@ -1597,12 +1653,12 @@ final class SessionPrefetcher {
                 let froze = DispatchQueue.main.sync { SessionCache.shared.snapshotRestorePoint(explicit: wanted) }
                 if wanted { DispatchQueue.main.sync { pendingExplicit = false } }
                 ok = froze || !wanted
-                if !ok { error = "the backup file could not be written on the phone" }
+                if !froze && wanted { error = "the backup file could not be written on the phone" }
             }
             // A flight saved WHILE this sweep ran is not in the list read at
             // the start (the list request is itself the receiver's cue to
             // finish a pending save): look once more and record the newest.
-            if !BleOta.busy && !dongle {
+            if !BleOta.busy && !dongle && first != nil {
                 let lastList = req("/api/flights.json")
                 if let newest = newestFlightId(lastList), newest != newestFlightId(firstList) {
                     _ = req("/api/flightlog.json?f=1")
@@ -1618,6 +1674,7 @@ final class SessionPrefetcher {
                 }
                 running = false
                 phase = "done"
+                if again { again = false; if link.isReady, link.breaks != breaks { run(link: link) } }
             }
         }
     }
