@@ -28,7 +28,7 @@ constexpr uint8_t MSP_PID = 112, MSP_SET_PID = 202, MSP_PID_PROFILE = 94, MSP_SE
 #include STATE_BLOCK
 #include RULES_BLOCK
 // ---- the pretend flight controller
-struct Fc { int armBehind101 = 0; bool armLater = false;   // armed just behind the n-th question where it is
+struct Fc { int armBehind101 = 0, swBehindSelect = -1; bool armLater = false, deafBehindSelect = false;   // armed just behind the n-th question where it is
    
     int pid = 0, rate = 0, sw = -1, swLast = 0;        // sw: its bank switch says (-1: it has none, or no signal), swLast: what the switch last applied
     int swR = -1, swRLast = 0;                         // ... and a rates switch of its own
@@ -51,7 +51,8 @@ static bool mspRequestAndWait(uint8_t fn, const uint8_t* req, uint8_t len, uint8
     const bool may = !fc.only || fc.only == fn;
     if (may && fc.loseReq && (int)(wire() % 1000) < fc.loseReq) { nowMs += 1200; return false; }
     const bool lost = may && fc.loseReply && (int)(wire() % 1000) < fc.loseReply;
-    if (fn == MSP_SELECT_SETTING && len) { selects.push_back(req[0]); if (!fc.armed) { int v = req[0] & 0x7F; if (v >= 6) v = 0; (req[0] & 0x80 ? fc.rate : fc.pid) = v; if (!(req[0] & 0x80)) fc.by = 'P'; } }
+    if (fn == MSP_SELECT_SETTING && len && fc.deafBehindSelect) { fc.deafBehindSelect = false; fc.deaf = true; }
+    if (fn == MSP_SELECT_SETTING && len) { selects.push_back(req[0]); if (!fc.armed) { int v = req[0] & 0x7F; if (v >= 6) v = 0; (req[0] & 0x80 ? fc.rate : fc.pid) = v; if (!(req[0] & 0x80)) fc.by = 'P'; } if (fc.swBehindSelect >= 0) { const int b = fc.swBehindSelect; fc.swBehindSelect = -1; fc.moveSwitch(b); } }
     else if (fn == MSP_SET_PID && len >= 2) fc.P[fc.pid] = req[0] | req[1] << 8;
     else if (fn == MSP_PID && out) { out[0] = fc.P[fc.pid] & 255; out[1] = fc.P[fc.pid] >> 8; if (outLen) *outLen = 2; }
     else if ((fn == 95 || fn == 147 || fn == 149) && len >= 2) fc.V[fn == 95 ? 0 : fn == 147 ? 1 : 2][fc.pid] = req[0] | req[1] << 8;
@@ -214,6 +215,12 @@ int main() {
       if (say == 2) fc.moveSwitch(5); run(9000); fc.armed = false; run(12000); OK(not_ && fc.pid == (say == 2 ? 5 : 3) && fc.rate == 1, say == 0 ? "a dongle, armed between the look and the select (answered, not done): home all the same when it is disarmed" : say == 1 ? "... the rates bank too" : "... and the switch moved in the flight: its bank"); }
     { fresh(); fc.moveSwitch(3); run(300); ask(101, -1, -1, true); ask(210, 2, -1, true); run(300); fc.armBehind101 = 1; ask(210, 4, -1, true); const bool race = answered && fc.pid == 2; ask(202, 7, 7, true); OK(race && !sent, "... a block straight behind it: not sent"); run(9000); fc.armed = false; run(12000); OK(fc.pid == 3, "... and home all the same");
       fresh(); fc.moveSwitch(3); run(300); ask(101, -1, -1, true); ask(210, 2, -1, true); run(300); fc.armBehind101 = 1; ask(210, 4, -1, true); fc.moveSwitch(5); run(9000); fc.moveSwitch(2); run(9000); fc.armed = false; run(12000); OK(fc.pid == 2, "... the switch moved twice in the flight, at last to the bank the walk had stood on before: its bank"); }
+    for (int r = 0; r < 2; ++r) { fresh(); fc.moveSwitch(3); fc.moveRates(3); run(300); ask(101, -1, -1, true); ask(210, r ? 0x81 : 1, -1, true); run(300); ask(101, -1, -1, true); ask(210, r ? 0x82 : 2, -1, true); if (r) fc.moveRates(1); else fc.moveSwitch(1); fc.armed = true; run(20000); fc.armed = false; run(12000);
+      OK((r ? fc.rate : fc.pid) == 1 && (r ? fc.pid : fc.rate) == 3, r ? "... the rates switch too" : "a dongle: his switch moves to the very bank the walk came from, and he arms at once: that is its word, after the flight too"); }
+    { fresh(); fc.moveSwitch(3); run(300); ask(101, -1, -1, true); ask(210, 1, -1, true); run(300); ask(101, -1, -1, true); fc.armBehind101 = 1; fc.deafBehindSelect = true; ask(210, 2, -1, true); const bool not_ = answered && fc.pid == 1; fc.deaf = false; run(9000); fc.armed = false; run(12000);
+      OK(not_ && fc.pid == 3, "... a select not done, and the look behind it without an answer: home all the same"); }
+    { fresh(); fc.moveSwitch(3); walkTo(4); fc.moveSwitch(1); run(600); fc.moveSwitch(4); run(12000); OK(fc.pid == 4, "a dongle, the app gone: his switch moves away and back to the very bank the walk stands on: its bank"); }
+    { fresh(); fc.moveSwitch(3); run(300); ask(101, -1, -1, true); ask(210, 1, -1, true); run(300); ask(101, -1, -1, true); fc.swBehindSelect = 1; ask(210, 2, -1, true); const bool back = answered && fc.pid == 1; run(12000); OK(back && fc.pid == 1, "... not armed, his switch moves to the bank the walk came from right behind its next select: its word"); }
     // a WRITE of the walk: its transmitter was on for a moment, the switch moved - into its own bank, never the switch's (third review, 3)
     { const int fn[] = {202, 95, 147, 149, 204}; bool good = true, ends = true, live2 = true; for (int f : fn) { const bool r = f == 204; const int* a = f == 202 ? fc.P : fc.V[f == 95 ? 0 : f == 147 ? 1 : f == 149 ? 2 : 3];
         fresh(false); fc.moveSwitch(1); run(300); ask(101, -1, -1, true); homeP = 1; homeR = 0; ask(210, r ? 0x82 : 2, -1, true); rx.lastMillis = nowMs; run(20); if (r) fc.moveRates(4); else fc.moveSwitch(4); rx.lastMillis = nowMs; ask(f, 0x34, 0x12, true); if (sent) live2 = false; txFor(100); ask(f, 0x34, 0x12, true); if (!sent) good = false;

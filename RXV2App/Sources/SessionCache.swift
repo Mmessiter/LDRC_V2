@@ -1178,6 +1178,7 @@ final class RestoreRunner {
                 for attempt in 1...2 {
                     var ok = true
                     already = false
+                    let began = Date(), homeWas = banks.home
                     // (A bank it is on already is not chosen again — each choice
                     // stalls the FC on a flash write, the swash twitch: BankWalk.)
                     if let b = it.selectByte { ok = (b & 0x80) != 0 ? banks.go(rate: b & 0x7f) : banks.go(pid: b) }
@@ -1224,7 +1225,10 @@ final class RestoreRunner {
                     if ok, let b = it.selectByte {
                         if let now = banks.look() {
                             ok = ((b & 0x80) != 0 ? now.rate : now.pid) == (b & 0x7f)
-                            if !ok && !already { strayed = true }
+                            // The switch has moved it: home has moved with it. (Home as before, and five quiet seconds
+                            // in between: an answer was lost and the board has put the banks back itself - the block
+                            // was in by then, and the next try looks at it again.)
+                            if !ok && !already && (banks.home != homeWas || Date().timeIntervalSince(began) < 5) { strayed = true }
                         } else { ok = false }
                     }
                     if !ok, it.selectByte != nil, txHeard() { txStops() }
@@ -1535,10 +1539,11 @@ final class SessionPrefetcher {
             var txCame = false
             let noAnswer = "the flight controller gave no answer — is it powered and connected, and are you close enough?"
             let armedWords = "the model is armed — disarm it and back up again"
+            let txWords = "the transmitter came on — switch it off and back up again"
             func txOff() -> Bool {
                 if dongle { return true }
                 guard let heard = txHeard() else { if trouble.isEmpty { trouble = noAnswer }; return false }
-                if heard { trouble = "the transmitter came on — switch it off and back up again"; txCame = true }
+                if heard { trouble = txWords; txCame = true }
                 return !heard
             }
 
@@ -1716,7 +1721,9 @@ final class SessionPrefetcher {
                 if sweepOK && changed() { sweepOK = false; error = changedWords() }
                 if updating {
                     error = "an update started — back up again once it has finished"
-                } else if armed && !txCame {
+                } else if txCame && !sweepOK {
+                    error = txWords
+                } else if armed {
                     error = armedWords
                 } else if tooFar {
                     error = "too far from the receiver — the link kept dropping. Move within a metre and back up again"

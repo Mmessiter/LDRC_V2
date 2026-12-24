@@ -153,7 +153,6 @@ struct BankState {
     uint8_t  leftPid = 0xFF, leftRate = 0xFF;      // (0.9.932) ... where the flight controller was last seen or put in it
     bool     atHome = false;                       // (0.9.932) this board has put the banks back itself, and no phone has moved them since: where the flight controller stands is the switch's word
     uint8_t  maybePid = 0xFF, maybeRate = 0xFF;    // ... and a select of it whose answer was lost: done or not, nobody knows (0xFF = none)
-    uint8_t  beforePid = 0xFF, beforeRate = 0xFF;  // ... and where it stood before its last select (bankArmedSeen)
 };
 inline BankState banks;
 // BANKSTATE-END
@@ -1186,7 +1185,6 @@ inline void bankRelease() { banks.switchPid = banks.switchRate = 0xFF; banks.sav
 // put-back overwrote them and a bankless read went to the switch's bank).
 inline void bankNoteSelect(uint8_t b, bool fromPhone) {
     uint8_t v = (uint8_t)(b & 0x7F);
-    if (b & 0x80) banks.beforeRate = banks.fcRate; else banks.beforePid = banks.fcPid;
     if (b & 0x80) { if (v >= banks.rateCount) v = 0; banks.fcRate = banks.leftRate = v; banks.maybeRate = 0xFF; if (fromPhone) banks.clientRate = v; }
     else          { if (v >= banks.pidCount)  v = 0; banks.fcPid  = banks.leftPid  = v; banks.maybePid  = 0xFF; if (fromPhone) banks.clientPid  = v; }
 }
@@ -1205,20 +1203,11 @@ inline bool bankSelectSync(uint8_t b) {
     bankNoteSelect(b, false);
     return true;
 }
-// (0.9.932) ARMED, the flight controller answers a select with yes and does not do it. Seen armed for the first time since
-// the walk's last select, and still where it stood before it: that one was not done - and it is no word of the switch's.
-// (Known to be armed it gets no select at all: bankBeforeClientRequest. This is for the moment between that look and the select.)
-inline void bankArmedSeen() {
-    if (banks.fcPid  == banks.beforePid)  banks.leftPid  = banks.fcPid;
-    if (banks.fcRate == banks.beforeRate) banks.leftRate = banks.fcRate;
-    banks.beforePid = banks.beforeRate = 0xFF;
-}
 // (0.9.932) A dongle, the app's walk under way, MSP 101 has just been read: the flight controller is not where it was left?
 // The model's own switch has moved it (or a save, after which Rotorflight looks at its switch afresh): where it is now is
 // where it belongs. A select whose answer was lost leaves two banks where the walk may have it: only a third is the switch's.
 inline void bankWalkHome() {
     if (!banks.walk || !bankHeld() || banks.fcPid == 0xFF) return;
-    if (fcInfo.armed) bankArmedSeen();
     if (banks.fcPid  != banks.leftPid  && banks.fcPid  != banks.maybePid)  banks.switchPid  = banks.fcPid;
     if (banks.fcRate != banks.leftRate && banks.fcRate != banks.maybeRate) banks.switchRate = banks.fcRate;
     banks.leftPid = banks.fcPid; banks.leftRate = banks.fcRate; banks.maybePid = banks.maybeRate = 0xFF;
@@ -1361,11 +1350,21 @@ inline void bankAfterClientRequest(uint8_t fn, const uint8_t* data, uint8_t len,
         return;
     }
     if (fn == MSP_SELECT_SETTING && len >= 1) {
+        const bool rates = data[0] & 0x80;
+        const uint8_t was = rates ? banks.fcRate : banks.fcPid;
         bankNoteSelect(data[0], true);
         if (data[0] & 0x80) phoneRate.selected(banks.fcRate, millis()); else phonePid.selected(banks.fcPid, millis());
         if (banks.walk) {                                   // (0.9.932) the walk has brought it home: that is where the switch has it, and a page that opens now is told
             if (banks.fcPid  == banks.switchPid)  phonePid.at  = 0xFF;
             if (banks.fcRate == banks.switchRate) phoneRate.at = 0xFF;
+            // ARMED, the flight controller answers a select with yes and does not do it. (Known to be armed it gets none:
+            // bankBeforeClientRequest. This is for the moment between that look and the select.) So it is looked at, at
+            // once: armed, and still where it stood - not done, and no word of the switch's. No answer: nobody knows.
+            const uint8_t v = rates ? banks.leftRate : banks.leftPid;
+            const bool seen = bankReadSync();
+            if (!seen || (fcInfo.armed && (rates ? banks.fcRate : banks.fcPid) == was)) {
+                if (rates) { banks.leftRate = was; banks.maybeRate = seen ? 0xFF : v; } else { banks.leftPid = was; banks.maybePid = seen ? 0xFF : v; }
+            }
         }
     }
     // A phone that asks MSP_STATUS now BELIEVES the banks it was just told.
@@ -1399,10 +1398,10 @@ inline void bankAfterClientRequest(uint8_t fn, const uint8_t* data, uint8_t len,
 inline void bankPutBackTick() {
     if (!bankHeld()) return;
     const uint32_t now = millis();
-    if (banks.walk && fcInfo.armed && (uint32_t)(now - fcInfo.armedMs) < FC_ARMED_HOLD_MS) {   // (0.9.932) a dongle, its model armed: nothing is asked in the air - its own question, four times a second, says when it is down again
-        if (banks.fcPid != 0xFF) bankArmedSeen();
-        return;
-    }
+    // (0.9.932) A dongle: every move of the model's bank switch that its own question (four times a second) has seen, as it comes -
+    // it may move twice, back to where the walk had left it. Its model armed: nothing more is asked in the air; that question says when it is down again.
+    bankWalkHome();
+    if (banks.walk && fcInfo.armed && (uint32_t)(now - fcInfo.armedMs) < FC_ARMED_HOLD_MS) return;
     if (!banks.walk && (currentProtocol != PROTO_CRSF || !fcTelemetryEnabled) && !UsbHostMsp::active()) { bankRelease(); return; }   // over USB the banks are still ours to put back (0.9.640)
     if (!banks.walk && bankTxLive()) {
         // Rotorflight owns the banks from here; a note says where it was left.

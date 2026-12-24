@@ -1692,6 +1692,7 @@ class MainActivity : AppCompatActivity() {
                 for (attempt in 1..2) {
                     var ok = true
                     already = false
+                    val began = System.currentTimeMillis(); val homeWas = banks.home
                     // (A bank it is on already is not chosen again — each choice
                     // stalls the FC on a flash write, the swash twitch: BankWalk.)
                     it.selectByte?.let { b -> ok = if ((b and 0x80) != 0) banks.goRate(b and 0x7f) else banks.goPid(b) }
@@ -1738,7 +1739,10 @@ class MainActivity : AppCompatActivity() {
                     if (ok && sel != null) {
                         val now = banks.look()
                         ok = now != null && (if ((sel and 0x80) != 0) now.second else now.first) == (sel and 0x7f)
-                        if (!ok && now != null && !already) strayed = true
+                        // The switch has moved it: home has moved with it. (Home as before, and five quiet seconds in
+                        // between: an answer was lost and the board has put the banks back itself - the block was in by
+                        // then, and the next try looks at it again.)
+                        if (!ok && now != null && !already && (banks.home != homeWas || System.currentTimeMillis() - began < 5000)) strayed = true
                     }
                     if (!ok && sel != null && txHeard()) txStops()
                     if (lost || (armed && !ok)) break
@@ -1986,11 +1990,12 @@ class MainActivity : AppCompatActivity() {
             var txCame = false
             val noAnswer = "the flight controller gave no answer — is it powered and connected, and are you close enough?"
             val armedWords = "the model is armed — disarm it and back up again"
+            val txWords = "the transmitter came on — switch it off and back up again"
             fun txOff(): Boolean {
                 if (dongle) return true
                 val heard = txHeard()
                 if (heard == null) { if (trouble.isEmpty()) trouble = noAnswer; return false }
-                if (heard) { trouble = "the transmitter came on — switch it off and back up again"; txCame = true }
+                if (heard) { trouble = txWords; txCame = true }
                 return !heard
             }
 
@@ -2159,7 +2164,8 @@ class MainActivity : AppCompatActivity() {
                     sweepOK = whole() && failures == 0 && !tooFar && !updating && !lost && !armed
                     if (sweepOK && changed()) { sweepOK = false; snapError = changedWords() }
                     if (updating) snapError = "an update started — back up again once it has finished"
-                    else if (armed && !txCame) snapError = armedWords
+                    else if (txCame && !sweepOK) snapError = txWords
+                    else if (armed) snapError = armedWords
                     else if (tooFar) snapError = "too far from the receiver — the link kept dropping. Move within a metre and back up again"
                     else if (trouble.isNotEmpty()) snapError = trouble
                     else if (failures > 0) snapError = "$failures read${if (failures == 1) "" else "s"} got no answer — back up again"
