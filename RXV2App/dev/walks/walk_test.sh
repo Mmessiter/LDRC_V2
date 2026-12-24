@@ -1,5 +1,5 @@
 #!/bin/zsh
-# The iPhone app's REAL walks through the banks (backup, restore, offline edits) over the board's REAL bank code, on the Mac: 34 scenes in parallel, time six times faster.
+# The iPhone app's REAL walks through the banks (backup, restore, offline edits) over the board's REAL bank code, on the Mac: 35 scenes in parallel, time six times faster.
 #   walk_test.sh [the repository's folder] [scene ...]      SHOW=1: every step of a scene; SPEED=1: true time
 # Cut out as they stand: RXV2/src/MspFc.h (BANKSTATE, DONGLEBANKS, BANKHOLD, bankFollowTick), the link's ages of 1Defs.h; RXV2App/Sources: SessionCache.swift and BankLease.swift whole,
 # sendPendingEdits of RXV2App.swift; the last line of a restore out of rotorflight-backup.html. Only the clock is changed: Date(), Thread.sleep and .now() + n go through "Fast" (main.swift).

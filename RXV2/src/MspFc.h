@@ -1196,10 +1196,17 @@ inline bool bankReadSync() {
     if (!mspRequestAndWait(MSP_STATUS, nullptr, 0, buf, &len, 1200)) return false;
     return banks.fcPid != 0xFF;
 }
+// (0.9.932) A select in a walk without an answer: done or not, nobody knows until the flight controller says where it is
+// (MSP 101). Found on the bank asked for, that is then no word of the switch's (bankWalkHome).
+inline void bankSelectLost(uint8_t b) {
+    if (!banks.walk) return;
+    if (b & 0x80) banks.maybeRate = b & 0x7F; else banks.maybePid = b;
+    banks.fcPid = banks.fcRate = 0xFF;
+}
 inline bool bankSelectSync(uint8_t b) {
     static uint8_t buf[16];
     uint16_t len = 0;
-    if (!mspRequestAndWait(MSP_SELECT_SETTING, &b, 1, buf, &len, 1200)) return false;
+    if (!mspRequestAndWait(MSP_SELECT_SETTING, &b, 1, buf, &len, 1200)) { bankSelectLost(b); return false; }
     bankNoteSelect(b, false);
     return true;
 }
@@ -1342,10 +1349,9 @@ inline bool bankBeforeClientRequest(uint8_t fn, const uint8_t* data, uint8_t len
 // ...and after the FC answered (ok = it did).
 inline void bankAfterClientRequest(uint8_t fn, const uint8_t* data, uint8_t len, bool ok) {
     if (!ok) {
-        // (0.9.932) A walk's select without an answer: done or not, nobody knows. The bank the flight controller is found on
-        // next is then no word of the switch's (bankWalkHome) - it was taken for one, and "put back" there after a good backup.
-        if (banks.walk && fn == MSP_SELECT_SETTING && len >= 1) {
-            if (data[0] & 0x80) { banks.maybeRate = data[0] & 0x7F; banks.clientRate = 0xFF; } else { banks.maybePid = data[0]; banks.clientPid = 0xFF; }
+        if (banks.walk && fn == MSP_SELECT_SETTING && len >= 1) {   // (0.9.932) it was taken for the switch's word, and "put back" there after a good backup
+            bankSelectLost(data[0]);
+            if (data[0] & 0x80) banks.clientRate = 0xFF; else banks.clientPid = 0xFF;
         }
         return;
     }

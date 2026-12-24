@@ -73,8 +73,9 @@ static uint8_t homeP = 0xFF, homeR = 0xFF;           // what the app's walk says
 static bool sent = true, answered = true;              // the last ask: it went to the flight controller; it was answered
 static int ask(uint8_t fn, int d0 = -1, int d1 = -1, bool walk = false) {   // -> the value read, or 0
     uint8_t d[2] = {(uint8_t)d0, (uint8_t)d1}; const uint8_t n = d0 < 0 ? 0 : d1 < 0 ? 1 : 2; uint8_t r[8] = {0}; uint16_t rn = 0;
-    sent = bankBeforeClientRequest(fn, d, n, walk, homeP, homeR); if (!sent) { answered = false; return 0; }
+    sent = bankBeforeClientRequest(fn, d, n, walk, homeP, homeR); if (!sent) { answered = false; for (int i = 0; i < 3; ++i) bankPutBackTick(); return 0; }
     const bool ok = answered = mspRequestAndWait(fn, d, n, r, &rn, 1200); bankAfterClientRequest(fn, d, n, ok);
+    for (int i = 0; i < 3; ++i) bankPutBackTick();       // loop() goes round hundreds of times before anything else is asked
     return rn >= 2 ? r[0] | r[1] << 8 : 0;
 }
 static int toldRate() { return banks.fcRate == 0xFF || (dongleEnabled && phoneRate.holds(banks.fcRate)) ? -1 : banks.fcRate; }   // banks.json's fc_rate
@@ -221,6 +222,13 @@ int main() {
       OK(not_ && fc.pid == 3, "... a select not done, and the look behind it without an answer: home all the same"); }
     { fresh(); fc.moveSwitch(3); walkTo(4); fc.moveSwitch(1); run(600); fc.moveSwitch(4); run(12000); OK(fc.pid == 4, "a dongle, the app gone: his switch moves away and back to the very bank the walk stands on: its bank"); }
     { fresh(); fc.moveSwitch(3); run(300); ask(101, -1, -1, true); ask(210, 1, -1, true); run(300); ask(101, -1, -1, true); fc.swBehindSelect = 1; ask(210, 2, -1, true); const bool back = answered && fc.pid == 1; run(12000); OK(back && fc.pid == 1, "... not armed, his switch moves to the bank the walk came from right behind its next select: its word"); }
+    // a select of the walk whose answer the wire lost - done, or never arrived: the loop goes round before the dongle's next question
+    for (int k = 0; k < 4; ++k) { const bool r = k & 1, done = k & 2; fresh(); fc.moveSwitch(3); fc.moveRates(3); run(300); ask(101, -1, -1, true); ask(210, r ? 0x81 : 1, -1, true); run(300); ask(101, -1, -1, true); fc.only = 210; (done ? fc.loseReply : fc.loseReq) = 1000; ask(210, r ? 0x82 : 2, -1, true); fc.only = fc.loseReply = fc.loseReq = 0;
+      const bool lost = !answered && (r ? fc.rate : fc.pid) == (done ? 2 : 1); for (int i = 0; i < 20; ++i) bankPutBackTick(); run(12000);
+      OK(lost && fc.pid == 3 && fc.rate == 3, k == 0 ? "a select of the walk lost on its way: home all the same" : k == 1 ? "... of a rates bank" : k == 2 ? "... done, its answer lost" : "... of a rates bank, its answer lost"); }
+    // ... and the board's own re-select before a write of the walk (the bank had been put back meanwhile): its answer lost
+    { fresh(); fc.moveSwitch(3); run(300); ask(101, -1, -1, true); ask(210, 2, -1, true); run(12000); const bool home1 = fc.pid == 3; fc.only = 210; fc.loseReply = 1000; ask(202, 7, 7, true); fc.only = fc.loseReply = 0; const bool there = fc.pid == 2 && !sent; for (int i = 0; i < 20; ++i) bankPutBackTick(); run(12000);
+      OK(home1 && there && fc.pid == 3, "the board's own re-select before a write, its answer lost: the write is not sent, and home all the same"); }
     // a WRITE of the walk: its transmitter was on for a moment, the switch moved - into its own bank, never the switch's (third review, 3)
     { const int fn[] = {202, 95, 147, 149, 204}; bool good = true, ends = true, live2 = true; for (int f : fn) { const bool r = f == 204; const int* a = f == 202 ? fc.P : fc.V[f == 95 ? 0 : f == 147 ? 1 : f == 149 ? 2 : 3];
         fresh(false); fc.moveSwitch(1); run(300); ask(101, -1, -1, true); homeP = 1; homeR = 0; ask(210, r ? 0x82 : 2, -1, true); rx.lastMillis = nowMs; run(20); if (r) fc.moveRates(4); else fc.moveSwitch(4); rx.lastMillis = nowMs; ask(f, 0x34, 0x12, true); if (sent) live2 = false; txFor(100); ask(f, 0x34, 0x12, true); if (!sent) good = false;

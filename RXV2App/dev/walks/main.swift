@@ -136,6 +136,8 @@ let scenes: [(String, () -> Void)] = [
     // One answer lost behind a block that was written: the board puts the banks back meanwhile. Nothing has moved, and nothing is said to have moved
     ("dongle-one-look-lost", { begin("dongle"); _ = snapshot(); spoil(); link.hook = { a in a.phase == "restore" && a.fn == 101 && a.bank == 1 && a.nth == 2 ? .loseAnswer : .go }; judge(restore(), whole: true); boot(); home() }),
     ("receiver-one-look-lost", { begin("receiver"); _ = snapshot(); spoil(); link.hook = { a in a.phase == "restore" && a.fn == 101 && a.bank == 1 && a.nth == 2 ? .loseAnswer : .go }; judge(restore(), whole: true); boot(); home() }),
+    // The wire loses the answer to a choice of bank: done, and the board tells the phone that nobody knows
+    ("dongle-choice-answer-lost", { begin("dongle"); link.hook = { a in if a.fn == 210, a.nth == 1, a.data == "02" || a.data == "82" { at(0, "l", 210) }; return .go }; let b = snapshot(); ok(b.ok && b.warn.isEmpty, "backed up: \(b.error) \(b.warn)"); spoil(); judge(restore(), whole: true); boot(); home() }),
     // The transmitter on, and armed, all while one bank is read: never "not backed up" without a reason
     ("receiver-tx-and-armed-in-a-backup", { begin("receiver"); link.hook = { a in if a.fn == 112, a.bank == 2, first() { at(1, "o"); at(400, "a", 1); at(30_000, "a", 0); at(31_000, "f") }; return .go }; let b = snapshot(); ok(!b.ok && b.error.contains("transmitter came on") && !b.warn.isEmpty, "not backed up: \(b.error) / \(b.warn)") }),
     // How a restore can end
