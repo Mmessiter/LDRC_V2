@@ -707,6 +707,9 @@ extension SessionCache {
         }
     }
 
+    /// The receiver's own word that the model is armed (WebPages.h handleMspApi): nothing is asked of its flight controller.
+    static func saysArmed(_ code: Int, _ body: Data) -> Bool { code == 409 && body.starts(with: Data("ARMED".utf8)) }
+
     /// The FC's current banks from MSP_STATUS (fn=101): byte 23 = PID
     /// profile, byte 25 = rate profile, bytes 24/26 = the profile COUNTS
     /// (Rotorflight 4.6 — checked against the Goblin's own reply, where
@@ -1069,6 +1072,7 @@ final class RestoreRunner {
         // belong (BankWalk.mark).
         var walkHome: (() -> BankWalk.Banks)? = nil
         var refusal = ""                       // why the receiver itself would not do the last thing (409)
+        var armed = false                      // ... once: because the model is armed
         func req(_ p: String) -> (ok: Bool, body: String, code: Int) {
             let sem = DispatchSemaphore(value: 0)
             var ok = false, body = "", code = -1            // (-1 = no answer)
@@ -1082,6 +1086,7 @@ final class RestoreRunner {
                         let text = String(data: resp.body, encoding: .utf8) ?? ""
                         if code == 200 { ok = true; body = text }
                         refusal = code == 409 ? text : ""
+                        if SessionCache.saysArmed(code, resp.body) { armed = true }
                     }
                     sem.signal()
                 }
@@ -1119,7 +1124,8 @@ final class RestoreRunner {
             // put the FC back nor tell which bank a write landed in.
             _ = txHeard()                          // (from here on every packet of the transmitter's counts)
             guard let banks = BankWalk(ask: fcBanks, choose: { b, home in req(BankWalk.path(b, home: home)).code }) else {
-                error = "could not read the flight controller's bank (MSP 101) — nothing was written"
+                error = armed ? "the model is armed — nothing was written. Disarm it and run the restore again"
+                    : "could not read the flight controller's bank (MSP 101) — nothing was written"
                 done = total; phase = "done"; running = false
                 return
             }
@@ -1139,6 +1145,10 @@ final class RestoreRunner {
                 if lost && !stopped {
                     stopped = true
                     error = "the link was lost — connect again and run the restore again"
+                }
+                if armed && !stopped {
+                    stopped = true
+                    error = "the model was armed — restore stopped (disarm it and run the restore again)"
                 }
                 // Never write under a live transmitter: looked at before every
                 // bank, and every five seconds.
@@ -1205,7 +1215,7 @@ final class RestoreRunner {
                         } else { ok = false }
                     }
                     if !ok, it.selectByte != nil, txHeard() { txStops() }
-                    if lost { break }
+                    if lost || (armed && !ok) { break }
                     if ok { itemOk = true; break }
                     if stopped || attempt == 2 { break }
                     Thread.sleep(forTimeInterval: 0.6)
@@ -1250,7 +1260,8 @@ final class RestoreRunner {
                     : "the link was lost — connect again and run the restore again"
             } else if !saved {
                 error = why.isEmpty ? (txCame ? "the transmitter came on, and " : "") + "NOTHING IS SAVED in the flight controller — leave the model on, "
-                    + (txCame ? "switch the transmitter off, " : "") + "and run the restore again" : "NOTHING IS SAVED: " + String(why.prefix(200))
+                    + (txCame ? "switch the transmitter off, " : "") + "and run the restore again"
+                    : "NOTHING IS SAVED: " + (why.hasPrefix("ARMED") ? "the model is armed — disarm it and run the restore again" : String(why.prefix(200)))
             } else if strayed && !stopped {
                 error = "the model's bank switch moved while the settings were written — switch the transmitter off and run the restore again"
             }
@@ -1367,6 +1378,7 @@ final class SessionPrefetcher {
         var tooFar = false    // (Malcolm 2026-09-10: "it tried and tried" out of range)
         var updating = false  // an install started mid-sweep (0.9.834): stop, and freeze nothing
         var lost = false      // the link broke: the board, the flight controller or the MODEL may be another one
+        var armed = false     // the receiver has refused: the model is armed. It ends here, disarmed again or not
         var walking = false   // this run has the flight controller's banks (BankLease)
 
         // Blocking GET on this background thread; tees into the recording
@@ -1387,6 +1399,7 @@ final class SessionPrefetcher {
                     case .success(let resp):
                         code = resp.code == 0 ? 200 : resp.code
                         type = resp.contentType
+                        if SessionCache.saysArmed(code, resp.body) { armed = true }
                         if code == 200 {
                             body = resp.body
                             let key = p.replacingOccurrences(of: "&walk=1", with: "")
@@ -1424,11 +1437,11 @@ final class SessionPrefetcher {
             defer { done += 1 }                  // one planned item, however many tries
             if BleOta.busy { updating = true }   // an install started: leave the FC alone
             while DispatchQueue.main.sync(execute: { BankLease.taken }) { Thread.sleep(forTimeInterval: 1) }   // a restore is writing: what it has not written yet is no backup
-            if tooFar || updating || lost { return }     // the link is gone: skip the rest, finish fast
+            if tooFar || updating || lost || armed { return }     // the link is gone: skip the rest, finish fast
             let first = ask(p)
             if first.body != nil { straightFails = 0; return }
             if optional && first.code == 502 { SessionCache.shared.forget(pathAndQuery: p); return }
-            if lost { return }
+            if lost || armed { return }
             Thread.sleep(forTimeInterval: 0.5)
             let second = ask(p)
             if second.body != nil { straightFails = 0; retries += 1; return }
@@ -1508,6 +1521,7 @@ final class SessionPrefetcher {
             var trouble = ""      // why the walk could not go on ("" = it can)
             var txCame = false
             let noAnswer = "the flight controller gave no answer — is it powered and connected, and are you close enough?"
+            let armedWords = "the model is armed — disarm it and back up again"
             func txOff() -> Bool {
                 if dongle { return true }
                 guard let heard = txHeard() else { if trouble.isEmpty { trouble = noAnswer }; return false }
@@ -1570,7 +1584,7 @@ final class SessionPrefetcher {
                 func stop() -> Bool {
                     if BleOta.busy { updating = true }           // never switch a bank under an install
                     if !yielded && DispatchQueue.main.sync(execute: { BankLease.wanted }) { yielded = true }
-                    return tooFar || updating || lost || yielded || !trouble.isEmpty
+                    return tooFar || updating || lost || armed || yielded || !trouble.isEmpty
                 }
                 // One bank: its blocks read, the FC asked, then filed under it.
                 // Not on that bank afterwards (no answers for a while: the board
@@ -1678,17 +1692,19 @@ final class SessionPrefetcher {
                 // where it was, while nothing is changed.
                 repeat {
                     yielded = false
-                    guard !tooFar, !updating, !lost, takeTheBanks() else { break }
+                    guard !tooFar, !updating, !lost, !armed, takeTheBanks() else { break }
                     walking = true
                     walk(nPid: nPid, nRate: nRate)
                     walking = false
                     DispatchQueue.main.sync { BankLease.giveBack() }   // the FC is on its own banks: the pages go on
-                } while yielded && trouble.isEmpty && !notHome && !(havePid.count == nPid && haveRate.count == nRate)
+                } while yielded && !armed && trouble.isEmpty && !notHome && !(havePid.count == nPid && haveRate.count == nRate)
                 failures += missed.values.reduce(0, +)
-                sweepOK = havePid.count == nPid && haveRate.count == nRate && failures == 0 && !tooFar && !updating && !lost
+                sweepOK = havePid.count == nPid && haveRate.count == nRate && failures == 0 && !tooFar && !updating && !lost && !armed
                 if sweepOK && changed() { sweepOK = false; error = changedWords() }
                 if updating {
                     error = "an update started — back up again once it has finished"
+                } else if armed && !txCame {
+                    error = armedWords
                 } else if tooFar {
                     error = "too far from the receiver — the link kept dropping. Move within a metre and back up again"
                 } else if !trouble.isEmpty {
@@ -1697,7 +1713,7 @@ final class SessionPrefetcher {
                     error = "\(failures) read\(failures == 1 ? "" : "s") got no answer — back up again"
                 }
             } else {
-                error = noAnswer
+                error = armed ? armedWords : noAnswer
             }
             // (A walk cut off with its link: the board puts the banks back - but
             // not when its transmitter came on in that very moment. He who

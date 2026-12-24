@@ -1620,6 +1620,7 @@ class MainActivity : AppCompatActivity() {
             // banks belong (BankWalk.mark).
             var walkHome: (() -> Pair<Int, Int>)? = null
             var code = -1                                     // the last answer's (-1 = none)
+            var armed = false                                 // the receiver has refused: the model is armed
             fun req(p: String): Pair<Boolean, String> {
                 code = -1
                 if (ble.breaks != conn) lost = true
@@ -1627,6 +1628,7 @@ class MainActivity : AppCompatActivity() {
                 BankLease.stamp(System.currentTimeMillis())   // (the next backup waits a moment behind it)
                 val r = bleOn(conn, if (p.startsWith("/api/msp?") && !p.contains("&walk=1")) p + (walkHome?.let { BankWalk.mark(it()) } ?: "&walk=1") else p)
                 val body = r.second?.body; code = r.first
+                if (saysArmed()) armed = true
                 Thread.sleep(250)
                 if (ble.breaks != conn) lost = true
                 return Pair(body != null, body?.let { String(it) } ?: "")
@@ -1654,7 +1656,8 @@ class MainActivity : AppCompatActivity() {
             txHeard()                              // (from here on every packet of the transmitter's counts)
             val banks = BankWalk.begin(::fcBanks) { b, home -> req(BankWalk.path(b, home)); code }
             if (banks == null) {
-                restError = "could not read the flight controller's bank (MSP 101) — nothing was written"
+                restError = if (armed) "the model is armed — nothing was written. Disarm it and run the restore again"
+                            else "could not read the flight controller's bank (MSP 101) — nothing was written"
                 BankLease.giveBack()
                 restDone = restTotal; restPhase = "done"; restRunning = false
                 return@Thread
@@ -1673,6 +1676,7 @@ class MainActivity : AppCompatActivity() {
             for (it0 in items) {
                 var it = it0
                 if (lost && !stopped) { stopped = true; restError = "the link was lost — connect again and run the restore again" }
+                if (armed && !stopped) { stopped = true; restError = "the model was armed — restore stopped (disarm it and run the restore again)" }
                 // Never write under a live transmitter: looked at before every
                 // bank, and every five seconds.
                 val next = it.selectByte ?: bankNow
@@ -1736,7 +1740,7 @@ class MainActivity : AppCompatActivity() {
                         if (!ok && now != null && !already) strayed = true
                     }
                     if (!ok && sel != null && txHeard()) txStops()
-                    if (lost) break
+                    if (lost || (armed && !ok)) break
                     if (ok) { itemOk = true; break }
                     if (stopped || attempt == 2) break
                     Thread.sleep(600)
@@ -1781,7 +1785,8 @@ class MainActivity : AppCompatActivity() {
                             else "the link was lost — connect again and run the restore again"
             } else if (!saved) {
                 restError = if (why.isEmpty()) (if (txCame) "the transmitter came on, and " else "") + "NOTHING IS SAVED in the flight controller — leave the model on, " +
-                            (if (txCame) "switch the transmitter off, " else "") + "and run the restore again" else "NOTHING IS SAVED: " + why.take(200)
+                            (if (txCame) "switch the transmitter off, " else "") + "and run the restore again"
+                            else "NOTHING IS SAVED: " + (if (why.startsWith("ARMED")) "the model is armed — disarm it and run the restore again" else why.take(200))
             } else if (strayed && !stopped) {
                 restError = "the model's bank switch moved while the settings were written — switch the transmitter off and run the restore again"
             }
@@ -1855,6 +1860,7 @@ class MainActivity : AppCompatActivity() {
             var tooFar = false    // (Malcolm 2026-09-10: "it tried and tried" out of range)
             var updating = false  // an install started mid-sweep (0.9.834): stop, and freeze nothing
             var lost = false      // the link broke: the board, the flight controller or the MODEL may be another one
+            var armed = false     // the receiver has refused: the model is armed. It ends here, disarmed again or not
             var walking = false   // this run has the flight controller's banks (BankLease)
             // Blocking GET on this thread; tees into the recording (unless told
             // not to). Returns the receiver's HTTP code too (0 = no answer at
@@ -1867,6 +1873,7 @@ class MainActivity : AppCompatActivity() {
                 if (ble.breaks != conn) lost = true
                 if (lost) return Pair(-1, null)
                 val (code, resp) = bleOn(conn, p)
+                if (saysArmed()) armed = true
                 if (ble.breaks != conn) lost = true
                 if (record && resp != null) {
                     val key = p.replace("&walk=1", "")
@@ -1893,11 +1900,11 @@ class MainActivity : AppCompatActivity() {
                 try {
                     if (otaBusy()) updating = true         // an install started: leave the FC alone
                     while (BankLease.isTaken) Thread.sleep(1000)   // a restore is writing: what it has not written yet is no backup
-                    if (tooFar || updating || lost) return // the link is gone: skip the rest, finish fast
+                    if (tooFar || updating || lost || armed) return // the link is gone: skip the rest, finish fast
                     val first = ask(p)
                     if (first.second != null) { straightFails = 0; return }
                     if (optional && first.first == 502) { SessionCache.forget(p); return }
-                    if (lost) return
+                    if (lost || armed) return
                     Thread.sleep(500)
                     val second = ask(p)
                     if (second.second != null) { straightFails = 0; snapRetries++; return }
@@ -1977,6 +1984,7 @@ class MainActivity : AppCompatActivity() {
             var trouble = ""      // why the walk could not go on ("" = it can)
             var txCame = false
             val noAnswer = "the flight controller gave no answer — is it powered and connected, and are you close enough?"
+            val armedWords = "the model is armed — disarm it and back up again"
             fun txOff(): Boolean {
                 if (dongle) return true
                 val heard = txHeard()
@@ -2030,7 +2038,7 @@ class MainActivity : AppCompatActivity() {
                 fun stop(): Boolean {
                     if (otaBusy()) updating = true               // never switch a bank under an install
                     if (!yielded && BankLease.wanted) yielded = true
-                    return tooFar || updating || lost || yielded || trouble.isNotEmpty()
+                    return tooFar || updating || lost || armed || yielded || trouble.isNotEmpty()
                 }
                 // One bank: its blocks read, the FC asked, then filed under it.
                 // Not on that bank afterwards (no answers for a while: the board
@@ -2110,7 +2118,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 val st = status() ?: status()
                 if (st == null || SessionCache.fcBanks(st) == null) {
-                    snapError = noAnswer
+                    snapError = if (armed) armedWords else noAnswer
                 } else {
                     writes0 = BankLease.writes
                     // How many banks this flight controller HAS (0.9.742). It
@@ -2142,14 +2150,15 @@ class MainActivity : AppCompatActivity() {
                     fun whole() = havePid.size == nPid && haveRate.size == nRate
                     do {
                         yielded = false
-                        if (tooFar || updating || lost || !takeTheBanks()) break
+                        if (tooFar || updating || lost || armed || !takeTheBanks()) break
                         walking = true
                         try { walk(nPid, nRate) } finally { walking = false; BankLease.giveBack() }   // the FC is on its own banks: the pages go on
-                    } while (yielded && trouble.isEmpty() && !notHome && !whole())
+                    } while (yielded && !armed && trouble.isEmpty() && !notHome && !whole())
                     failures += missed.values.sum()
-                    sweepOK = whole() && failures == 0 && !tooFar && !updating && !lost
+                    sweepOK = whole() && failures == 0 && !tooFar && !updating && !lost && !armed
                     if (sweepOK && changed()) { sweepOK = false; snapError = changedWords() }
                     if (updating) snapError = "an update started — back up again once it has finished"
+                    else if (armed && !txCame) snapError = armedWords
                     else if (tooFar) snapError = "too far from the receiver — the link kept dropping. Move within a metre and back up again"
                     else if (trouble.isNotEmpty()) snapError = trouble
                     else if (failures > 0) snapError = "$failures read${if (failures == 1) "" else "s"} got no answer — back up again"
@@ -2214,6 +2223,8 @@ class MainActivity : AppCompatActivity() {
      *  Nothing is recorded. The receiver's HTTP code (0 = no answer, -1 =
      *  transport trouble); the response only with 200. */
     @Volatile private var bleRefusal = ""        // why the receiver itself would not do the last thing asked through bleOn (409)
+    /** ... because the model is armed (WebPages.h handleMspApi): nothing is asked of its flight controller. */
+    private fun saysArmed() = bleRefusal.startsWith("ARMED")
     private fun bleOn(conn: Int, pathAndQuery: String): Pair<Int, Rxv2Ble.Response?> {
         val latch = java.util.concurrent.CountDownLatch(1)
         var code = 0
