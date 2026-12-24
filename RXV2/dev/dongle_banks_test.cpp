@@ -66,8 +66,8 @@ static bool mspRequestAndWait(uint8_t fn, const uint8_t* req, uint8_t len, uint8
 }
 #include HOLD_BLOCK
 // ---- the board: the four-a-second question and the put-back, then the door the phone comes through (handleMspApi)
-static uint32_t pollAt = 0;
-static void run(uint32_t ms) { const uint32_t end = nowMs + ms; while ((int32_t)(end - nowMs) > 0) { nowMs += 10; if (dongleEnabled && nowMs - pollAt >= 250) { pollAt = nowMs; if (!fc.deaf) mspRequestAndWait(MSP_STATUS, nullptr, 0, nullptr, nullptr, 0); } bankPutBackTick(); } }
+static uint32_t pollAt = 0; static bool polls = true;   // polls: the dongle's own question goes out (not while the line is somebody else's)
+static void run(uint32_t ms) { const uint32_t end = nowMs + ms; while ((int32_t)(end - nowMs) > 0) { nowMs += 10; if (dongleEnabled && polls && nowMs - pollAt >= 250) { pollAt = nowMs; if (!fc.deaf) mspRequestAndWait(MSP_STATUS, nullptr, 0, nullptr, nullptr, 0); } bankPutBackTick(); } }
 static uint8_t homeP = 0xFF, homeR = 0xFF;           // what the app's walk says of home (home=PPRR)
 static bool sent = true, answered = true;              // the last ask: it went to the flight controller; it was answered
 static int ask(uint8_t fn, int d0 = -1, int d1 = -1, bool walk = false) {   // -> the value read, or 0
@@ -110,7 +110,7 @@ int main() {
     OK(fc.boot == 0 && told() == 0, "nothing was saved, and the pages are told bank 1 again (the dongle put it there, not the phone)");
     fresh(); walkTo(5); ask(210, 0, -1, true); selects.clear(); run(12000); OK(selects.empty() && !bankHeld(), "a walk that ends by itself: the dongle finds nothing to do, and sends nothing");
     fresh(); walkTo(3); fc.armed = true; run(60000); OK(fc.pid == 3 && bankHeld(), "armed in the middle: the flight controller takes no select - it is waited out");
-    { fresh(); fc.armed = true; run(600); asks101 = 0; run(60000); const long poll = asks101; fresh(); walkTo(3); fc.armed = true; run(600); asks101 = 0; run(60000); OK(bankHeld() && asks101 <= poll + 1, "... and asked nothing more in the air than ever: the dongle's own question"); fc.armed = false; run(12000); OK(fc.pid == 0, "... home once it is down"); fresh(); walkTo(3); fc.armed = true; run(60000); }
+    { fresh(); fc.armed = true; run(600); asks101 = 0; run(60000); const long poll = asks101; fresh(); walkTo(3); fc.armed = true; run(600); asks101 = 0; run(60000); OK(bankHeld() && asks101 <= poll + 1, "... and asked nothing more in the air than ever: the dongle's own question"); fc.armed = false; run(12000); OK(fc.pid == 0, "... home once it is down"); fresh(); walkTo(3); fc.armed = true; run(600); polls = false; fc.armed = false; run(20000); OK(fc.pid == 0 && !bankHeld(), "... and with that question silent: its last 'armed' counts five seconds, then the put-back asks itself"); polls = true; fresh(); walkTo(3); fc.armed = true; run(60000); }
     fc.armed = false; run(8000); OK(fc.pid == 0 && !bankHeld(), "... disarmed: put back on bank 1");
     fresh(); fc.moveSwitch(1); run(300); walkTo(3); fc.moveSwitch(2); run(9000); OK(fc.pid == 2 && !bankHeld(), "the pilot's switch moves after the walk was cut short: the switch's bank stands, it is not taken back");
     fresh(); walkTo(3); ask(210, 4); run(20000); OK(fc.pid == 4 && !bankHeld(), "a page chooses a bank after the walk: the page's bank stands");
