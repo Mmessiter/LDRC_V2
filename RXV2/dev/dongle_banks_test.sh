@@ -21,6 +21,7 @@ has WebPages.h 'if (walk) bankHomeOf(server.arg("home").c_str(), homePid, homeRa
 has WebPages.h 'if (!bankBeforeClientRequest(fn, reqBuf, reqLen, walk, homePid, homeRate)) {' "the walk's mark reaches the bank code, and its no is heard"
 has WebPages.h 'j += (banks.fcPid  == 0xFF || ownPid  ? -1 : (int)banks.fcPid);' "banks.json: the PID bank, unless the phone itself chose it"
 has WebPages.h 'j += (banks.fcRate == 0xFF || ownRate ? -1 : (int)banks.fcRate);' "banks.json: the rates bank, unless the phone itself chose it"
+grep -q "^constexpr uint32_t FC_ARMED_HOLD_MS     = 5000;" "$SRC/1Defs.h" && echo "PASS 1Defs.h: 'armed' counts five seconds, as in this test" || { echo "FAIL 1Defs.h: FC_ARMED_HOLD_MS is not what this test takes it for"; bad=1; }
 [[ $(grep -c '/api/flights.json' "$HERE/../data/flight.html") -ge 1 && $(grep -l '/api/flights.json' "$HERE"/../data/*.html "$HERE"/../data/*.js | wc -l | tr -d ' ') == 1 ]] && echo "PASS data: only the flight page (hidden on a dongle) asks for the list of flights" || { echo "FAIL data: another page asks for the list of flights - it would be taken for the old app's backup"; bad=1; }
 [[ $bad -eq 0 ]] || { echo; echo "FAILED"; exit 1; }
 echo; echo "ALL PASS"

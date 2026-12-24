@@ -1027,25 +1027,38 @@ extension SessionCache {
     }
 }
 
+/// A value the walking thread writes while the page's question reads it on the
+/// main thread: a restore's list of names, read as it grew, could crash the app
+/// in the middle of the restore (found by the thread sanitizer, 24 Dec 2026).
+@propertyWrapper final class Shared<T> {
+    private let lock = NSLock()
+    private var value: T
+    init(wrappedValue: T) { value = wrappedValue }
+    var wrappedValue: T {
+        get { lock.lock(); defer { lock.unlock() }; return value }
+        set { lock.lock(); value = newValue; lock.unlock() }
+    }
+}
+
 final class RestoreRunner {
     /// Which backup the next run writes back: nil = the pilot's own if he has
     /// one (set from /app/restore/start?which=…).
     static var useMine: Bool? = nil
-    private static var running = false
-    static var phase = "idle"      // idle | running | done
-    static var done = 0
-    static var total = 0
-    static var failures = 0
-    static var failedLabels: [String] = []
-    static var error = ""          // non-empty = the run stopped early, or nothing was saved; the page shows it
-    static var warn = ""           // what the pilot must do about the bank before he flies; the page shows it below
+    @Shared private static var running = false
+    @Shared static var phase = "idle"      // idle | running | done
+    @Shared static var done = 0
+    @Shared static var total = 0
+    @Shared static var failures = 0
+    @Shared static var failedLabels: [String] = []
+    @Shared static var error = ""          // non-empty = the run stopped early, or nothing was saved; the page shows it
+    @Shared static var warn = ""           // what the pilot must do about the bank before he flies; the page shows it below
     // What the run actually did — the page's finishing line is built from
     // these (Malcolm 2026-09-04, back-up-then-restore: "I thought it was
     // going to skip them all" — it did, but the page said "restored").
-    static var written = 0         // items written AND verified
-    static var same = 0            // items the FC already held (reads only)
-    static var blind = 0           // of `written`: declared items with no read-back (the switch assignments)
-    static var writtenLabels: [String] = []   // the readable items that were written ("PIDs bank 1") — the page names them
+    @Shared static var written = 0         // items written AND verified
+    @Shared static var same = 0            // items the FC already held (reads only)
+    @Shared static var blind = 0           // of `written`: declared items with no read-back (the switch assignments)
+    @Shared static var writtenLabels: [String] = []   // the readable items that were written ("PIDs bank 1") — the page names them
     static var progressJSON: Data {
         let names = failedLabels.map { "\"\($0)\"" }.joined(separator: ",")
         let wnames = writtenLabels.map { "\"\($0.replacingOccurrences(of: "\"", with: "'"))\"" }.joined(separator: ",")
@@ -1282,7 +1295,7 @@ final class RestoreRunner {
 // paced gently so the user's own page loads keep priority on the one radio.
 
 final class SessionPrefetcher {
-    private static var running = false
+    @Shared private static var running = false
     // A tuning page at work must never meet the sweep's bank selects: it would
     // show ANOTHER bank's values (Malcolm 2026-08-06: "occasionally it reads
     // the wrong values") and save into it (23 Dec 2026, a dongle user). The
@@ -1320,15 +1333,15 @@ final class SessionPrefetcher {
     }
     // Progress for the "Save session to phone" button (Malcolm 2026-08-04):
     // explicit and verifiable — press save, watch the count, read "done".
-    static var phase = "idle"      // idle | running | done
-    static var done = 0
-    static var total = 0
+    @Shared static var phase = "idle"      // idle | running | done
+    @Shared static var done = 0
+    @Shared static var total = 0
     // ok = this run completed the whole Rotorflight sweep with every read
     // answered, so the frozen restore point is fresh and complete. Anything
     // less says why in `error` (the page shows ⚠️ and keeps the old backup).
-    static var ok = false
-    static var retries = 0         // reads that needed a second try: a weak link, shown live
-    static var error = ""
+    @Shared static var ok = false
+    @Shared static var retries = 0         // reads that needed a second try: a weak link, shown live
+    @Shared static var error = ""
     static var progressJSON: Data {
         let err = error.replacingOccurrences(of: "\"", with: "'")
         return Data("{\"phase\":\"\(phase)\",\"done\":\(done),\"total\":\(total),\"ok\":\(ok),\"retries\":\(retries),\"error\":\"\(err)\",\"warn\":\"\(warn)\"}".utf8)
@@ -1350,7 +1363,7 @@ final class SessionPrefetcher {
 
     /// The flight controller could not be put back on its bank: said on the
     /// page, and by the app itself (the automatic copy has no page).
-    static var warn = ""
+    @Shared static var warn = ""
 
     static func run(link: BleLink, fast: Bool = false, explicit: Bool = false) {
         // Never beside an update (0.9.834, Malcolm 2026-09-24): a Bluetooth

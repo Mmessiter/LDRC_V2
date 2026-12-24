@@ -1398,8 +1398,11 @@ inline void bankAfterClientRequest(uint8_t fn, const uint8_t* data, uint8_t len,
 // From loop(): the put-back itself, when the phone has gone quiet.
 inline void bankPutBackTick() {
     if (!bankHeld()) return;
-    if (banks.walk && fcInfo.armed && banks.fcPid != 0xFF) bankArmedSeen();   // (a dongle: it asks four times a second)
     const uint32_t now = millis();
+    if (banks.walk && fcInfo.armed && (uint32_t)(now - fcInfo.armedMs) < FC_ARMED_HOLD_MS) {   // (0.9.932) a dongle, its model armed: nothing is asked in the air - its own question, four times a second, says when it is down again
+        if (banks.fcPid != 0xFF) bankArmedSeen();
+        return;
+    }
     if (!banks.walk && (currentProtocol != PROTO_CRSF || !fcTelemetryEnabled) && !UsbHostMsp::active()) { bankRelease(); return; }   // over USB the banks are still ours to put back (0.9.640)
     if (!banks.walk && bankTxLive()) {
         // Rotorflight owns the banks from here; a note says where it was left.

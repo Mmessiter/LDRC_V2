@@ -11,7 +11,7 @@ M="$ROOT/RXV2/src/MspFc.h"; S="$ROOT/RXV2App/Sources"; export PAGE="$ROOT/RXV2Ap
 need() { [[ -s "$1" ]] || { echo "FAILED: $2 not found"; exit 1; }; }
 for k in BANKSTATE DONGLEBANKS BANKHOLD; do awk "/^\/\/ $k-BEGIN/{p=1} p{print} /^\/\/ $k-END/{p=0}" "$M" > "$T/$k.h"; need "$T/$k.h" "$k in MspFc.h"; done
 awk '/^inline void bankFollowTick\(\) \{/{p=1} p{print} p&&/^\}/{exit}' "$M" > "$T/FOLLOW.h"; need "$T/FOLLOW.h" "bankFollowTick in MspFc.h"
-{ sed -n '/^\/\/ LINK-AGES-BEGIN/,/^\/\/ LINK-AGES-END/p' "$ROOT/RXV2/src/1Defs.h" | grep '^constexpr'; grep '^constexpr uint32_t PROBE_HOLDOFF_MS' "$M"; } > "$T/TIMES.h"; need "$T/TIMES.h" "the link's ages in 1Defs.h"
+{ sed -n '/^\/\/ LINK-AGES-BEGIN/,/^\/\/ LINK-AGES-END/p' "$ROOT/RXV2/src/1Defs.h" | grep '^constexpr'; grep '^constexpr uint32_t FC_ARMED_HOLD_MS' "$ROOT/RXV2/src/1Defs.h"; grep '^constexpr uint32_t PROBE_HOLDOFF_MS' "$M"; } > "$T/TIMES.h"; need "$T/TIMES.h" "the link's ages in 1Defs.h"
 c++ -std=c++17 -O1 -w -I"$HERE" -DTIMES_BLOCK="\"$T/TIMES.h\"" -DSTATE_BLOCK="\"$T/BANKSTATE.h\"" -DRULES_BLOCK="\"$T/DONGLEBANKS.h\"" -DHOLD_BLOCK="\"$T/BANKHOLD.h\"" -DFOLLOW_BLOCK="\"$T/FOLLOW.h\"" -c -o "$T/world.o" "$HERE/world.cpp" &
 fast() { sed -E -e 's/([^A-Za-z_.])Date\(\)/\1Fast.now/g' -e 's/Thread\.sleep\(forTimeInterval: /Fast.sleep(/g' -e 's/\.now\(\) \+ ([0-9.]+|\([^)]*\))/.now() + Fast.s(\1)/g' "$1"; }
 fast "$S/SessionCache.swift" | sed 's/FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)\[0\]/URL(fileURLWithPath: ProcessInfo.processInfo.environment["DOCS"]!)/' > "$T/SessionCache.swift"; fast "$S/BankLease.swift" > "$T/BankLease.swift"

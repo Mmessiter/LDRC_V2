@@ -19,7 +19,7 @@ static bool dongleEnabled = true, fcTelemetryEnabled = true, mspBridgeActive = f
 struct { bool detected = true, armed = false; uint32_t armedMs = 1; } fcInfo;
 struct { uint32_t lastMillis = 0; } rx;
 enum { PROTO_CRSF = 1, PROTO_SBUS = 2 }; static int currentProtocol = PROTO_CRSF;
-constexpr uint32_t LINK_QUIET_MS = 3500;
+constexpr uint32_t LINK_QUIET_MS = 3500, FC_ARMED_HOLD_MS = 5000;
 namespace UsbHostMsp { static bool on = false; static bool active() { return on; } }
 static volatile uint8_t mspWaitFunction = 0xFF; static bool mspProbeOutstanding() { return false; }
 static uint8_t telemGuardBeforeSave(const char*) { return 0; }
@@ -110,6 +110,7 @@ int main() {
     OK(fc.boot == 0 && told() == 0, "nothing was saved, and the pages are told bank 1 again (the dongle put it there, not the phone)");
     fresh(); walkTo(5); ask(210, 0, -1, true); selects.clear(); run(12000); OK(selects.empty() && !bankHeld(), "a walk that ends by itself: the dongle finds nothing to do, and sends nothing");
     fresh(); walkTo(3); fc.armed = true; run(60000); OK(fc.pid == 3 && bankHeld(), "armed in the middle: the flight controller takes no select - it is waited out");
+    { fresh(); fc.armed = true; run(600); asks101 = 0; run(60000); const long poll = asks101; fresh(); walkTo(3); fc.armed = true; run(600); asks101 = 0; run(60000); OK(bankHeld() && asks101 <= poll + 1, "... and asked nothing more in the air than ever: the dongle's own question"); fc.armed = false; run(12000); OK(fc.pid == 0, "... home once it is down"); fresh(); walkTo(3); fc.armed = true; run(60000); }
     fc.armed = false; run(8000); OK(fc.pid == 0 && !bankHeld(), "... disarmed: put back on bank 1");
     fresh(); fc.moveSwitch(1); run(300); walkTo(3); fc.moveSwitch(2); run(9000); OK(fc.pid == 2 && !bankHeld(), "the pilot's switch moves after the walk was cut short: the switch's bank stands, it is not taken back");
     fresh(); walkTo(3); ask(210, 4); run(20000); OK(fc.pid == 4 && !bankHeld(), "a page chooses a bank after the walk: the page's bank stands");

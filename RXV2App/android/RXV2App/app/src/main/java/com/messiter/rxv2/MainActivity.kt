@@ -1579,7 +1579,8 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var restDone = 0
     @Volatile private var restTotal = 0
     @Volatile private var restFailures = 0
-    @Volatile private var restFailed = ArrayList<String>()
+    // (Both lists: the page asks for them while the restore adds to them. A plain list breaks off such an answer, 24 Dec 2026.)
+    @Volatile private var restFailed = java.util.concurrent.CopyOnWriteArrayList<String>()
     @Volatile private var restError = ""       // non-empty = the run stopped early, or nothing was saved; the page shows it
     @Volatile private var restWarn = ""        // what the pilot must do about the bank before he flies; the page shows it below
     // What the run actually did — the page's finishing line is built from
@@ -1588,7 +1589,7 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var restWritten = 0      // items written AND verified
     @Volatile private var restSame = 0         // items the FC already held (reads only)
     @Volatile private var restBlind = 0        // of restWritten: declared items with no read-back (the switch assignments)
-    @Volatile private var restWrittenNames = ArrayList<String>()   // the readable items that were written — the page names them
+    @Volatile private var restWrittenNames = java.util.concurrent.CopyOnWriteArrayList<String>()   // the readable items that were written — the page names them
     @Volatile private var restRunning = false
 
     /** Which backup the next restore writes back: null = the pilot's own if
@@ -1601,8 +1602,8 @@ class MainActivity : AppCompatActivity() {
     private fun runRestore() {
         if (restRunning) return
         restRunning = true
-        restPhase = "running"; restDone = 0; restFailures = 0; restFailed = ArrayList(); restError = ""; restWarn = ""
-        restWritten = 0; restSame = 0; restBlind = 0; restWrittenNames = ArrayList()
+        restPhase = "running"; restDone = 0; restFailures = 0; restFailed = java.util.concurrent.CopyOnWriteArrayList(); restError = ""; restWarn = ""
+        restWritten = 0; restSame = 0; restBlind = 0; restWrittenNames = java.util.concurrent.CopyOnWriteArrayList()
         val items = SessionCache.restoreItems(mine = restoreUseMine)
         restTotal = items.size + 1
         if (items.isEmpty()) {
