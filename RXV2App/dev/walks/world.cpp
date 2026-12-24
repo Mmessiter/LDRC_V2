@@ -28,7 +28,7 @@ constexpr uint8_t MSP_PID = 112, MSP_SET_PID = 202, MSP_PID_PROFILE = 94, MSP_SE
 typedef std::vector<uint8_t> Bytes;
 static const int LEN[5] = {34, 43, 17, 28, 25}, GET[5] = {112, 94, 148, 146, 111}, SET[5] = {202, 95, 149, 147, 204};
 static struct { int pid, rate, swLast, swRLast, boot, bootR, saves; bool deaf, armed; Bytes V[5][6], S[5][6]; } fc;
-static struct { bool on; int sw, swR; } tx; static int heardSw, heardSwR; static uint32_t fcFrameMs = 0, probeAt = 0, pollAt = 0; static int W = 15, behindLook = -1, loseFn = 0; static bool andBack = false;
+static struct { bool on; int sw, swR; } tx; static int heardSw, heardSwR; static uint32_t fcFrameMs = 0, probeAt = 0, pollAt = 0; static int W = 15, behindLook = -1, loseFn = 0; static bool andBack = false, armBehindLook = false;
 struct Ev { uint32_t at; char kind; int v; }; static std::vector<Ev> evs;
 static void fcLook() { if (fc.deaf || !fcFrameMs || nowMs - fcFrameMs > 3000) return;
     if (heardSw != fc.swLast) { fc.pid = fc.swLast = heardSw; say("the bank switch: the flight controller goes to bank %d", fc.pid + 1); } if (heardSwR != fc.swRLast) { fc.rate = fc.swRLast = heardSwR; say("the rates switch: the flight controller goes to rates bank %d", fc.rate + 1); } }
@@ -37,7 +37,7 @@ static void mspSendRequest(uint8_t) { probeAt = nowMs + W; }
 static void bankPutBackTick(); static void bankFollowTick();
 static void step(uint32_t ms, bool loop) { for (const uint32_t end = nowMs + ms; nowMs < end;) { nowMs += std::min<uint32_t>(5, end - nowMs);
     for (size_t i = 0; i < evs.size();) { if (evs[i].at > nowMs) { ++i; continue; } const Ev e = evs[i]; evs.erase(evs.begin() + i);
-        if (e.kind == 'o') { tx.on = true; say("THE TRANSMITTER is on"); } else if (e.kind == 'f') { tx.on = false; say("the transmitter is off"); } else if (e.kind == 's') tx.sw = e.v; else if (e.kind == 'S' || e.kind == 'D') { behindLook = e.v; andBack = e.kind == 'D'; } else if (e.kind == 'r') tx.swR = e.v; else if (e.kind == 'd') { fc.deaf = e.v; say(e.v ? "the flight controller gives no answer any more" : "the flight controller answers again"); } else if (e.kind == 'l') loseFn = e.v; else if (e.kind == 'a') { fc.armed = e.v; say(e.v ? "ARMED" : "disarmed"); } }
+        if (e.kind == 'o') { tx.on = true; say("THE TRANSMITTER is on"); } else if (e.kind == 'f') { tx.on = false; say("the transmitter is off"); } else if (e.kind == 's') tx.sw = e.v; else if (e.kind == 'S' || e.kind == 'D') { behindLook = e.v; andBack = e.kind == 'D'; } else if (e.kind == 'r') tx.swR = e.v; else if (e.kind == 'd') { fc.deaf = e.v; say(e.v ? "the flight controller gives no answer any more" : "the flight controller answers again"); } else if (e.kind == 'l') loseFn = e.v; else if (e.kind == 'A') armBehindLook = true; else if (e.kind == 'a') { fc.armed = e.v; say(e.v ? "ARMED" : "disarmed"); } }
     if (tx.on) { heardSw = tx.sw; heardSwR = tx.swR; fcFrameMs = nowMs; if (!dongleEnabled) { rx.lastMillis = nowMs; ++rx.packets; channelMicros[7] = 1000 + 150 * heardSw; channelMicros[8] = 1000 + 150 * heardSwR; } }
     fcLook(); if (probeAt && nowMs >= probeAt) { probeAt = 0; if (!fc.deaf) { mspProbeSentMs = 0; digest(fc.pid, fc.rate); } }
     if (loop) { bankPutBackTick(); if (!dongleEnabled) bankFollowTick(); else if (nowMs - pollAt >= 250 && !mspProbeOutstanding()) { pollAt = mspProbeSentMs = nowMs; mspSendRequest(MSP_STATUS); } } } }
@@ -51,6 +51,7 @@ static bool mspRequestAndWait(uint8_t fn, const uint8_t* req, uint8_t len, uint8
     else if (fn == MSP_STATUS) { r.assign(30, 0); r[6] = fc.armed; r[23] = fc.pid; r[24] = 6; r[25] = fc.rate; r[26] = 6; } else r.assign(20, 1);
     if (fn == loseFn) { loseFn = 0; say("the wire loses the answer to %d", fn); step(1200, false); mspWaitFunction = 0xFF; return false; }
     step(W * 2 / 3 + 1, false); if (fn == MSP_STATUS) digest(pid, rate);
+    if (fn == MSP_STATUS && armBehindLook) { armBehindLook = false; fc.armed = true; say("ARMED, just behind the board's own look"); }
     if (fn == MSP_STATUS && behindLook >= 0) { const int was = tx.sw; tx.sw = behindLook; behindLook = -1; step(10, false); if (andBack) { andBack = false; tx.sw = was; step(10, false); } }
     mspWaitFunction = 0xFF; mspLastForegroundMs = nowMs; if (out && outLen) { memcpy(out, r.data(), r.size()); *outLen = r.size(); } return true; }
 #include HOLD_BLOCK
@@ -63,7 +64,7 @@ int world_msp(int fn, const unsigned char* d, int n, int walk, const char* home,
     if (bankBeforeClientRequest(fn, d, n, walk, hp, hr)) { if (fn == MSP_REBOOT) code = 200; else { const bool ok = mspRequestAndWait(fn, d, n, r, &rn, 1200); bankAfterClientRequest(fn, d, n, ok); code = ok ? 200 : 504; if (fn == 210 && walk && n && !dongleEnabled && bankTxLive() && (d[0] & 0x7F) != (d[0] & 0x80 ? hr : hp)) ++liveSteps; if (ok) { memcpy(out, r, rn); *outLen = rn; } } }
     *end = nowMs; return code; }
 void world_to(unsigned ms) { if (ms > nowMs) step(ms - nowMs, true); }
-void world_init(int dongle, int word, int bank) { dongleEnabled = dongle; W = word; nowMs = 1000; tx = {false, bank, 0}; heardSw = bank; heardSwR = 0; fc.pid = fc.swLast = fc.boot = bank; fc.rate = fc.swRLast = fc.bootR = 0; fc.saves = 0; fc.deaf = fc.armed = false; behindLook = -1; andBack = false; loseFn = 0;
+void world_init(int dongle, int word, int bank) { dongleEnabled = dongle; W = word; nowMs = 1000; tx = {false, bank, 0}; heardSw = bank; heardSwR = 0; fc.pid = fc.swLast = fc.boot = bank; fc.rate = fc.swRLast = fc.bootR = 0; fc.saves = 0; fc.deaf = fc.armed = false; behindLook = -1; andBack = armBehindLook = false; loseFn = 0;
     for (int k = 0; k < 5; ++k) for (int b = 0; b < 6; ++b) { fc.V[k][b].assign(LEN[k], 7); fc.V[k][b][0] = b + 1; fc.V[k][b][1] = k + 1; fc.S[k][b] = fc.V[k][b]; } channelMicros[7] = 1000 + 150 * bank; channelMicros[8] = 1000; }
 void world_event(unsigned at, char kind, int v) { evs.push_back({at, kind, v}); std::stable_sort(evs.begin(), evs.end(), [](const Ev& a, const Ev& b) { return a.at < b.at; }); }
 long world_age(void) { return !dongleEnabled && rx.lastMillis ? (long)(nowMs - rx.lastMillis) : -1; } unsigned world_packets(void) { return rx.packets; }

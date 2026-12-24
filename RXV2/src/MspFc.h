@@ -1337,6 +1337,7 @@ inline bool bankBeforeClientRequest(uint8_t fn, const uint8_t* data, uint8_t len
         return !sure;
     }
     bankOpenHold(walk, homePid, homeRate);
+    if (sure && dongleEnabled && !bankHeld()) return false;   // (as for a select: no step without knowing the way back)
     char m[EventLog::MSG_LEN];
     snprintf(m, sizeof(m), "Bank re-selected for the phone before MSP %u:%s%s", fn,
              needPid ? " PID" : "", needRate ? " rates" : "");
@@ -1457,7 +1458,15 @@ inline void bankPutBackTick() {
             ok = ok && saved;
         }
     }
-    if (ok && (moved || saved)) ok = bankReadSync() && banks.fcPid == banks.switchPid && banks.fcRate == banks.switchRate;
+    bool seen = false;
+    if (ok && (moved || saved)) ok = (seen = bankReadSync()) && banks.fcPid == banks.switchPid && banks.fcRate == banks.switchRate;
+    // (0.9.932) A dongle, and not seen done. As behind a choice of the phone's (bankAfterClientRequest): ARMED in that very moment, and still where it
+    // stood - answered, not done, no word of the switch's. Nobody could look (no answer, a save refused): unknown until the next MSP 101.
+    if (!ok && banks.walk) {
+        if (!seen) banks.fcPid = banks.fcRate = 0xFF;
+        if (!seen || (fcInfo.armed && banks.fcPid  == wasPid))  { banks.leftPid  = wasPid;  banks.maybePid  = seen ? 0xFF : banks.switchPid; }
+        if (!seen || (fcInfo.armed && banks.fcRate == wasRate)) { banks.leftRate = wasRate; banks.maybeRate = seen ? 0xFF : banks.switchRate; }
+    }
     if (!ok && ++banks.tries < 3) return;                   // once more in 2 s
     char m[EventLog::MSG_LEN];
     if (ok) {

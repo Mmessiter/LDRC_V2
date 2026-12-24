@@ -1045,6 +1045,11 @@ final class RestoreRunner {
     /// one (set from /app/restore/start?which=…).
     static var useMine: Bool? = nil
     @Shared private static var running = false
+    // Written by a run that could not save it ("NOTHING IS SAVED ... run the
+    // restore again"). The next run finds it all there and writes nothing:
+    // it saves all the same, else its tick is gone with the next power-up.
+    @Shared private static var unsaved = false
+    @Shared private static var unsavedRestart = false    // ... with the governor or the motor block in it
     @Shared static var phase = "idle"      // idle | running | done
     @Shared static var done = 0
     @Shared static var total = 0
@@ -1060,6 +1065,7 @@ final class RestoreRunner {
     @Shared static var blind = 0           // of `written`: declared items with no read-back (the switch assignments)
     @Shared static var writtenLabels: [String] = []   // the readable items that were written ("PIDs bank 1") — the page names them
     static var progressJSON: Data {
+        let phase = self.phase               // first: "done" is written last, so what is read behind it is complete (an ending in between showed a tick instead of its error)
         let names = failedLabels.map { "\"\($0)\"" }.joined(separator: ",")
         let wnames = writtenLabels.map { "\"\($0.replacingOccurrences(of: "\"", with: "'"))\"" }.joined(separator: ",")
         let err = error.replacingOccurrences(of: "\"", with: "'")
@@ -1175,8 +1181,9 @@ final class RestoreRunner {
                 // MSP ops must not fail the parachute (Malcolm 2026-08-06:
                 // "One was not verified I see").
                 var itemOk = false, already = false
+                var misread = false           // a block was sent, and something else was read back at once: the flight controller had moved on - the block lies in the bank it was on before
                 for attempt in 1...2 {
-                    var ok = true
+                    var ok = true, sent = false
                     already = false
                     let began = Date(), homeWas = banks.home
                     // (A bank it is on already is not chosen again — each choice
@@ -1206,10 +1213,14 @@ final class RestoreRunner {
                             ok = false                       // verify-only item that does not match
                         } else {
                             if !wroteAny { DispatchQueue.main.sync { SessionPrefetcher.writes += 1 } }   // (no automatic copy with this in it)
-                            wroteAny = true
+                            wroteAny = true; sent = true
                             ok = req("/api/msp?fn=\(it.writeFn)&data=\(it.hex)").ok
                             // Verify: read back, compare (reply may be longer — prefix).
-                            if ok && it.readFn != 0 { ok = it.matches(image: req(rq).body) }   // readFn 0 = declared item, no read-back exists
+                            if ok && it.readFn != 0 {        // readFn 0 = declared item, no read-back exists
+                                let back = req(rq).body
+                                ok = it.matches(image: back)
+                                if !ok, !back.isEmpty, it.selectByte != nil, Date().timeIntervalSince(began) < 5 { misread = true }
+                            }
                             // ... and the extra image (mode logic/link bytes) — re-read,
                             // it changed with the write; a slot the FC ignored fails HERE.
                             if let xf = it.extraFn {
@@ -1221,19 +1232,22 @@ final class RestoreRunner {
                     // Banked item: the FC must STILL be on the bank we chose.
                     // A transmitter switched on mid-restore drags the FC onto
                     // its own switch position — the write (and its read-back!)
-                    // would then land in that bank and "verify" perfectly.
-                    if ok, let b = it.selectByte {
+                    // would then land in that bank and "verify" perfectly. Looked at
+                    // behind a block that did not verify too: a switch on its way
+                    // through a middle position leaves it there and moves on.
+                    if let b = it.selectByte, ok || (sent && !lost && !armed) {
                         if let now = banks.look() {
-                            ok = ((b & 0x80) != 0 ? now.rate : now.pid) == (b & 0x7f)
+                            let there = ((b & 0x80) != 0 ? now.rate : now.pid) == (b & 0x7f)
                             // The switch has moved it: home has moved with it. (Home as before, and five quiet seconds
                             // in between: an answer was lost and the board has put the banks back itself - the block
                             // was in by then, and the next try looks at it again.)
-                            if !ok && !already && (banks.home != homeWas || Date().timeIntervalSince(began) < 5) { strayed = true }
+                            if !there && sent && (banks.home != homeWas || Date().timeIntervalSince(began) < 5) { strayed = true }
+                            ok = ok && there
                         } else { ok = false }
                     }
                     if !ok, it.selectByte != nil, txHeard() { txStops() }
                     if lost || (armed && !ok) { break }
-                    if ok { itemOk = true; break }
+                    if ok { itemOk = true; if misread { strayed = true }; break }
                     if stopped || attempt == 2 { break }
                     Thread.sleep(forTimeInterval: 0.6)
                 }
@@ -1260,7 +1274,10 @@ final class RestoreRunner {
             // gives back what it had.)
             let lostBefore = lost
             var saved = true, why = ""
-            if wroteAny && lost { saved = false } else if wroteAny {
+            if wroteAny { unsaved = true }
+            if wroteGov || wroteMotor { unsavedRestart = true }
+            let toSave = unsaved                      // (this run's, or what an earlier one could not save)
+            if toSave && lost { saved = false } else if toSave {
                 saved = req("/api/msp?fn=250").ok
                 if !saved { Thread.sleep(forTimeInterval: 0.6); saved = req("/api/msp?fn=250").ok }
                 why = refusal
@@ -1268,12 +1285,13 @@ final class RestoreRunner {
             // Governor config and the motor block only take effect after an
             // FC restart — reboot only after a CONFIRMED save (an unsaved
             // reboot would throw the whole restore away).
-            if (wroteGov || wroteMotor) && saved { _ = req("/api/msp?fn=68") }
+            if unsavedRestart && saved { _ = req("/api/msp?fn=68") }
+            if saved { unsaved = false; unsavedRestart = false }
             // The last line. Not saved: that first, and never the advice to
             // switch the model off (what was written would be gone).
-            if lost && !(wroteAny && saved) {  // (behind the save: the link may have broken as it was sent)
-                error = lostBefore && wroteAny ? "the link was lost and NOTHING IS SAVED — switch the model off and on, connect again and run the restore again"
-                    : wroteAny ? "the link was lost while the settings were being saved — connect again and run the restore again (it looks at every one)"
+            if lost && !(toSave && saved) {  // (behind the save: the link may have broken as it was sent)
+                error = lostBefore && toSave ? "the link was lost and NOTHING IS SAVED — switch the model off and on, connect again and run the restore again"
+                    : toSave ? "the link was lost while the settings were being saved — connect again and run the restore again (it looks at every one)"
                     : "the link was lost — connect again and run the restore again"
             } else if !saved {
                 error = why.isEmpty ? (txCame ? "the transmitter came on, and " : "") + "NOTHING IS SAVED in the flight controller — leave the model on, "
@@ -1347,6 +1365,7 @@ final class SessionPrefetcher {
     @Shared static var retries = 0         // reads that needed a second try: a weak link, shown live
     @Shared static var error = ""
     static var progressJSON: Data {
+        let phase = self.phase               // first, as in a restore's
         let err = error.replacingOccurrences(of: "\"", with: "'")
         return Data("{\"phase\":\"\(phase)\",\"done\":\(done),\"total\":\(total),\"ok\":\(ok),\"retries\":\(retries),\"error\":\"\(err)\",\"warn\":\"\(warn)\"}".utf8)
     }

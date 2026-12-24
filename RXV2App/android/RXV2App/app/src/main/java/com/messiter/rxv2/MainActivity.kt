@@ -1591,6 +1591,11 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var restBlind = 0        // of restWritten: declared items with no read-back (the switch assignments)
     @Volatile private var restWrittenNames = java.util.concurrent.CopyOnWriteArrayList<String>()   // the readable items that were written — the page names them
     @Volatile private var restRunning = false
+    // Written by a run that could not save it ("NOTHING IS SAVED ... run the
+    // restore again"). The next run finds it all there and writes nothing:
+    // it saves all the same, else its tick is gone with the next power-up.
+    @Volatile private var restUnsaved = false
+    @Volatile private var restUnsavedRestart = false     // ... with the governor or the motor block in it
 
     /** Which backup the next restore writes back: null = the pilot's own if
      *  he has one (set from /app/restore/start?which=…). */
@@ -1689,8 +1694,9 @@ class MainActivity : AppCompatActivity() {
                 // TWO attempts — one radio hiccup among ~50 sequential MSP
                 // ops must not fail the parachute.
                 var itemOk = false; var already = false
+                var misread = false           // a block was sent, and something else was read back at once: the flight controller had moved on - the block lies in the bank it was on before
                 for (attempt in 1..2) {
-                    var ok = true
+                    var ok = true; var sent = false
                     already = false
                     val began = System.currentTimeMillis(); val homeWas = banks.home
                     // (A bank it is on already is not chosen again — each choice
@@ -1719,10 +1725,14 @@ class MainActivity : AppCompatActivity() {
                             ok = false                       // verify-only item that does not match
                         } else {
                             if (!wroteAny) BankLease.appWrites()   // (no automatic copy with this in it)
-                            wroteAny = true
+                            wroteAny = true; sent = true
                             ok = req("/api/msp?fn=${it.writeFn}&data=${it.hex}").first
                             // Verify: read back, compare (reply may be longer — prefix).
-                            if (ok && it.readFn != 0) ok = it.matches(req(rq).second)   // readFn 0 = declared item, no read-back exists
+                            if (ok && it.readFn != 0) {      // readFn 0 = declared item, no read-back exists
+                                val back = req(rq).second
+                                ok = it.matches(back)
+                                if (!ok && back.isNotEmpty() && it.selectByte != null && System.currentTimeMillis() - began < 5000) misread = true
+                            }
                             // ... and the extra image (mode logic/link bytes) — re-read,
                             // it changed with the write; a slot the FC ignored fails HERE.
                             it.extraFn?.let { xf ->
@@ -1734,19 +1744,22 @@ class MainActivity : AppCompatActivity() {
                     // Banked item: the FC must STILL be on the bank we chose.
                     // A transmitter switched on mid-restore drags the FC onto
                     // its own switch position — the write (and its read-back!)
-                    // would then land in that bank and "verify" perfectly.
+                    // would then land in that bank and "verify" perfectly. Looked at
+                    // behind a block that did not verify too: a switch on its way
+                    // through a middle position leaves it there and moves on.
                     val sel = it.selectByte
-                    if (ok && sel != null) {
+                    if (sel != null && (ok || (sent && !lost && !armed))) {
                         val now = banks.look()
-                        ok = now != null && (if ((sel and 0x80) != 0) now.second else now.first) == (sel and 0x7f)
+                        val there = now != null && (if ((sel and 0x80) != 0) now.second else now.first) == (sel and 0x7f)
                         // The switch has moved it: home has moved with it. (Home as before, and five quiet seconds in
                         // between: an answer was lost and the board has put the banks back itself - the block was in by
                         // then, and the next try looks at it again.)
-                        if (!ok && now != null && !already && (banks.home != homeWas || System.currentTimeMillis() - began < 5000)) strayed = true
+                        if (!there && now != null && sent && (banks.home != homeWas || System.currentTimeMillis() - began < 5000)) strayed = true
+                        ok = ok && there
                     }
                     if (!ok && sel != null && txHeard()) txStops()
                     if (lost || (armed && !ok)) break
-                    if (ok) { itemOk = true; break }
+                    if (ok) { itemOk = true; if (misread) strayed = true; break }
                     if (stopped || attempt == 2) break
                     Thread.sleep(600)
                 }
@@ -1773,7 +1786,10 @@ class MainActivity : AppCompatActivity() {
             // gives back what it had.)
             val lostBefore = lost
             var saved = true; var why = ""
-            if (wroteAny && lost) saved = false else if (wroteAny) {
+            if (wroteAny) restUnsaved = true
+            if (wroteGov || wroteMotor) restUnsavedRestart = true
+            val toSave = restUnsaved                  // (this run's, or what an earlier one could not save)
+            if (toSave && lost) saved = false else if (toSave) {
                 saved = req("/api/msp?fn=250").first
                 if (!saved) { Thread.sleep(600); saved = req("/api/msp?fn=250").first }
                 why = bleRefusal
@@ -1781,12 +1797,13 @@ class MainActivity : AppCompatActivity() {
             // Governor config and the motor block only take effect after an
             // FC restart — reboot only after a CONFIRMED save (an unsaved
             // reboot would throw the whole restore away).
-            if ((wroteGov || wroteMotor) && saved) req("/api/msp?fn=68")
+            if (restUnsavedRestart && saved) req("/api/msp?fn=68")
+            if (saved) { restUnsaved = false; restUnsavedRestart = false }
             // The last line. Not saved: that first, and never the advice to
             // switch the model off (what was written would be gone).
-            if (lost && !(wroteAny && saved)) {  // (behind the save: the link may have broken as it was sent)
-                restError = if (lostBefore && wroteAny) "the link was lost and NOTHING IS SAVED — switch the model off and on, connect again and run the restore again"
-                            else if (wroteAny) "the link was lost while the settings were being saved — connect again and run the restore again (it looks at every one)"
+            if (lost && !(toSave && saved)) {  // (behind the save: the link may have broken as it was sent)
+                restError = if (lostBefore && toSave) "the link was lost and NOTHING IS SAVED — switch the model off and on, connect again and run the restore again"
+                            else if (toSave) "the link was lost while the settings were being saved — connect again and run the restore again (it looks at every one)"
                             else "the link was lost — connect again and run the restore again"
             } else if (!saved) {
                 restError = if (why.isEmpty()) (if (txCame) "the transmitter came on, and " else "") + "NOTHING IS SAVED in the flight controller — leave the model on, " +

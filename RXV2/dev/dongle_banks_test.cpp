@@ -35,6 +35,7 @@ struct Fc { int armBehind101 = 0, swBehindSelect = -1; bool armLater = false, de
     bool armed = false, deaf = false; int P[6], boot = 0, bootR = 0; int V[4][6];   // V: advanced PIDs (95), rescue (147), governor (149), rates (204), one number a bank
     int loseReply = 0, loseReq = 0, saves = 0;          // in 1000: done but the answer lost; lost on the way there
     int only = 0;                                       // ... for this function alone (0: all)
+    int good101 = 0, lose101 = 0;                       // after so many good answers to "where are you" the next ones are lost
     char by = 'S';                                      // who moved the bank last: S its switch (or its start), P the phone or the dongle
     void reset() { pid = rate = 0; sw = swR = -1; swLast = swRLast = 0; armed = deaf = false; boot = bootR = 0; by = 'S'; loseReply = loseReq = saves = only = 0; for (int i = 0; i < 6; ++i) { P[i] = 1000 + i; for (auto& v : V) v[i] = 2000 + i; } }
     void look() { if (sw >= 0 && sw != swLast) { pid = sw; swLast = sw; by = 'S'; } if (swR >= 0 && swR != swRLast) { rate = swR; swRLast = swR; } }
@@ -50,13 +51,15 @@ static bool mspRequestAndWait(uint8_t fn, const uint8_t* req, uint8_t len, uint8
     if (outLen) *outLen = 0;
     const bool may = !fc.only || fc.only == fn;
     if (may && fc.loseReq && (int)(wire() % 1000) < fc.loseReq) { nowMs += 1200; return false; }
-    const bool lost = may && fc.loseReply && (int)(wire() % 1000) < fc.loseReply;
+    bool lost = may && fc.loseReply && (int)(wire() % 1000) < fc.loseReply;
+    if (fn == MSP_STATUS && fc.lose101) { if (fc.good101) --fc.good101; else { --fc.lose101; lost = true; } }
     if (fn == MSP_SELECT_SETTING && len && fc.deafBehindSelect) { fc.deafBehindSelect = false; fc.deaf = true; }
     if (fn == MSP_SELECT_SETTING && len) { selects.push_back(req[0]); if (!fc.armed) { int v = req[0] & 0x7F; if (v >= 6) v = 0; (req[0] & 0x80 ? fc.rate : fc.pid) = v; if (!(req[0] & 0x80)) fc.by = 'P'; } if (fc.swBehindSelect >= 0) { const int b = fc.swBehindSelect; fc.swBehindSelect = -1; fc.moveSwitch(b); } }
     else if (fn == MSP_SET_PID && len >= 2) fc.P[fc.pid] = req[0] | req[1] << 8;
     else if (fn == MSP_PID && out) { out[0] = fc.P[fc.pid] & 255; out[1] = fc.P[fc.pid] >> 8; if (outLen) *outLen = 2; }
     else if ((fn == 95 || fn == 147 || fn == 149) && len >= 2) fc.V[fn == 95 ? 0 : fn == 147 ? 1 : 2][fc.pid] = req[0] | req[1] << 8;
     else if (fn == 204 && len >= 2) fc.V[3][fc.rate] = req[0] | req[1] << 8;
+    else if (fn == MSP_EEPROM_WRITE && fc.armed) return false;   // armed, it refuses a save
     else if (fn == MSP_EEPROM_WRITE) { ++fc.saves; fc.boot = fc.pid; fc.bootR = fc.rate; fc.swLast = fc.pid; fc.swRLast = fc.rate; fc.look(); }
     else if (fn == MSP_STATUS && !lost) {              // the digest, as mspDeliverResponse has it
         fcInfo.armed = fc.armed; fcInfo.armedMs = nowMs; banks.fcPid = fc.pid; banks.fcRate = fc.rate; banks.pidCount = banks.rateCount = 6;
@@ -182,6 +185,18 @@ int main() {
         if (fc.pid != home || fc.rate != homeR) ++astray; if (fc.saves && (fc.boot != home || fc.bootR != homeR) && fc.boot != was) ++boots;
         for (int b = 0; b < 6; ++b) { if (fc.P[b] != 1000 + b && fc.P[b] != ((7 + b) | 77 << 8)) ++stray; for (auto& v : fc.V) if (v[b] != 2000 + b && v[b] != ((7 + b) | 77 << 8)) ++stray; } }
       char m[260]; snprintf(m, sizeof m, "%ld walks and restores, an answer lost in %ld: %ld ended on another bank, %ld blocks in another bank, %ld wrong boot banks", walks, lostAny, astray, stray, boots); OK(lostAny > 300 && astray == 0 && stray == 0 && boots == 0, m); }
+    // the board's OWN put-back (the phone gone for five seconds), and he arms between its look and its choice: answered, not done - no word of his switch's
+    for (int r = 0; r < 2; ++r) { fresh(); fc.moveSwitch(3); fc.moveRates(1); run(300); ask(101, -1, -1, true); ask(210, r ? 0x82 : 2, -1, true); run(4900); polls = false; fc.armBehind101 = 1; run(300); polls = true; const bool race = fc.armed && (r ? fc.rate : fc.pid) == 2; run(20000); fc.armed = false; run(12000);
+      OK(race && fc.pid == 3 && fc.rate == 1, r ? "... the rates bank too" : "armed in the very moment of the board's own put-back: home all the same, after the flight"); }
+    // ... the same behind a restore's save: the put-back saves too, and the armed flight controller refuses it
+    { fresh(); fc.moveSwitch(3); run(300); ask(101, -1, -1, true); ask(210, 2, -1, true); ask(250, -1, -1, true); fc.moveSwitch(3); fc.pid = 2; run(4900); polls = false; fc.armBehind101 = 1; run(300); polls = true; const bool race = fc.armed && fc.pid == 2; run(20000); fc.armed = false; run(12000);
+      OK(race && fc.pid == 3 && fc.boot == 3, "... with a save to make good as well: home, and saved there"); }
+    // ... not armed, and his switch moves to the very bank the walk stood on, right behind the board's own choice: that IS its word
+    { fresh(); fc.moveSwitch(3); run(300); ask(101, -1, -1, true); ask(210, 2, -1, true); run(4900); polls = false; fc.swBehindSelect = 2; run(300); polls = true; const bool met = fc.swBehindSelect < 0 && fc.pid == 2; run(20000);
+      OK(met && fc.pid == 2, "not armed, his switch moves to the walk's bank right behind the board's own choice: its word"); }
+    // ... and a write whose way back is not known (the bank had been put back; asked where it stands, the flight controller does not answer): not sent
+    { fresh(); fc.moveSwitch(3); run(300); ask(101, -1, -1, true); ask(210, 2, -1, true); run(12000); const bool home1 = fc.pid == 3; polls = false; fc.good101 = 1; fc.lose101 = 2; ask(202, 7, 7, true); fc.lose101 = 0; polls = true; const bool not_ = !sent && fc.P[2] == 1002; ask(210, 4, -1, true); run(12000);
+      OK(home1 && not_ && fc.pid == 3, "a write with no known way back: not sent, and home all the same"); }
     // ================= 9. a receiver and the newer apps' marks: as without them - but a write goes into its bank or not at all
     { std::mt19937 r(99); long differ = 0, refused = 0, wrongBank = 0, asks = 0;
       for (int g = 0; g < 1500; ++g) { std::string log[2]; const uint32_t seed = r();
