@@ -199,6 +199,8 @@ zsh dev/dongle_banks_test.sh | tail -1 | grep -q "ALL PASS" || die "dev/dongle_b
 ok "dongle_banks_test (the app's walk through the banks: every write into its own bank, and home at the end)"
 zsh "$APPS/dev/bank_test.sh" | tail -1 | grep -q "ALL PASS" || die "RXV2App/dev/bank_test.sh failed - run it to see why"
 ok "iPhone bank_test (the banks have one holder at a time)"
+zsh "$APPS/dev/walks/walk_test.sh" 2>&1 | tail -1 | grep -q "ALL PASS" || die "RXV2App/dev/walks/walk_test.sh failed - run it to see which scene"
+ok "walk_test (the app's real backup, restore and offline edits over the board's real bank code: 26 scenes)"
 JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}" "$ANDROID/gradlew" -p "$ANDROID" --offline -q testDebugUnitTest > /dev/null 2>&1 || die "the Android app's unit tests failed - run ./gradlew testDebugUnitTest in $ANDROID"
 ok "Android unit tests (the banks, the reply framer)"
 node dev/gear_test.js | tail -1 | grep -q "ALL PASS" || die "dev/gear_test.js failed - run it to see why"

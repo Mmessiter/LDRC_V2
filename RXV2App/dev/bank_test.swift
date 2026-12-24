@@ -35,7 +35,7 @@ do { let f = Fc(2, 1), w = f.walk()!; f.refuse = 503; ok(!w.go(pid: 5) && !w.ste
 ok(BankWalk.path(0x83, home: (pid: 1, rate: 2)) == "/api/msp?fn=210&data=83&walk=1&home=0102", "what the board is asked for a bank")
 do { let f = Fc(2, 1), w = f.walk()!; _ = w.go(pid: 3); _ = w.look(); f.loseReply = true; ok(!w.go(pid: 4) && w.look()!.pid == 4, "a choice without an answer, done all the same"); f.stuck = true; ok(!w.go(pid: 5) && w.look()!.pid == 4, "... or not done"); f.loseReply = false; f.stuck = false; ok(w.go(pid: 5) && w.goHome() && f.pid == 2, "... is no word of the switch's: home is where it was") }
 do { let f = Fc(2, 1), w = f.walk()!; f.loseReply = true; ok(!w.go(pid: 4) && !w.go(pid: 4) && f.sent == [4, 4], "after a choice without an answer it is chosen again") }
-do { let f = Fc(2, 1), w = f.walk()!; _ = w.go(pid: 5); f.stuck = true; ok(!w.goHome(), "said when it cannot be put back"); f.stuck = false; f.deaf = 99; ok(!w.goHome(), "... or when nobody can look") }
+do { let f = Fc(2, 1), w = f.walk()!; _ = w.go(pid: 5); f.stuck = true; ok(!w.goHome(), "said when it cannot be put back"); f.stuck = false; do { let g = Fc(2, 1), v = g.walk()!; _ = v.go(rate: 5); g.stuck = true; ok(!v.goHome(), "... nor the rates bank") }; f.deaf = 99; ok(!w.goHome(), "... or when nobody can look") }
 // ---- at random: answers lost, the switches moved; at the end it stands where the switch - or nobody - has put it
 do {
     var astray = 0, moved = 0
@@ -43,9 +43,9 @@ do {
         let f = Fc(Int.random(in: 0..<6), Int.random(in: 0..<6)); guard let w = f.walk() else { continue }; var hp = f.pid, hr = f.rate
         for _ in 0..<12 {
             f.loseReply = Int.random(in: 0..<20) == 0; f.stuck = f.loseReply && Bool.random(); f.deaf = Int.random(in: 0..<20) == 0 ? 1 : 0
-            let b = Int.random(in: 0..<6), was = (f.pid, f.rate); if Bool.random() { _ = w.go(pid: b) } else { _ = w.go(rate: b) }
+            let b = Int.random(in: 0..<6), was = (f.pid, f.rate), lossy = f.loseReply; if Bool.random() { _ = w.go(pid: b) } else { _ = w.go(rate: b) }
             f.loseReply = false; f.stuck = false
-            if Int.random(in: 0..<8) == 0 { let s = Int.random(in: 0..<6); if Bool.random() { if s != f.pid && s != was.0 && s != b { f.pid = s; hp = s; moved += 1 } } else if s != f.rate && s != was.1 && s != b { f.rate = s; hr = s; moved += 1 } }
+            if Int.random(in: 0..<8) == 0 { let s = Int.random(in: 0..<6); if Bool.random() { if s != f.pid && (s != was.0 || !lossy) && s != b { f.pid = s; hp = s; moved += 1 } } else if s != f.rate && (s != was.1 || !lossy) && s != b { f.rate = s; hr = s; moved += 1 } }
             _ = w.look()
         }
         f.deaf = 0; if !w.goHome() || f.pid != hp || f.rate != hr { astray += 1 }
@@ -73,6 +73,10 @@ do {
     }
     ok(missed == 0 && falseAlarm == 0 && heardN > 3000 && quietN > 3000, "36000 looks at random (\(heardN) heard, \(quietN) not): \(missed) missed, \(falseAlarm) false alarms")
 }
+// ---- the switch moves to the bank the walk stood on just before: the choice since then was answered, so it is the switch's word; without an answer it may simply not have been done
+do { let f = Fc(0, 0), w = f.walk()!; _ = w.go(pid: 2); _ = w.look(); _ = w.go(pid: 3); f.pid = 2; _ = w.look(); ok(w.home == (pid: 2, rate: 0), "the switch moves to the bank before, the choice had been answered: its word")
+     _ = w.go(rate: 2); _ = w.look(); _ = w.go(rate: 3); f.rate = 2; _ = w.look(); ok(w.home == (pid: 2, rate: 2), "... the rates bank too")
+     let g = Fc(0, 0), v = g.walk()!; _ = v.go(pid: 2); _ = v.look(); g.loseReply = true; g.stuck = true; _ = v.go(pid: 3); _ = v.look(); _ = v.go(rate: 3); _ = v.look(); ok(v.home == (pid: 0, rate: 0), "... no answer, and not done: nobody's word") }
 // ---- no answer to the look behind a block, twice (28 s): the board has put the banks back meanwhile. The next block's bank is chosen again, though it is "the same one"
 do { let f = Fc(0, 0), w = f.walk()!; _ = w.go(pid: 1); _ = w.look(); f.deaf = 2; ok(w.look() == nil, "a look without an answer"); f.pid = 0; f.sent = []; ok(w.go(pid: 1) && f.sent == [1] && f.pid == 1, "... the bank is chosen afresh (a restore wrote bank 2's block into the bank he flies)")
      _ = w.go(rate: 3); _ = w.look(); f.deaf = 2; _ = w.look(); f.rate = 0; f.sent = []; ok(w.go(rate: 3) && f.sent == [0x83] && f.rate == 3, "... the rates bank too") }

@@ -612,6 +612,9 @@ object SessionCache {
         val h = statusHex.uppercase()
         if (h.length < 54) return null
         fun byte(i: Int) = h.substring(2 * i, 2 * i + 2).toIntOrNull(16)
+        // ARMED (byte 6, bit 0): it answers a choice of bank with yes and does
+        // not do it, and no walk has any business there.
+        if ((byte(6) ?: return null) and 1 != 0) return null
         val p = byte(23) ?: return null; val pc = byte(24) ?: return null
         val r = byte(25) ?: return null; val rc = byte(26) ?: return null
         if (pc !in 1..8 || rc !in 1..8 || p >= pc || r >= rc) return null

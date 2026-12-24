@@ -164,17 +164,19 @@ class BankWalk private constructor(
      *  not, nobody knows. */
     private fun notDone(code: Int) = code in 400..503
 
-    /** Where is it now? Neither where this walk put it nor where it was before
-     *  that: the model's own switch has moved it (a dongle cannot see that
-     *  transmitter) - there is where it belongs from now on. null = no answer:
+    /** Where is it now? Not where this walk put it: the model's own switch has
+     *  moved it (a dongle cannot see that transmitter) - there is where it
+     *  belongs from now on. Only behind a choice without an answer it may
+     *  simply stand where it was before. null = no answer (or armed: then it
+     *  says yes to a choice and does not do it):
      *  nobody knows where it is, the next bank is chosen afresh (the board puts
      *  the banks back when it hears nothing for a while: a restore wrote a
      *  block into the bank he flies, 23 Dec 2026). */
     fun look(): Pair<Int, Int>? {
         val now = ask() ?: ask()
         if (now == null) { surePid = false; sureRate = false; return null }
-        if (now.first != cur.first && now.first != seen.first) home = Pair(now.first, home.second)
-        if (now.second != cur.second && now.second != seen.second) home = Pair(home.first, now.second)
+        if (now.first != cur.first && (surePid || now.first != seen.first)) home = Pair(now.first, home.second)
+        if (now.second != cur.second && (sureRate || now.second != seen.second)) home = Pair(home.first, now.second)
         cur = now; seen = now; surePid = true; sureRate = true
         return now
     }
@@ -189,8 +191,10 @@ class BankWalk private constructor(
         for (turn in 1..3) {
             val now = look() ?: return false
             if (now == home) return true
-            if (now.first != home.first) goPid(home.first)
-            if (now.second != home.second) goRate(home.second)
+            // (A yes is not believed here: a flight controller that says it and
+            // does not do it must be noticed, not taken for the switch's word.)
+            if (now.first != home.first) { goPid(home.first); surePid = false }
+            if (now.second != home.second) { goRate(home.second); sureRate = false }
         }
         return look() == home
     }

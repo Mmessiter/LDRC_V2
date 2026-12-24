@@ -312,7 +312,7 @@ extension RootView {
             BankLease.giveBack()                         // the pages go on
             if !keepEdits { SessionCache.savePending(model: "", edits: []) }
             sendResult = msg
-            DispatchQueue.main.asyncAfter(deadline: .now() + (keepEdits ? 6 : 3)) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + (keepEdits ? 10 : 3)) {
                 sendShowing = false
             }
         }
@@ -323,15 +323,17 @@ extension RootView {
                 } else {
                     // A step never arrived (model off? radio drop?) — the
                     // edits are NOT lost; offer again next time.
-                    finish("⚠️ The link broke off and nothing was saved. The "
-                         + "edits are kept. Switch the model off and on, then "
-                         + "try again (transmitter off).", keepEdits: true)
+                    finish("⚠️ The transmitter came on, or the link broke off: "
+                         + "nothing was saved. The edits are kept. Before you fly, "
+                         + "switch the model off and on. Then try again "
+                         + "(transmitter off).", keepEdits: true)
                 }
                 return
             }
             guard link.isReady, link.breaks == breaks else {
                 finish("⚠️ The link was lost and nothing was saved. The edits are kept. "
-                     + "Switch the model off and on, connect, and send them again (transmitter off).", keepEdits: true)
+                     + "Before you fly, switch the model off and on. Then connect and "
+                     + "send them again (transmitter off).", keepEdits: true)
                 return
             }
             let p = queue.removeFirst()

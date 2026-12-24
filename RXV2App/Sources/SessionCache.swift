@@ -712,12 +712,14 @@ extension SessionCache {
     /// (Rotorflight 4.6 — checked against the Goblin's own reply, where
     /// byte 24 reads 06). The earlier code read 24/26, i.e. the counts, so
     /// every "put the FC back on its own bank" selected bank 6 → RF clamps
-    /// that to bank 1. nil when the reply doesn't make sense.
+    /// that to bank 1. nil when the reply doesn't make sense - and when it is
+    /// ARMED (byte 6, bit 0): then it answers a choice of bank with yes and
+    /// does not do it, and no walk has any business there.
     static func fcBanks(statusHex: String) -> (pid: Int, rate: Int)? {
         let h = Array(statusHex.uppercased())
         guard h.count >= 54 else { return nil }
         func byte(_ i: Int) -> Int? { Int(String(h[(2 * i)..<(2 * i + 2)]), radix: 16) }
-        guard let p = byte(23), let pc = byte(24), let r = byte(25), let rc = byte(26),
+        guard let flags = byte(6), flags & 1 == 0, let p = byte(23), let pc = byte(24), let r = byte(25), let rc = byte(26),
               pc > 0, pc <= 8, rc > 0, rc <= 8, p < pc, r < rc else { return nil }
         return (p, r)
     }
@@ -1066,6 +1068,7 @@ final class RestoreRunner {
         // Every request says that it is the app's own walk, and where the banks
         // belong (BankWalk.mark).
         var walkHome: (() -> BankWalk.Banks)? = nil
+        var refusal = ""                       // why the receiver itself would not do the last thing (409)
         func req(_ p: String) -> (ok: Bool, body: String, code: Int) {
             let sem = DispatchSemaphore(value: 0)
             var ok = false, body = "", code = -1            // (-1 = no answer)
@@ -1076,7 +1079,9 @@ final class RestoreRunner {
                 link.request(method: "GET", path: path, headers: [:], body: nil) { result in
                     if case .success(let resp) = result {
                         code = resp.code == 0 ? 200 : resp.code
-                        if code == 200 { ok = true; body = String(data: resp.body, encoding: .utf8) ?? "" }
+                        let text = String(data: resp.body, encoding: .utf8) ?? ""
+                        if code == 200 { ok = true; body = text }
+                        refusal = code == 409 ? text : ""
                     }
                     sem.signal()
                 }
@@ -1088,13 +1093,13 @@ final class RestoreRunner {
         // The FC's banks right now (nil = MSP_STATUS unreadable).
         func fcBanks() -> (pid: Int, rate: Int)? { SessionCache.fcBanks(statusHex: req("/api/msp?fn=101").body) }
         // Has the transmitter been on, now or since the last look (TxWatch)?
-        // A dongle cannot see it: asked once, not again. No answer: asked
-        // again before the next item.
+        // A dongle cannot see it: asked once, not again.
         var isDongle = false, watch = TxWatch(), lookedAt = Date.distantPast
         func txHeard() -> Bool {
+            defer { lookedAt = Date() }
             for _ in 1...2 where !isDongle && !lost {
                 guard let obj = try? JSONSerialization.jsonObject(with: Data(req("/api/state.json").body.utf8)) as? [String: Any] else { continue }
-                lookedAt = Date(); isDongle = obj["dongle"] as? Bool ?? false
+                isDongle = obj["dongle"] as? Bool ?? false
                 return watch.heard(obj)
             }
             return false
@@ -1121,6 +1126,7 @@ final class RestoreRunner {
             walkHome = { banks.home }
             var wroteGov = false, wroteMotor = false, wroteAny = false
             var stopped = false, txCame = false, bankNow = -1
+            var strayed = false        // the switch moved while a bank's block was written: it may have landed in the switch's bank
             func txStops() {
                 error = "the transmitter came on — restore stopped (switch it off and run the restore again)"
                 stopped = true; txCame = true
@@ -1193,7 +1199,10 @@ final class RestoreRunner {
                     // its own switch position — the write (and its read-back!)
                     // would then land in that bank and "verify" perfectly.
                     if ok, let b = it.selectByte {
-                        if let now = banks.look() { ok = ((b & 0x80) != 0 ? now.rate : now.pid) == (b & 0x7f) } else { ok = false }
+                        if let now = banks.look() {
+                            ok = ((b & 0x80) != 0 ? now.rate : now.pid) == (b & 0x7f)
+                            if !ok && !already { strayed = true }
+                        } else { ok = false }
                     }
                     if !ok, it.selectByte != nil, txHeard() { txStops() }
                     if lost { break }
@@ -1222,11 +1231,12 @@ final class RestoreRunner {
             // (the FC already held it all) → nothing to save, no flash stall.
             // (The link gone: nothing is saved - switching the model off and on
             // gives back what it had.)
-            if lost && error.isEmpty { error = "the link was lost — connect again and run the restore again" }
-            var saved = true
+            let lostBefore = lost
+            var saved = true, why = ""
             if wroteAny && lost { saved = false } else if wroteAny {
                 saved = req("/api/msp?fn=250").ok
                 if !saved { Thread.sleep(forTimeInterval: 0.6); saved = req("/api/msp?fn=250").ok }
+                why = refusal
             }
             // Governor config and the motor block only take effect after an
             // FC restart — reboot only after a CONFIRMED save (an unsaved
@@ -1234,12 +1244,18 @@ final class RestoreRunner {
             if (wroteGov || wroteMotor) && saved { _ = req("/api/msp?fn=68") }
             // The last line. Not saved: that first, and never the advice to
             // switch the model off (what was written would be gone).
-            if !saved && !lost {
-                error = (txCame ? "the transmitter came on, and " : "") + "NOTHING IS SAVED in the flight controller — leave the model on, "
-                    + (txCame ? "switch the transmitter off, " : "") + "and run the restore again"
+            if lost && !(wroteAny && saved) {  // (behind the save: the link may have broken as it was sent)
+                error = lostBefore && wroteAny ? "the link was lost and NOTHING IS SAVED — switch the model off and on, connect again and run the restore again"
+                    : wroteAny ? "the link was lost while the settings were being saved — connect again and run the restore again (it looks at every one)"
+                    : "the link was lost — connect again and run the restore again"
+            } else if !saved {
+                error = why.isEmpty ? (txCame ? "the transmitter came on, and " : "") + "NOTHING IS SAVED in the flight controller — leave the model on, "
+                    + (txCame ? "switch the transmitter off, " : "") + "and run the restore again" : "NOTHING IS SAVED: " + String(why.prefix(200))
+            } else if strayed && !stopped {
+                error = "the model's bank switch moved while the settings were written — switch the transmitter off and run the restore again"
             }
             if banks.stepped && (!isHome || txCame) {
-                warn = txCame ? BankWalk.warningTx("restore") : !saved && !lost ? BankWalk.warningOnce : BankWalk.warning
+                warn = txCame && !stopped ? BankWalk.warningTx("restore") : txCame || (!saved && !lost) ? BankWalk.warningOnce : BankWalk.warning
             }
             done += 1
             phase = "done"

@@ -61,7 +61,9 @@ class BankLeaseTest {
     @Test fun theBoardIsToldWhereHomeIs() { assertEquals("/api/msp?fn=210&data=83&walk=1&home=0102", BankWalk.path(0x83, Pair(1, 2))); val f = Fc(2, 1); val w = BankWalk.begin(f::ask, f::choose)!!; w.goPid(4); assertEquals(Pair(2, 1), f.told) }
     @Test fun aChoiceWithoutAnAnswerIsNoWordOfTheSwitchs() { val f = Fc(2, 1); val w = BankWalk.begin(f::ask, f::choose)!!; w.goPid(3); w.look(); f.loseReply = true; assertFalse(w.goPid(4)); assertEquals(4, w.look()!!.first); f.stuck = true; assertFalse(w.goPid(5)); assertEquals(4, w.look()!!.first); f.loseReply = false; f.stuck = false; assertTrue(w.goPid(5)); assertTrue(w.goHome()); assertEquals(2, f.pid) }
     @Test fun askedAgainAfterAChoiceWithoutAnAnswer() { val f = Fc(2, 1); val w = BankWalk.begin(f::ask, f::choose)!!; f.loseReply = true; assertFalse(w.goPid(4)); assertFalse(w.goPid(4)); assertEquals(listOf(4, 4), f.sent) }
-    @Test fun saidWhenItCannotBePutBack() { val f = Fc(2, 1); val w = BankWalk.begin(f::ask, f::choose)!!; w.goPid(5); f.stuck = true; assertFalse(w.goHome()); f.stuck = false; f.deaf = 99; assertFalse(w.goHome()) }
+    @Test fun saidWhenItCannotBePutBack() { val f = Fc(2, 1); val w = BankWalk.begin(f::ask, f::choose)!!; w.goPid(5); f.stuck = true; assertFalse(w.goHome()); f.stuck = false
+        val g = Fc(2, 1); val v = BankWalk.begin(g::ask, g::choose)!!; v.goRate(5); g.stuck = true; assertFalse("nor the rates bank", v.goHome())
+        f.deaf = 99; assertFalse(w.goHome()) }
     @Test fun aRestoreInTheQueueTakesThemAndTheRestWaitOn() {
         assertTrue(BankLease.take("backup"))
         val order = ArrayList<String>()
@@ -104,6 +106,13 @@ class BankLeaseTest {
         }
         assertEquals("missed", 0, missed); assertEquals("false alarms", 0, falseAlarm); assertTrue("$heardN heard, $quietN not", heardN > 3000 && quietN > 3000)
     }
+    /** The switch moves to the bank the walk stood on just before: the choice since then was answered, so it is the switch's word; without an answer it may simply not have been done. */
+    @Test fun theSwitchMovesToTheBankBefore() { val f = Fc(0, 0); val w = BankWalk.begin(f::ask, f::choose)!!; w.goPid(2); w.look(); w.goPid(3); f.pid = 2; w.look(); assertEquals(Pair(2, 0), w.home)
+        w.goRate(2); w.look(); w.goRate(3); f.rate = 2; w.look(); assertEquals(Pair(2, 2), w.home)
+        val g = Fc(0, 0); val v = BankWalk.begin(g::ask, g::choose)!!; v.goPid(2); v.look(); g.loseReply = true; g.stuck = true; v.goPid(3); v.look(); v.goRate(3); v.look(); assertEquals("nobody's word", Pair(0, 0), v.home) }
+    /** An ARMED flight controller answers a choice of bank with yes and does not do it: for a walk it is as if it gave no answer. */
+    @Test fun anArmedFlightControllerIsNoPlaceForAWalk() { val b = ByteArray(30); b[23] = 2; b[24] = 6; b[25] = 1; b[26] = 6; fun hex() = b.joinToString("") { "%02X".format(it) }
+        assertEquals(Pair(2, 1), SessionCache.fcBanks(hex())); b[6] = 1; assertTrue(SessionCache.fcBanks(hex()) == null); b[6] = 4; assertEquals(Pair(2, 1), SessionCache.fcBanks(hex())) }
     /** No answer to the look behind a block, twice (28 s): the board has put the banks back meanwhile. The next block's bank is chosen again, though it is "the same one". */
     @Test fun aLookWithoutAnAnswerAndTheBankIsChosenAfresh() { val f = Fc(0, 0); val w = BankWalk.begin(f::ask, f::choose)!!; w.goPid(1); w.look(); f.deaf = 2; assertTrue(w.look() == null); f.pid = 0; f.sent.clear(); assertTrue(w.goPid(1)); assertEquals(listOf(1), f.sent); assertEquals(1, f.pid)
         w.goRate(3); w.look(); f.deaf = 2; w.look(); f.rate = 0; f.sent.clear(); assertTrue(w.goRate(3)); assertEquals(listOf(0x83), f.sent); assertEquals(3, f.rate) }

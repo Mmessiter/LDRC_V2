@@ -1564,8 +1564,8 @@ class MainActivity : AppCompatActivity() {
             } else {
                 // A step never arrived (model off? radio drop?) — the edits
                 // are NOT lost; the offer returns next time.
-                finish("⚠️ The link broke off and nothing was saved. The edits are kept.\n" +
-                       "Switch the model off and on, then try again (transmitter off).", 6000)
+                finish("⚠️ The transmitter came on, or the link broke off: nothing was saved. The edits are kept.\n" +
+                       "Before you fly, switch the model off and on. Then try again (transmitter off).", 9000)
             }
         }.start()
     }
@@ -1634,17 +1634,18 @@ class MainActivity : AppCompatActivity() {
             // The FC's banks right now (null = MSP_STATUS unreadable).
             fun fcBanks(): Pair<Int, Int>? = SessionCache.fcBanks(req("/api/msp?fn=101").second)
             // Has the transmitter been on, now or since the last look (TxWatch)?
-            // A dongle cannot see it: asked once, not again. No answer: asked
-            // again before the next item.
+            // A dongle cannot see it: asked once, not again.
             var isDongle = false; val watch = TxWatch(); var lookedAt = 0L
             fun txHeard(): Boolean {
-                for (turn in 1..2) {
-                    if (isDongle || lost) return false
-                    val st = runCatching { JSONObject(req("/api/state.json").second) }.getOrNull() ?: continue
-                    lookedAt = System.currentTimeMillis(); isDongle = st.optBoolean("dongle", false)
-                    return txHeardIn(st, watch)
-                }
-                return false
+                try {
+                    for (turn in 1..2) {
+                        if (isDongle || lost) return false
+                        val st = runCatching { JSONObject(req("/api/state.json").second) }.getOrNull() ?: continue
+                        isDongle = st.optBoolean("dongle", false)
+                        return txHeardIn(st, watch)
+                    }
+                    return false
+                } finally { lookedAt = System.currentTimeMillis() }
             }
             // Note the FC's own banks first — the walk ends on bank 3, and
             // the EEPROM save would persist that as the boot profile.
@@ -1661,6 +1662,7 @@ class MainActivity : AppCompatActivity() {
             walkHome = { banks.home }
             var wroteGov = false; var wroteMotor = false; var wroteAny = false
             var stopped = false; var txCame = false; var bankNow = -1
+            var strayed = false        // the switch moved while a bank's block was written: it may have landed in the switch's bank
             fun txStops() {
                 restError = "the transmitter came on — restore stopped (switch it off and run the restore again)"
                 stopped = true; txCame = true
@@ -1731,6 +1733,7 @@ class MainActivity : AppCompatActivity() {
                     if (ok && sel != null) {
                         val now = banks.look()
                         ok = now != null && (if ((sel and 0x80) != 0) now.second else now.first) == (sel and 0x7f)
+                        if (!ok && now != null && !already) strayed = true
                     }
                     if (!ok && sel != null && txHeard()) txStops()
                     if (lost) break
@@ -1759,11 +1762,12 @@ class MainActivity : AppCompatActivity() {
             // (the FC already held it all) → nothing to save, no flash stall.
             // (The link gone: nothing is saved - switching the model off and on
             // gives back what it had.)
-            if (lost && restError.isEmpty()) restError = "the link was lost — connect again and run the restore again"
-            var saved = true
+            val lostBefore = lost
+            var saved = true; var why = ""
             if (wroteAny && lost) saved = false else if (wroteAny) {
                 saved = req("/api/msp?fn=250").first
                 if (!saved) { Thread.sleep(600); saved = req("/api/msp?fn=250").first }
+                why = bleRefusal
             }
             // Governor config and the motor block only take effect after an
             // FC restart — reboot only after a CONFIRMED save (an unsaved
@@ -1771,12 +1775,18 @@ class MainActivity : AppCompatActivity() {
             if ((wroteGov || wroteMotor) && saved) req("/api/msp?fn=68")
             // The last line. Not saved: that first, and never the advice to
             // switch the model off (what was written would be gone).
-            if (!saved && !lost) {
-                restError = (if (txCame) "the transmitter came on, and " else "") + "NOTHING IS SAVED in the flight controller — leave the model on, " +
-                            (if (txCame) "switch the transmitter off, " else "") + "and run the restore again"
+            if (lost && !(wroteAny && saved)) {  // (behind the save: the link may have broken as it was sent)
+                restError = if (lostBefore && wroteAny) "the link was lost and NOTHING IS SAVED — switch the model off and on, connect again and run the restore again"
+                            else if (wroteAny) "the link was lost while the settings were being saved — connect again and run the restore again (it looks at every one)"
+                            else "the link was lost — connect again and run the restore again"
+            } else if (!saved) {
+                restError = if (why.isEmpty()) (if (txCame) "the transmitter came on, and " else "") + "NOTHING IS SAVED in the flight controller — leave the model on, " +
+                            (if (txCame) "switch the transmitter off, " else "") + "and run the restore again" else "NOTHING IS SAVED: " + why.take(200)
+            } else if (strayed && !stopped) {
+                restError = "the model's bank switch moved while the settings were written — switch the transmitter off and run the restore again"
             }
             if (banks.stepped && (!isHome || txCame)) {
-                restWarn = if (txCame) BankWalk.warningTx("restore") else if (!saved && !lost) BankWalk.WARNING_ONCE else BankWalk.WARNING
+                restWarn = if (txCame && !stopped) BankWalk.warningTx("restore") else if (txCame || (!saved && !lost)) BankWalk.WARNING_ONCE else BankWalk.WARNING
             }
             BankLease.giveBack()
             restDone++
@@ -2203,12 +2213,13 @@ class MainActivity : AppCompatActivity() {
      *  connection it began with (conn = ble.breaks then), and on no other.
      *  Nothing is recorded. The receiver's HTTP code (0 = no answer, -1 =
      *  transport trouble); the response only with 200. */
+    @Volatile private var bleRefusal = ""        // why the receiver itself would not do the last thing asked through bleOn (409)
     private fun bleOn(conn: Int, pathAndQuery: String): Pair<Int, Rxv2Ble.Response?> {
         val latch = java.util.concurrent.CountDownLatch(1)
         var code = 0
         var resp: Rxv2Ble.Response? = null
         ble.request("GET", pathAndQuery, emptyMap(), null, conn) { res ->
-            res.fold(onSuccess = { r -> code = if (r.code == 0) 200 else r.code; if (code == 200) resp = r }, onFailure = { code = -1 })
+            res.fold(onSuccess = { r -> code = if (r.code == 0) 200 else r.code; if (code == 200) resp = r; bleRefusal = if (code == 409) String(r.body) else "" }, onFailure = { code = -1; bleRefusal = "" })
             latch.countDown()
         }
         latch.await(20, java.util.concurrent.TimeUnit.SECONDS)

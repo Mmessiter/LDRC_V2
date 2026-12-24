@@ -119,16 +119,18 @@ final class BankWalk {
     /// not, nobody knows.
     private static func notDone(_ code: Int) -> Bool { (400...503).contains(code) }
 
-    /// Where is it now? Neither where this walk put it nor where it was before
-    /// that: the model's own switch has moved it (a dongle cannot see that
-    /// transmitter) - there is where it belongs from now on. nil = no answer:
+    /// Where is it now? Not where this walk put it: the model's own switch has
+    /// moved it (a dongle cannot see that transmitter) - there is where it
+    /// belongs from now on. Only behind a choice without an answer it may
+    /// simply stand where it was before. nil = no answer (or armed: then it
+    /// says yes to a choice and does not do it):
     /// nobody knows where it is, the next bank is chosen afresh (the board puts
     /// the banks back when it hears nothing for a while: a restore wrote a
     /// block into the bank he flies, 23 Dec 2026).
     func look() -> Banks? {
         guard let now = ask() ?? ask() else { surePid = false; sureRate = false; return nil }
-        if now.pid != cur.pid && now.pid != seen.pid { home.pid = now.pid }
-        if now.rate != cur.rate && now.rate != seen.rate { home.rate = now.rate }
+        if now.pid != cur.pid && (surePid || now.pid != seen.pid) { home.pid = now.pid }
+        if now.rate != cur.rate && (sureRate || now.rate != seen.rate) { home.rate = now.rate }
         cur = now; seen = now; surePid = true; sureRate = true
         return now
     }
@@ -143,8 +145,10 @@ final class BankWalk {
         for _ in 1...3 {
             guard let now = look() else { return false }
             if now == home { return true }
-            if now.pid != home.pid { _ = go(pid: home.pid) }
-            if now.rate != home.rate { _ = go(rate: home.rate) }
+            // (A yes is not believed here: a flight controller that says it and
+            // does not do it must be noticed, not taken for the switch's word.)
+            if now.pid != home.pid { _ = go(pid: home.pid); surePid = false }
+            if now.rate != home.rate { _ = go(rate: home.rate); sureRate = false }
         }
         return look().map { $0 == home } ?? false
     }
