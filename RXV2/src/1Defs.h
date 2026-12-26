@@ -32,7 +32,7 @@
 //  Firmware version
 //*********************************************************************
 
-constexpr const char* FW_VERSION = "RXV2-0.9.931-look-help";
+constexpr const char* FW_VERSION = "RXV2-0.9.933-dongle-banks";
 
 //*********************************************************************
 //  Auto-update manifest URLs

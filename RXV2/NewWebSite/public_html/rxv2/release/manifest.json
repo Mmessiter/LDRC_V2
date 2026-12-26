@@ -1,6 +1,13 @@
 {
   "versions": [
     {
+      "name": "RXV2-0.9.933-dongle-banks",
+      "url": "https://messiter.com/rxv2/release/v0.9.933/firmware.bin",
+      "fs_url": "https://messiter.com/rxv2/release/v0.9.933/littlefs.bin",
+      "fs_md5": "b1c034f4ce6598a06414027f62431154",
+      "notes": "Rotorflight dongle: while the phone app made its automatic backup, a setting could be saved into another bank. Cured: the pages follow only your own bank switch, and a backup puts the bank back when it ends. Receiver: a backup stops if you switch the transmitter on. Please update the app as well."
+    },
+    {
       "name": "RXV2-0.9.931-look-help",
       "url": "https://messiter.com/rxv2/release/v0.9.931/firmware.bin",
       "fs_url": "https://messiter.com/rxv2/release/v0.9.931/littlefs.bin",
@@ -76,13 +83,6 @@
       "fs_url": "https://messiter.com/rxv2/release/v0.9.920/littlefs.bin",
       "fs_md5": "5d70bf2f3bc4567d2d54f5104b891c09",
       "notes": "Safety: the transmitter's Save failsafe is refused while the model is armed, as the app's own Save already was. On a dongle the pages say dongle again, and the factory-reset page names the address the board comes back on (Untitled.local). From the code review of 10 Nov 2026."
-    },
-    {
-      "name": "RXV2-0.9.919-fc-line-auto-on",
-      "url": "https://messiter.com/rxv2/release/v0.9.919/firmware.bin",
-      "fs_url": "https://messiter.com/rxv2/release/v0.9.919/littlefs.bin",
-      "fs_md5": "e9a0ab2ece7b9e4585440e99cdae701f",
-      "notes": "0.9.919: the 'a flight controller is on this line' switch turns itself on when Rotorflight answers (on the line or over USB) or was seen here before; unticking it on purpose forgets the flight controller, so the receiver never fights the pilot. A plain servo converter never answers MSP, so it is never mistaken for one."
     }
   ],
   "rotorflight": {
