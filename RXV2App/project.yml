@@ -34,7 +34,7 @@ targets:
               - public.json
               - public.plain-text
         CFBundleShortVersionString: "5.229"
-        CFBundleVersion: "449"
+        CFBundleVersion: "450"
         CFBundleDisplayName: RXV2
         UILaunchScreen: {}
         NSCameraUsageDescription: RXV2 uses the camera to take a photograph of your helicopter, shown beside its receiver.
