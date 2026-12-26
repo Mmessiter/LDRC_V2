@@ -37,7 +37,8 @@ SRV=http://$(myip):8000
 HERE=$(cd "$(dirname "$0")" && pwd)
 LOG=$HERE/fleet_watch.log
 log(){ echo "$(date +%H:%M:%S) $*" >> $LOG }
-if [[ -f $HERE/notify.sh ]]; then source $HERE/notify.sh; else ping_watch(){ log "(no dev/notify.sh - would ping: $1)" }; fi
+# FLEET_NO_PING=1: no pings to the watch (a holiday, 26 Dec 2026); the log says what it would have sent.
+if [[ -f $HERE/notify.sh && "${FLEET_NO_PING:-0}" != 1 ]]; then source $HERE/notify.sh; else ping_watch(){ log "(no ping: $1)" }; fi
 
 typeset -A IDLE                      # per-board consecutive idle observations (negative = backing off after a failure)
 typeset -A FAILS                     # per-board consecutive failed installs

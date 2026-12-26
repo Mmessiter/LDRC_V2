@@ -4,6 +4,7 @@
 # offers any newer versionCode with one tap).
 #
 #   ./publish_app.sh "release notes"
+#   ./publish_app.sh --build-only       syncs the pages and builds, publishes NOTHING
 #
 # Builds app-debug.apk (all phones so far run debug-signed installs — Android
 # only updates over a matching signature, so we keep publishing debug), stages
@@ -19,7 +20,9 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP="$HERE/RXV2App"
-NOTES="${1:-}"
+NOTES="${1:-}"; BUILD_ONLY=0
+[[ "$NOTES" == "--build-only" ]] && { BUILD_ONLY=1; NOTES=""; }
+[[ "$NOTES" == --* ]] && { echo "unknown option $NOTES" >&2; exit 1; }      # never a release note called "--something"
 
 # Credentials, including the host and username, live outside the repo so that
 # publishing the source does not name the account that serves everyone's OTA
@@ -63,6 +66,9 @@ JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/H
     "$APP/gradlew" -p "$APP" assembleDebug -q
 APK="$APP/app/build/outputs/apk/debug/app-debug.apk"
 [[ -f "$APK" ]] || { echo "APK not found: $APK" >&2; exit 1; }
+# Nothing private leaves this computer: the finished app is searched, whoever built it.
+python3 "$ROOT/RXV2/dev/private_scan.py" "$APK" || exit 1
+if [[ $BUILD_ONLY == 1 ]]; then echo "Built, NOT published: RXV2App v$VNAME (versionCode $VCODE): $APK"; exit 0; fi
 
 REL="$HERE/site/rxv2app/release"
 mkdir -p "$REL"

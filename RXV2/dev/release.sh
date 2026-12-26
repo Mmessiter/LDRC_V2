@@ -16,7 +16,11 @@
 #     --install-ios          just install the last iOS build to both devices
 #     --no-watcher           do not (re)start the fleet watcher: a board on the
 #                            network is in use and must not be updated now
-#     --no-ping              no ntfy ping at the end (someone else tells him)
+#     --no-ping              no ntfy ping at the end (someone else tells him);
+#                            the fleet watcher then keeps quiet as well
+#     --hold-android         build the Android app, do NOT publish it (its try on
+#                            a real phone is still to come). Later:
+#                            RXV2App/android/publish_app.sh "note"
 #
 # What a full release does, in order, stopping hard at the first failure:
 #   1 bump FW_VERSION          6 build fw + fs, check the fs image is whole
@@ -62,13 +66,14 @@ die()  { echo; echo "${RED}STOPPED: $*${OFF}" >&2; exit 1; }
 WARNINGS=""
 
 # ---------------------------------------------------------------- arguments
-MODE=release; VER=""; NOTE=""; FW_ONLY=0; ANDROID_NOTE=""; NO_INSTALL=0; TRAILER=""; NO_WATCHER=0; NO_PING=0
+MODE=release; VER=""; NOTE=""; FW_ONLY=0; ANDROID_NOTE=""; NO_INSTALL=0; TRAILER=""; NO_WATCHER=0; NO_PING=0; HOLD_ANDROID=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --fw-only)       FW_ONLY=1 ;;
     --no-install)    NO_INSTALL=1 ;;
     --no-watcher)    NO_WATCHER=1 ;;
     --no-ping)       NO_PING=1 ;;
+    --hold-android)  HOLD_ANDROID=1 ;;
     --android-note)  ANDROID_NOTE="$2"; shift ;;
     --trailer)       TRAILER="$2"; shift ;;
     --withdraw)      MODE=withdraw; VER="$2"; shift ;;
@@ -265,6 +270,9 @@ fi
 strings .pio/build/xiao_s3_ota/firmware.bin | grep -q "$NAME" || die "built firmware does not carry $NAME"
 FW=.pio/build/xiao_s3_ota/firmware.bin; FS=.pio/build/xiao_s3_ota/littlefs.bin
 MD5=$(md5 -q "$FS")
+# Nothing private leaves this computer (29 Sep 2026: a published image carried the house's WiFi password).
+python3 dev/private_scan.py "$FW" "$FS" data .pio/fsdata > "$LOGF" 2>&1 || { cat "$LOGF"; die "something private is in this build (above) - nothing has been published"; }
+ok "no private text in it: $(tail -1 "$LOGF" | sed 's/^ALL PASS //')"
 
 # ---------------------------------------------------------------- 7 copies
 step "7  Both release trees"
@@ -308,7 +316,7 @@ done
 ok "NewWebSite v$XYZ, dev/$NAME.bin, firmware-server v$XYZ + root twins (fs md5 $MD5), release/latest refreshed"
 
 # ---------------------------------------------------------------- 8 android
-AND_V="(unchanged)"
+AND_V="(unchanged)"; AND_STATE="unchanged"
 if [[ $FW_ONLY == 0 ]]; then
   step "8  Android"
   AND_V=$(python3 - <<'EOF'
@@ -323,9 +331,17 @@ s = re.sub(r'versionName = "[^"]*"', 'versionName = "%s"' % new, s, 1)
 open(p, 'w').write(s); print(new)
 EOF
 )
-  bash "$APPS/android/publish_app.sh" "$ANDROID_NOTE" > "$LOGF" 2>&1 || { tail -25 "$LOGF"; die "Android publish failed"; }
-  grep -q "Done. Live manifest" "$LOGF" || { tail -15 "$LOGF"; die "Android publish did not finish"; }
-  ok "$AND_V built + published (it synced both app webroots)"
+  if [[ $HOLD_ANDROID == 1 ]]; then
+    bash "$APPS/android/publish_app.sh" --build-only > "$LOGF" 2>&1 || { tail -25 "$LOGF"; die "Android build failed"; }
+    grep -q "Built, NOT published" "$LOGF" || { tail -15 "$LOGF"; die "Android build did not finish"; }
+    warn "Android $AND_V built, NOT published (--hold-android). Later: RXV2App/android/publish_app.sh \"$ANDROID_NOTE\""
+    AND_STATE="built, not yet published"
+  else
+    bash "$APPS/android/publish_app.sh" "$ANDROID_NOTE" > "$LOGF" 2>&1 || { tail -25 "$LOGF"; die "Android publish failed"; }
+    grep -q "Done. Live manifest" "$LOGF" || { tail -15 "$LOGF"; die "Android publish did not finish"; }
+    ok "$AND_V built + published (it synced both app webroots)"
+    AND_STATE="published"
+  fi
 fi
 python3 dev/check_app_sync.py > "$LOGF" 2>&1 || { grep -E "OUT OF STEP|differs" "$LOGF"; die "app webroots do not match data/ - the pages changed on a --fw-only release? (drop --fw-only)"; }
 ok "app webroots match data/"
@@ -369,7 +385,7 @@ if [[ $NO_WATCHER == 1 ]]; then
   warn "fleet watcher NOT started (--no-watcher): a board is in use. Later: nohup zsh dev/fleet_watch.sh $NAME $MD5"
 else
   pkill -f "fleet_watch.sh" 2>/dev/null || true; sleep 1
-  nohup zsh "$HERE/fleet_watch.sh" "$NAME" "$MD5" >> "$HERE/fleet_watch.log" 2>&1 &
+  FLEET_NO_PING=$NO_PING nohup zsh "$HERE/fleet_watch.sh" "$NAME" "$MD5" >> "$HERE/fleet_watch.log" 2>&1 &
   sleep 3
   pgrep -f "zsh .*fleet_watch.sh" >/dev/null && ok "watching for $NAME" || warn "watcher did not start - nohup zsh dev/fleet_watch.sh $NAME $MD5"
 fi
@@ -383,7 +399,7 @@ MSG=$(mktemp)
   echo "$NOTE" | fold -s -w 72
   echo
   if [[ $FW_ONLY == 1 ]]; then echo "Firmware only; pages unchanged (receivers skip the fs flash)."
-  else echo "Apps $IOS_V (iOS, $( [[ $NO_INSTALL == 1 ]] && echo "built, not yet installed" || echo "installed to both devices" )) / $AND_V (Android, published)."; fi
+  else echo "Apps $IOS_V (iOS, $( [[ $NO_INSTALL == 1 ]] && echo "built, not yet installed" || echo "installed to both devices" )) / $AND_V (Android, $AND_STATE)."; fi
   if [[ -n "$TRAILER" ]]; then echo; printf '%b\n' "$TRAILER"; fi
 } > "$MSG"
 ( cd "$ROOT" && git add -A && git commit -q -F "$MSG" && git push -q origin HEAD:main ) || die "commit/push failed"
@@ -394,10 +410,10 @@ step "13 Ping"
 if [[ $NO_PING == 1 ]]; then warn "not pinged (--no-ping)"
 elif [[ -f "$HERE/notify.sh" ]]; then
   source "$HERE/notify.sh"
-  ping_watch "$VER live — $FIRST_SENTENCE Apps $IOS_V / $AND_V."
+  ping_watch "$VER live — $FIRST_SENTENCE Apps $IOS_V (iPhone) / $AND_V (Android, $AND_STATE)."
   ok "sent"
 else warn "no dev/notify.sh - not pinged"; fi
 
 echo
-echo "${BOLD}${GRN}Released $NAME${OFF}   iOS $IOS_V · Android $AND_V · fs $MD5"
+echo "${BOLD}${GRN}Released $NAME${OFF}   iOS $IOS_V · Android $AND_V ($AND_STATE) · fs $MD5"
 if [[ -n "$WARNINGS" ]]; then echo "${YEL}Warnings:${OFF}"; printf '%s' "$WARNINGS"; fi
