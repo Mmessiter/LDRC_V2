@@ -1,0 +1,18 @@
+ROTORFLIGHT DONGLE
+• Cured: a setting could be saved into another bank while the app made its automatic backup. Please update the dongle too (0.9.933): the app offers it.
+• On a dongle the app now backs up only when you tap Back up, with your transmitter off.
+• If the link is lost, the app tells you the usual reason: a dongle switches its Bluetooth off while the model is armed.
+
+BACKUP AND RESTORE
+• A backup makes way when you open another page, and goes on by itself afterwards.
+• If your transmitter comes on, the app stops, puts the bank back, and asks you to move your bank switch once before you fly.
+• A backup or a restore ends when the link is lost. It never goes on with another model.
+• If saving had failed, running the restore again now really saves.
+
+ALSO NEW SINCE 5.175
+• Every save is read back from the flight controller and compared with what you typed. A blank box is never sent as zero.
+• The tuning pages follow your transmitter's bank switch within about a second.
+• Switches and knobs: arming, rescue, banks, rates and in-flight adjustments on one page.
+• Diff & execute: every Rotorflight setting kept as text on your phone (needs the USB cable).
+• A battery card on the front page: volts per cell at a glance.
+• Rates curves drawn with Rotorflight's own formulas.
