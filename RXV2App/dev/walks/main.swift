@@ -64,8 +64,9 @@ func onMain<T>(_ f: () -> T) -> T { DispatchQueue.main.sync(execute: f) }
 let page: (String) -> String = {
     let h = try! String(contentsOfFile: env["PAGE"]!, encoding: .utf8), a = h.range(of: "function restoreDoneText(p) {")!, z = h.range(of: "\n}\n", range: a.lowerBound..<h.endIndex)!
     let m = h.range(of: "writtenNames (app 4.18+/4.10+)")!, s = h.range(of: "\n", range: m.upperBound..<h.endIndex)!, e = h.range(of: "if (!p.error", range: s.upperBound..<h.endIndex)!
+    let d = h.range(of: "function dongleLost(error) {")!, y = h.range(of: "\n}\n", range: d.lowerBound..<h.endIndex)!      // (26 Dec 2026: why a dongle's link was lost; the page's state is not known here, so it adds nothing)
     let js = JSContext()!; js.exceptionHandler = { _, x in print("FAIL the page's own code: \(x!)"); exit(1) }
-    js.evaluateScript(String(h[a.lowerBound..<z.upperBound])); js.evaluateScript("function pageSays(p) { const lab = {}; " + String(h[s.upperBound..<e.lowerBound]) + " return lab.textContent; }")
+    js.evaluateScript("const LDRC = { state: null }; " + String(h[d.lowerBound..<y.upperBound])); js.evaluateScript(String(h[a.lowerBound..<z.upperBound])); js.evaluateScript("function pageSays(p) { const lab = {}; " + String(h[s.upperBound..<e.lowerBound]) + " return lab.textContent; }")
     return { json in js.evaluateScript("pageSays(\(json))").toString()! }
 }()
 func snapshot() -> End { onMain { link.phase = "backup"; link.bank = world_bank(0) == 0 ? 0 : Int(world_bank(0)); SessionPrefetcher.run(link: link, fast: true, explicit: true) }; return wait { ($0 ? "" : SessionPrefetcher.phase, SessionPrefetcher.progressJSON) } }

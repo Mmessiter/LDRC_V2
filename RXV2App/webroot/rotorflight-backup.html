@@ -115,7 +115,7 @@ async function phoneSave() {
             // ok:false (app 4.12+/4.04+) = the sweep did not complete, so the
             // phone kept its PREVIOUS backup — say so instead of a false ✅.
             if (p.ok === false) {
-                lab.textContent = '⚠️ Not backed up — ' + (p.error || 'the sweep did not finish') + '. The earlier backup on the phone is unchanged.' + (p.warn ? '\n\n⚠️ ' + p.warn + '.' : '');
+                lab.textContent = '⚠️ Not backed up — ' + (p.error || 'the sweep did not finish') + '. The earlier backup on the phone is unchanged.' + dongleLost(p.error) + (p.warn ? '\n\n⚠️ ' + p.warn + '.' : '');
                 return;
             }
             lab.textContent = '✅ Backed up to the phone!' + (p.warn ? '\n\n⚠️ ' + p.warn + '.' : '');
@@ -232,10 +232,18 @@ async function phoneRestore(which) {
                 ? '⚠️ Could not verify: ' + ((p.failed && p.failed.length)
                     ? p.failed.join(', ') : p.failures + ' item(s)')
                   + ' — open that page and check (or run the restore again)'
-                : restoreDoneText(p)) + (p.warn ? '\n\n⚠️ ' + p.warn + '.' : '');   // (warn, 23 Dec 2026: what to do about the bank before flying - it never hides the line above)
+                : restoreDoneText(p)) + dongleLost(p.error) + (p.warn ? '\n\n⚠️ ' + p.warn + '.' : '');   // (warn, 23 Dec 2026: what to do about the bank before flying - it never hides the line above)
             if (!p.error && !(p.failures > 0) && LDRC.baseClear) LDRC.baseClear();   // restored numbers = the new slider centres
         }
     }, 700);
+}
+
+// A dongle switches its own Bluetooth off while the model is armed. The app
+// sees only that the link is gone; the page knows that this is a dongle, and
+// says why (Malcolm 26 Dec 2026: "the message was not what we expected").
+function dongleLost(error) {
+    return /^the link was lost/.test(error || '') && LDRC.state && LDRC.state.dongle
+        ? '\n\nWas the model armed? A dongle then switches its Bluetooth off. Disarm it first.' : '';
 }
 
 // The finishing line of a clean restore, from the app's counts. The 12
