@@ -39,7 +39,8 @@ def good(what, d):
 
 
 def versions(): return good('the versions', req('GET', f'/v1/apps/{APP}/appStoreVersions?filter[platform]=IOS&limit=10&fields[appStoreVersions]=versionString,appStoreState,releaseType,copyright'))['data']
-def live(): return next((v for v in versions() if v['attributes']['appStoreState'] == 'READY_FOR_SALE'), None) or die('no version is on sale')
+def live():      # (Apple says READY_FOR_SALE of older ones too: the highest number is the one people get)
+    v = [x for x in versions() if x['attributes']['appStoreState'] == 'READY_FOR_SALE']; return max(v, key=lambda x: [int(n) for n in x['attributes']['versionString'].split('.')]) if v else die('no version is on sale')
 def build(number):
     b = good('the build', req('GET', f'/v1/builds?filter[app]={APP}&filter[version]={number}&limit=1'))['data']
     if not b: die(f'Apple has no build {number} yet')
